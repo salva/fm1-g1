@@ -1,5 +1,5 @@
 # h1 in fm1-base's host simulator: the device app (app/) with the platform simulated.
-#   ./build.sh --host, then app/build/host/h1_host tests/basic.txt app/build/host
+#   ./build.sh --host, then app/build/host/g1_host tests/basic.txt app/build/host
 wait 600
 shot boot.png
 # a key sounds, and lets go
@@ -112,12 +112,12 @@ reboot
 wait 600
 where
 wait 100
-said h1. COZY. TINE
+said G1. COZY. TINE
 reboot
 wait 600
 where
 wait 100
-said h1. ORBIT
+said G1. ORBIT
 # the loop survives a power-off: record one, stop it with PLAY, let the tails go (it is written then), cut
 # the power, and PLAY after the start plays it (held REC clears what any earlier part of this left first)
 press REC

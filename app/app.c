@@ -98,6 +98,8 @@ static uint8_t pf_ask;
 
 /* ---- the panel ------------------------------------------------------------------------------ */
 static uint32_t keys_was, btn_was;
+static uint32_t g1_activity;
+static int g1_hold(void);
 
 /* MIDI in (USB and the TRS jack): read here, in the main loop, because the core's event queue has one
  * writer and the panel is it */
@@ -106,6 +108,8 @@ static void midi_in(void)
     uint32_t pkt;
     int port;
     while (plat_midi_in(&pkt, &port)) {
+        if (((pkt >> 8) & 0xFFu) < 0xF8u)
+            g1_activity = plat_ms();
         if (((pkt >> 8) & 0xF0u) == 0xB0u && ((pkt >> 16) & 0xFFu) == 119u)
             pf_ask = 1;                                     /* (see "how long things take") */
         else
@@ -150,6 +154,8 @@ static void usb_news(void)
 static void input(void)
 {
     uint32_t keys = plat_keys(), btn = plat_buttons(), k;
+    if (keys != keys_was || btn != btn_was)
+        g1_activity = plat_ms();
     for (k = 0; k < NKEYS; k++)
         if ((keys ^ keys_was) >> k & 1u)
             h1_key((int)k, (int)(keys >> k & 1u));
@@ -158,8 +164,10 @@ static void input(void)
             h1_button((int)k, (int)(btn >> k & 1u));       /* B_* and H1_BTN_* are the same order */
     for (k = 0; k < NE; k++) {
         int32_t d = plat_enc((int)k);                       /* EN_* and H1_ENC_* too */
-        if (d)
+        if (d) {
+            g1_activity = plat_ms();
             h1_encoder((int)k, (int)d);
+        }
     }
     keys_was = keys;
     btn_was = btn;
@@ -642,7 +650,12 @@ void app_splash(void)
 #endif
 }
 
-void app_ui_init(void) { lcd_fill(0, 0, 240, 240, 0); }
+void app_ui_init(void)
+{
+    lcd_fill(0, 0, 240, 240, 0);
+    g1_activity = plat_ms();
+    h1_toast(APP_NAME " " APP_VERSION);
+}
 
 static void ex_step(void);
 static uint32_t dirty_ms;                   /* when the state was first waiting to be saved, with no note sounding */
@@ -651,6 +664,8 @@ static int dirty_wait;
 void app_frame(void)
 {
     uint32_t t0, t1, t2;
+    if (g1_hold())
+        return;
     scr_clock();
     input();
     usb_news();
@@ -693,7 +708,7 @@ void app_frame(void)
         ring_step();
 }
 
-void app_input_only(void) { input(); }
+void app_input_only(void) { if (!g1_hold()) input(); }
 
 /* ---- the loop out to a computer, for a .mid (0.3.1) --------------------------------------------
  * A page on the computer (jakehandy.com/h1/midi) asks over USB MIDI with F0 7D 68 31 4C F7 ("h1" "L") and
@@ -745,8 +760,12 @@ static void ex_send(uint8_t kind, const uint8_t *pre, uint32_t npre, const uint8
     }
 }
 
+#include "g1.h"
+
 int app_sysex(const uint8_t *p, uint32_t n)
 {
+    if (g1_request(p, n))
+        return 1;
     if (n < 4u || p[0] != 0x7Du || p[1] != 0x68u || p[2] != 0x31u || p[3] != 0x4Cu)
         return 0;
     ex.p = (const uint8_t *)h1_loop_export(&ex.n, ex.meta);

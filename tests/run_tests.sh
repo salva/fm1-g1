@@ -8,24 +8,25 @@ set -eu
 cd "$(dirname "$0")/.."
 ./build.sh --host
 out=app/build/host
-"$out/h1_host" tests/basic.txt "$out"
+python3 tests/g1.py
+"$out/g1_host" tests/basic.txt "$out"
 # USB host: OCT- and OCT+ held, a keyboard plugged in and played, unplugged, and back to the computer
-"$out/h1_host" tests/usbhost.txt "$out"
+"$out/g1_host" tests/usbhost.txt "$out"
 # the loop kept through a power-off while it plays (#39), and one cut off in the middle of its save
-"$out/h1_host" tests/looppower.txt "$out"
+"$out/g1_host" tests/looppower.txt "$out"
 # the loop out to a computer (0.3.1): the frames read back into a .mid, checked note for note
 rm -f "$out/export.syx"
-"$out/h1_host" tests/export.txt "$out"
+"$out/g1_host" tests/export.txt "$out"
 python3 tools/h1_loop_mid.py "$out/export.syx" "$out/export.mid" > "$out/export.txt"
 cat "$out/export.txt"
 grep -q "h1 loop: 51 notes, 3 tracks" "$out/export.txt"
 # stems (USB audio's channels 3..10): three layers and the instrument in hand, each on its own pair, adding up to the master
-"$out/h1_host" tests/stems.txt "$out"
+"$out/g1_host" tests/stems.txt "$out"
 python3 tools/h1_stems.py "$out/stems.wav" --check
 # (that build has the second core, as the firmware does: the simulator runs its jobs at once, in order)
 # and the build without it: the same script
 FM1B_CPU2=0 ./build.sh --host
-"$out/h1_host" tests/basic.txt "$out"
+"$out/g1_host" tests/basic.txt "$out"
 ./build.sh --host
 mkdir -p build
 "${CC:-cc}" -std=c99 -O1 -g -ffp-contract=off -fsanitize=address,undefined -fno-sanitize-recover=all -w \

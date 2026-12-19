@@ -1,8 +1,8 @@
 {
   "schema": 1,
-  "id": "h1",
-  "name": "handy-1 (h1)",
-  "author": "Jake Handy",
+  "id": "g1",
+  "name": "G1 (H1 Companion)",
+  "author": "Jake Handy (H1), G1 Companion contributors",
   "license": "MIT",
   "tagline": "Sixteen animated instruments for the FM-1",
   "description": "Sixteen instruments, each a full-screen animated picture you play. PRESETS changes the instrument, ALGORITHM changes its character, and the four knobs always shape the sound and the picture together. With a loop recorder, a step sequencer, an arpeggiator and a metronome.",
