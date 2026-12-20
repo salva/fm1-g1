@@ -5,6 +5,7 @@
 #include <string.h>
 #include "../core/h1.h"
 #include "../core/gfx.h"
+#include "../core/internal.h"
 
 static uint16_t shown[H1_H][H1_W], want[H1_H][H1_W], palette[16];
 
@@ -127,7 +128,26 @@ int main(void)
     queue();
     assert(!h1_present_rects());
     drain();
-    for (i = 5; i < 30; i++) {
+    /* Different indices and palettes, same visible green. */
+    h1_set_ink(h1_instrument(), 0, 255, 0);
+    h1_frame(80);
+    g_clear();
+    g_set_index(239, 239, H1_PAL_GREEN);
+    g_set_index(3, 0, 15);
+    queue();
+    assert(!h1_present_rects());
+    drain();
+    /* A brightness edit changes the system-only tile too. */
+    st.glo[3] = 50;
+    h1_frame(96);
+    g_clear();
+    g_set_index(239, 239, H1_PAL_GREEN);
+    g_set_index(3, 0, 15);
+    queue();
+    assert(h1_present_rects() == 2 && palette[H1_PAL_GREEN] == (32u << 5));
+    drain();
+    st.glo[3] = 100;
+    for (i = 7; i < 30; i++) {
         if (!(i % 5))
             h1_encoder(H1_ENC_SELECT, 1);
         h1_frame(i * 16);

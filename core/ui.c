@@ -1573,7 +1573,32 @@ SMALL void ui_init(void)
 #define TILES (FB_W / 8)
 #define PRESENT_RECT 200                 /* what a rectangle costs besides its pixels, in bytes' worth of time */
 #define PRESENT_GAP 256                  /* clean pixels' bytes it is cheaper to send than to start another rectangle */
-static uint32_t snapshot_row(int y, int palette_changed)
+/* Bit i of changed means that palette entry i has a different RGB565 value.
+ * The top two bits of each nibble are zero for black and system colours.
+ * A normal instrument change can thus skip a whole word of UI in one test. */
+static inline int tile_changed(uint32_t a, uint32_t b, uint32_t changed)
+{
+    uint32_t delta = a ^ b;
+    if (!delta && (!changed || (!(changed & 15u) && !(a & 0xccccccccu))))
+        return 0;
+    /* Trailing zero nibbles on both sides are shared black. Different
+     * indices can still be aliases, even across a palette change. */
+    while (a | b) {
+        unsigned index = a & 15u;
+        if (delta & 15u) {
+            if (pal[index] != panel_pal[b & 15u])
+                return 1;
+        } else if (changed & (1u << index)) {
+            return 1;
+        }
+        a >>= 4;
+        b >>= 4;
+        delta >>= 4;
+    }
+    return 0;
+}
+
+static uint32_t snapshot_row(int y, uint32_t changed)
 {
     const uint32_t *wa = &g_fb_w[y * TILES];
     uint32_t *wb = &prev_w[y * TILES];
@@ -1581,18 +1606,12 @@ static uint32_t snapshot_row(int y, int palette_changed)
     int t;
     for (t = 0; t < TILES; t++) {
         uint32_t a = wa[t], b = wb[t];
-        int i;
         /* Even an RGB alias needs its new index in the snapshot: changing
          * the palette on the next frame may separate the two colours. */
         if (a != b)
             wb[t] = a;
-        if (force_full || (!palette_changed && a == b))
-            continue;
-        for (i = 0; i < 8; i++, a >>= 4, b >>= 4)
-            if (pal[a & 15u] != panel_pal[b & 15u]) {
-                m |= 1u << t;
-                break;
-            }
+        if (!force_full && tile_changed(a, b, changed))
+            m |= 1u << t;
     }
     return m;
 }
@@ -1603,13 +1622,15 @@ static uint32_t snapshot_row(int y, int palette_changed)
 
 void h1_present_begin(void)
 {
-    int y = 0, i, palette_changed = 0;
+    int y = 0, i;
+    uint32_t changed = 0;
     for (i = 0; i < H1_PALETTE_SIZE; i++)
-        palette_changed |= pal[i] != panel_pal[i];
+        if (pal[i] != panel_pal[i])
+            changed |= 1u << i;
     rq_n = rq_i = 0;
     rq_bytes = 0;
     while (y < FB_H) {
-        uint32_t rm[20], all = snapshot_row(y, palette_changed);
+        uint32_t rm[20], all = snapshot_row(y, changed);
         int n = 0, y0 = y, t = 0;
         if (!all) {
             y++;
@@ -1617,7 +1638,7 @@ void h1_present_begin(void)
         }
         rm[n++] = all;
         for (y++; y < FB_H && n < 20; y++) {
-            uint32_t m = snapshot_row(y, palette_changed);
+            uint32_t m = snapshot_row(y, changed);
             if (!m) {
                 y++;                            /* already snapshotted this clean row */
                 break;
