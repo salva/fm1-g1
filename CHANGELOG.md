@@ -9,7 +9,7 @@
   red and green. Dirty updates compare both framebuffers with their own
   palettes. Host ports must use `h1_pixel()` to unpack the new format.
 - Rotate full frames after comparing 8×8 tiles. Both DMA bands reuse the
-  retired frame, saving another 21,148 bytes of SRAM. Finish all transfers
+  retired frame, saving another 21,164 bytes of SRAM. Finish all transfers
   before drawing again.
 
 # Upstream H1 history

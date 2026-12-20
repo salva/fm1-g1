@@ -101,7 +101,8 @@ An unused palette change needs no transfer. Startup forces a complete repaint.
 
 Before the first draw, G1FS borrows the draw target for up to 18,748 contiguous
 bytes of loop and SONG. `ui_init()` must preserve them while loading the state.
-`tests/display.c` models delayed DMA and a timeout at each full-screen transfer.
+`tests/display.c` models delayed DMA and timeouts at each full-screen transfer
+and each LCD window setup phase. PERF reports planned traffic even on timeout.
 
 `tests/panel.py` compares the simulated LCD after actual dirty transfers against the panel
 snapshot across all instruments. For visual comparisons use `python3 tests/panel.py
@@ -285,18 +286,18 @@ treatments of it (slowed, small, shuffled): eight separate sampled kits would no
 
 ## RAM and flash on the device
 
-G1 0.2.0 dual-core release build with rotating frames (`a47d59d`). Against
-the fixed 4-bit build this saves 21,148 bytes of SRAM. Against the 8-bit build
-(`18014f4`) this saves 79,676 bytes at a cost of 4,224 bytes of flash.
-After the 8,192-byte reserve the remaining application budget is 82,040 bytes.
+G1 0.2.0 dual-core release build with rotating frames (`a7d3218`). Against
+the fixed 4-bit build this saves 21,164 bytes of SRAM. Against the 8-bit build
+(`18014f4`) this saves 79,692 bytes at a cost of 4,336 bytes of flash.
+After the 8,192-byte reserve the remaining application budget is 82,056 bytes.
 
 | | Bytes | Of |
 |---|---|---|
-| App image | 570,928 | the 581,564-byte app slot, with 10,636 free |
+| App image | 571,040 | the 581,564-byte app slot, with 10,524 free |
 | RAM code | 5,764 | |
-| `.data` + `.bss` | 100,692 | |
+| `.data` + `.bss` | 100,676 | |
 | Pool | 278,436 | |
-| SRAM including alignment | 384,904 | 475,136, with 90,232 free |
+| SRAM including alignment | 384,888 | 475,136, with 90,248 free |
 
 `app/fm1.toml` sets `ram_layout = "packed"`: RAM code, `.data`/`.bss` and the pool share one
 budget. `app/app.h` cuts fm1-base's own canvas to a 48-row strip (23 KB, down from 69 KB), since G1 draws with
