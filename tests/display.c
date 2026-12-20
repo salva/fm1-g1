@@ -11,15 +11,40 @@ static int scr_speed, stopped, recovered, fail_at, transfers, pending;
 static const uint16_t *source;
 static uint16_t retained[H1_W * 20], screen[H1_W * H1_H];
 static unsigned left, top, width, height;
+static uint8_t lcd_small[4], command;
+static int locked, phase, fault, stalled;
 
-static void lcd_blit(unsigned x, unsigned y, unsigned w, unsigned h, const uint16_t *pixels)
+static void window_phase(void)
 {
-    assert(!pending && !stopped && w && h && x + w <= H1_W && y + h <= H1_H);
+    assert(!pending && !stalled && !stopped);
+    if (++phase == fault) {
+        stalled = 1;
+        fm1_lcd_timeouts++;
+    }
+}
+
+static void lcd_cmd(uint8_t cmd)
+{
+    window_phase();
+    command = cmd;
+}
+
+static void lcd_data(const void *pixels, uint32_t bytes)
+{
+    if (pixels == lcd_small) {
+        assert(bytes == 4 && !lcd_small[0] && !lcd_small[2]);
+        unsigned start = lcd_small[1], length = lcd_small[3] + 1 - start;
+        if (command == 0x2a) { left = start; width = length; }
+        else { assert(command == 0x2b); top = start; height = length; }
+        window_phase();
+        return;
+    }
+    assert(!pending && !stopped && !stalled && command == 0x2c);
+    assert(width && height && left + width <= H1_W && top + height <= H1_H);
     assert(pixels == h1_transfer_band(transfers % 2));
-    assert(w * h <= sizeof retained / sizeof *retained);
-    left = x; top = y; width = w; height = h;
+    assert(bytes == width * height * 2 && bytes <= sizeof retained);
     source = pixels;
-    memcpy(retained, source, w * h * 2);
+    memcpy(retained, source, bytes);
     pending = 1;
     transfers++;
 }
@@ -37,9 +62,10 @@ static void lcd_sync(void)
     pending = 0;
 }
 
-static void fm1_lcd_spi_off(void) { assert(pending); pending = 0; stopped = 1; }
-static void fm1_lcd_hw_init(void) { assert(stopped); stopped = 0; recovered++; }
-static void fm1_lcd_backlight(int on) { assert(on); }
+static uint32_t plat_lock(void) { assert(!locked); locked = 1; return 42; }
+static void plat_unlock(uint32_t f) { assert(locked && f == 42); locked = 0; }
+static void fm1_lcd_spi_off(void) { assert(pending || stalled); pending = stalled = 0; stopped = 1; }
+static void fm1_lcd_hw_init(void) { assert(stopped && locked); stopped = 0; recovered++; }
 static void scr_clock(void) { assert(scr_speed == -1); }
 
 #include "../app/display.h"
@@ -52,8 +78,12 @@ static void frame(unsigned ms, int fail)
     h1_frame(ms);
     const uint8_t *drawn = h1_framebuffer();
     present_picture();
-    assert(!pending && !stopped && !h1_present_left());
-    assert(h1_panel() == drawn && recovered == before + !!fail);
+    assert(!pending && !stopped && !locked && !stalled && !h1_present_left());
+    assert(h1_panel() == drawn && recovered == before + !!(fail || fault));
+    if (fault) {
+        assert(phase == fault && transfers == 1);
+        return;
+    }
     if (fail) {
         assert(transfers == fail);
         return;
@@ -81,6 +111,15 @@ int main(void)
         if (!(i % 8)) h1_encoder(H1_ENC_PRESET, 1);
         frame(i * 16, 0);
     }
-    puts("display: delayed DMA, timeout at every band and full recovery passed");
+    for (int i = 6; i <= 10; i++) {
+        h1_present_invalidate();
+        phase = 0;
+        fault = i;  /* every setup phase of the second rectangle */
+        frame(2600 + 32 * i, 0);
+        fault = 0;
+        frame(2616 + 32 * i, 0);
+        assert(transfers == full);
+    }
+    puts("display: delayed DMA, window and band timeouts, full recovery passed");
     return 0;
 }

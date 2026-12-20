@@ -10,7 +10,7 @@ static struct { uint32_t bytes, rects; } sent;
  * computer makes a listening screen reader say the numbers since the last time it was asked:
  *   PERF. FPS n. DRAW avg MAX max. SEND avg MAX max. AUDIO avg MAX max. KB n RECTS n. STACK main interrupt
  * DRAW and SEND are milliseconds a frame (drawing, then comparison and transfer through final DMA sync);
- * KB and RECTS are what a frame sends;
+ * KB and RECTS are planned traffic, including any transfers aborted on timeout;
  * AUDIO is the share of each block's time the sound took, in percent; STACK is the bytes of the main
  * loop's and the interrupts' stacks that have never been used since the start. */
 #define US(t) ((t) / PLAT_TICKS_PER_US)

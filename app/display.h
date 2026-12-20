@@ -1,3 +1,20 @@
+#ifndef PLAT_HOST
+/* lcd_blit continues through a failed window command. Check each phase
+ * separately so a timeout never starts another DMA on a stalled SPI. */
+static int panel_axis(uint8_t cmd, unsigned start, unsigned length, uint32_t timeouts)
+{
+    lcd_cmd(cmd);
+    if (fm1_lcd_timeouts != timeouts)
+        return 0;
+    lcd_small[0] = lcd_small[2] = 0;  /* coordinates fit in one byte */
+    lcd_small[1] = (uint8_t)start;
+    lcd_small[3] = (uint8_t)(start + length - 1);
+    lcd_data(lcd_small, 4);
+    lcd_sync();
+    return fm1_lcd_timeouts == timeouts;
+}
+#endif
+
 /* Render first, compare and swap, then borrow the discarded frame for DMA.
  * The controller reads the last band asynchronously, even after lcd_blit
  * returns. Only the OTHER band can be filled during that time. */
@@ -32,22 +49,30 @@ static void present_picture(void)
 #ifndef PLAT_HOST
         if (fm1_lcd_timeouts != timeouts)
             break;
-#endif
-        lcd_blit((uint32_t)x, (uint32_t)y, (uint32_t)w, (uint32_t)h, band);
-        next ^= 1u;
-#ifndef PLAT_HOST
+        if (!panel_axis(0x2a, x, w, timeouts) || !panel_axis(0x2b, y, h, timeouts))
+            break;
+        lcd_cmd(0x2c);
         if (fm1_lcd_timeouts != timeouts)
             break;
+        lcd_data(band, (uint32_t)(w * h * 2));
+#if FM1B_MIRROR
+        if (mirror_on)
+            mirror_blit(x, y, w, h, band);
 #endif
+#else
+        lcd_blit((uint32_t)x, (uint32_t)y, (uint32_t)w, (uint32_t)h, band);
+#endif
+        next ^= 1u;
     }
     lcd_sync();  /* release the final DMA source before the next g_clear */
 #ifndef PLAT_HOST
     if (fm1_lcd_timeouts != timeouts) {
         /* lcd_sync clears busy even on timeout. Stop SPI before reusing
          * either band and invalidate the incomplete panel image. */
+        uint32_t flags = plat_lock();  /* hardware init shares port A with TIMER5 */
         fm1_lcd_spi_off();
         fm1_lcd_hw_init();
-        fm1_lcd_backlight(1);
+        plat_unlock(flags);
         scr_speed = -1;
         scr_clock();
         h1_present_invalidate();
