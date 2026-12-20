@@ -151,9 +151,9 @@ static uint32_t btn_held;
 static uint32_t btn_ms[H1_NBTN];
 static uint8_t btn_fired[H1_NBTN];
 
-static uint16_t pal[256];
+static uint16_t pal[H1_PALETTE_SIZE];
 static uint8_t pal_key[5];
-static uint32_t prev_w[FB_W * FB_H / 4] H1_POOL;   /* what the panel shows now; words, as the framebuffer is */
+static uint32_t prev_w[H1_FB_BYTES / sizeof(uint32_t)] H1_POOL;   /* one word per 8-pixel tile */
 #define prev_fb ((uint8_t *)prev_w)
 static int force_full = 1;
 #define RQ_MAX 512
@@ -1132,8 +1132,12 @@ static APART void build_palette(void)
     if (pal_key[0] == ink[0] && pal_key[1] == ink[1] && pal_key[2] == ink[2] && pal_key[3] == st.glo[3] && pal_key[4])
         return;
     pal_key[0] = ink[0]; pal_key[1] = ink[1]; pal_key[2] = ink[2]; pal_key[3] = st.glo[3]; pal_key[4] = 1;
-    for (i = 0; i < 256; i++) {
-        f32 x = (f32)i * (1.0f / 255.0f);
+    pal[H1_PAL_BLACK] = 0x0000;
+    pal[H1_PAL_WHITE] = 0xffff;
+    pal[H1_PAL_RED] = 0xf800;
+    pal[H1_PAL_GREEN] = 0x07e0;
+    for (i = H1_PAL_INK; i < H1_PALETTE_SIZE; i++) {
+        f32 x = (f32)(i - H1_PAL_INK + 1) * (1.0f / 12.0f);
         f32 v = lerpf(x, sqrtfx(x), 0.3f) * bright;          /* a little lift so thin strokes hold up */
         uint32_t r = (uint32_t)((f32)ink[0] * v * (31.0f / 255.0f) + 0.5f);
         uint32_t g = (uint32_t)((f32)ink[1] * v * (63.0f / 255.0f) + 0.5f);
@@ -1229,14 +1233,13 @@ static void shade_disc(f32 cx, f32 cy, f32 r, f32 k)
     for (y = y0; y <= y1; y++) {
         f32 dy = (f32)y - cy, hw2 = r * r - dy * dy, hw;
         int xa, xb;
-        uint8_t *row = &g_fb[y * FB_W];
         if (hw2 <= 0.0f)
             continue;
         hw = sqrtfx(hw2);
         xa = imax(0, ifloor(cx - hw + 0.5f));
         xb = imin(FB_W - 1, ifloor(cx + hw + 0.5f));
         for (x = xa; x <= xb; x++)
-            row[x] = (uint8_t)((row[x] * k256) >> 8);
+            g_set(x, y, (g_get(x, y) * k256) >> 8);
         if ((y & 15) == 0)
             G_POLL();
     }
@@ -1297,6 +1300,16 @@ static void rsquare(f32 x, f32 y, f32 sz, f32 a)
     g_rect(x, y + 1.0f, sz, sz - 2.0f, a);
 }
 
+/* Fixed system colours: blinking white when armed, red on a take, green on playback. */
+static void loop_light(uint8_t index)
+{
+    int x, y;
+    for (y = -4; y <= 4; y++)
+        for (x = -4; x <= 4; x++)
+            if (x * x + y * y <= 16)
+                g_set_index(228 + x, 228 + y, index);
+}
+
 /* The sequencer's mark, along the very bottom. Loop: a line that fills as the loop goes round.
  * Step: one notch a step, split into bars, a little taller on the beats; a step that holds notes
  * stands up, the one sounding is brightest, and the write cursor blinks under a dot. */
@@ -1309,12 +1322,11 @@ static void draw_seq_mark(void)
             return;
         if (s == LOOP_ARMED) {
             if (fractf(tsec * 2.0f) < 0.5f)
-                g_disc(228.0f, 228.0f, 4.0f, 1.0f);
+                loop_light(H1_PAL_WHITE);
             return;
         }
         g_line(0.0f, 238.5f, 240.0f * seq.loop_pos, 238.5f, 2.0f, s == LOOP_PLAY ? 0.6f : 1.0f);
-        if (s != LOOP_PLAY)
-            g_disc(228.0f, 228.0f, 4.0f, 1.0f);
+        loop_light(s == LOOP_PLAY ? H1_PAL_GREEN : H1_PAL_RED);
         if (st.seq[6])                           /* LAYERS: a dot a layer, the one being recorded blinking */
             for (i = 0; i < layers_n && i < NLAYER; i++) {
                 int rec = layer_rec_was && i == layers_n - 1;
@@ -1553,19 +1565,15 @@ SMALL void ui_init(void)
 #define PRESENT_GAP 256                  /* clean pixels' bytes it is cheaper to send than to start another rectangle */
 static uint32_t row_tiles(int y)
 {
-    const uint32_t *wa = &g_fb_w[y * (FB_W / 4)], *wb = &prev_w[y * (FB_W / 4)];
+    const uint32_t *wa = &g_fb_w[y * TILES], *wb = &prev_w[y * TILES];
     uint32_t m = 0;
-    int t, i;
+    int t;
     if (force_full)
         return (1u << TILES) - 1u;
-    for (t = 0; t < TILES; t++, wa += 2, wb += 2) {
-        const uint8_t *a, *b;
-        if (wa[0] == wb[0] && wa[1] == wb[1])
-            continue;
-        a = (const uint8_t *)wa;
-        b = (const uint8_t *)wb;
-        for (i = 0; i < 8; i++)
-            if (a[i] != b[i] && pal[a[i]] != pal[b[i]]) {
+    for (t = 0; t < TILES; t++) {
+        uint32_t a = wa[t], b = wb[t];
+        for (; a != b; a >>= 4, b >>= 4)
+            if (pal[a & 15u] != pal[b & 15u]) {
                 m |= 1u << t;
                 break;
             }
@@ -1621,10 +1629,10 @@ void h1_present_begin(void)
             x0 = t0 * 8;
             x1 = t1 * 8 + 7;
             for (yy = y0 + r0; yy <= y0 + r1; yy++) {
-                const uint32_t *src = &g_fb_w[(yy * FB_W + x0) / 4];
-                uint32_t *dst = &prev_w[(yy * FB_W + x0) / 4];
-                int k, nw = (x1 - x0 + 1) / 4;
-                for (k = 0; k < nw; k++)
+                const uint32_t *src = &g_fb_w[yy * TILES];
+                uint32_t *dst = &prev_w[yy * TILES];
+                int k;
+                for (k = t0; k <= t1; k++)
                     dst[k] = src[k];
             }
             rq[rq_n][0] = (uint8_t)x0;

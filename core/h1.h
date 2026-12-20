@@ -56,12 +56,20 @@ void h1_stems(int16_t *(*get)(uint32_t off, uint32_t *run), uint32_t stride);
  * audio starts; never is fine. */
 void h1_two_cores(int (*run)(void (*fn)(uint32_t), uint32_t arg), int (*wait)(void));
 
-/* the picture: 240 x 240 intensities, and the ink ramp that colours them (RGB565, 256 entries) */
+/* h1_framebuffer() and h1_panel(): packed 4-bit palette indices, rows top to bottom.
+ * Byte y * H1_FB_STRIDE + x / 2 holds even x in the low nibble, odd x in the high.
+ * h1_palette(): 16 RGB565 colours. Indices 0..3 are fixed system colours;
+ * 4..15 are instrument ink at 1/12 through 12/12 intensity, with display brightness. */
+#define H1_FB_BPP 4
+#define H1_FB_STRIDE (H1_W / 2)
+#define H1_FB_BYTES (H1_FB_STRIDE * H1_H)
+#define H1_PALETTE_SIZE 16
+enum { H1_PAL_BLACK, H1_PAL_WHITE, H1_PAL_RED, H1_PAL_GREEN, H1_PAL_INK };
 const uint8_t *h1_framebuffer(void);
 const uint16_t *h1_palette(void);
 
-/* presenting: calls blit once per changed rectangle (in screen order) and returns the bytes a
- * 16-bit panel would be sent, the number that decides the frame rate on the device */
+/* presenting: calls blit once per changed rectangle (in screen order, x and w in multiples
+ * of 8 pixels) and returns the estimated RGB565 transfer cost including rectangle overhead. */
 typedef void (*h1_blit_fn)(int x, int y, int w, int h);
 uint32_t h1_present(h1_blit_fn blit);
 /* The same in pieces, for a panel that is slow to take its pixels (the FM-1's: a full screen is 21 ms):
