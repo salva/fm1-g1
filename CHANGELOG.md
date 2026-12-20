@@ -1,4 +1,12 @@
-# Changelog
+# G1 changelog
+
+## 0.2.0 — G1FS (experimental)
+
+- Independent firmware repository based on H1 0.4.0 and G1 Companion 0.1.0.
+- First-boot import, compressed working copy, 32 project numbers and rotating NOR log.
+- Snapshot identity now reports map 2. See README.md before updating.
+
+# Upstream H1 history
 
 ## 0.4.0
 

@@ -1,10 +1,10 @@
-# h1's release: built from source on GitHub by the shared FM-1 builder (zvenson/fm1-build), its packages
+# G1's release: built from source on GitHub by the shared FM-1 builder (zvenson/fm1-build), its packages
 # signed with build provenance, so The Firmware Hub shows them as built from source. After fm1-base's
 # template (base/template/.github/workflows/release.yml).
 #
-# A pushed tag vX.Y.Z builds h1-X.Y.Z.fwsc (identity FM-1_481XXYYZZ), runs tests/run_tests.sh, attests the
-# package and publishes the release. "Run workflow" by hand builds a development package (h1.fwsc, identity
-# FM-1_48100) as the run's "packages" artifact, with no release: the one to try on an FM-1 before tagging.
+# A pushed tag vX.Y.Z builds g1-X.Y.Z.fwsc (identity FM-1_471XXYYZZ), runs tests/run_tests.sh, attests the
+# package and publishes the release. "Run workflow" by hand builds a development package (g1.fwsc, identity
+# FM-1_47100) as the run's "packages" artifact, with no release: the one to try on an FM-1 before tagging.
 # Go through docs/RELEASE-CHECKLIST.md before any tag.
 name: Build and attest firmware
 
@@ -17,7 +17,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: h1-release-${{ github.ref }}
+  group: g1-release-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -31,25 +31,18 @@ jobs:
         with:
           sparse-checkout: |
             CHANGELOG.md
-            dist
-      - name: The tag, the changelog and the simulator's dist/h1.rfm1 name the same version
+      - name: The tag and the G1 changelog name the same version
         if: startsWith(github.ref, 'refs/tags/')
-        # 0.2.2 went out with dist/h1.rfm1 still at 0.2.1 (#46): the rebuild was a step after the tag that
-        # nobody took. Now it comes before the tag, and a tag that disagrees with either file builds nothing.
         run: |
           set -euo pipefail
           version=${GITHUB_REF_NAME#v}
           top=$(sed -n 's/^## \([0-9][0-9.]*\).*/\1/p' CHANGELOG.md | head -1)
-          rfm1=$(grep -a -o '"version": "[^"]*"' dist/h1.rfm1 | head -1 | sed 's/.*: "\(.*\)"/\1/')
-          echo "tag $version, CHANGELOG $top, dist/h1.rfm1 $rfm1"
           [[ "${version%%-*}" == "$top" ]] || { echo "CHANGELOG.md's top section is $top, not $version"; exit 1; }
-          # (a pre-release, vX.Y.Z-rc1, may leave the simulator on the last release)
-          [[ "$version" == *-* || "$rfm1" == "$version" ]] || { echo "dist/h1.rfm1 is $rfm1: run tools/build_rfm1.sh $version and commit it first"; exit 1; }
       - name: Prepare a draft without replacing a public release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          TITLE: h1
+          TITLE: g1
         run: |
           set -euo pipefail
           if [[ "$GITHUB_REF" != refs/tags/* ]]; then exit 0; fi
@@ -78,7 +71,7 @@ jobs:
       tests-block: true
       build: |
         set -euo pipefail
-        pkg=h1
+        pkg=g1
         # the builder checks out without submodules: fm1-base (base/) and its felucca-bsp (base/bsp/), at the
         # commits this one links
         git submodule update --init --recursive
@@ -102,7 +95,7 @@ jobs:
         cp app/build/firmware.json build/release-assets/
       test: |
         set -euo pipefail
-        [ -f app/build/h1.fwsc ]
+        [ -f app/build/g1.fwsc ]
         sh tests/run_tests.sh
       packages: build/release-assets/*
 

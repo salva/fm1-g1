@@ -1,0 +1,76 @@
+# G1FS: perfil implementado 1, mapa USB 2
+
+## Geometría y primer montaje
+
+Se excluyen por completo la imagen actual `[0,0x93000)`, **64 KiB** para
+crecimiento `[0x93000,0xA3000)`, y todo a partir de `0xC8000` (anillo,
+calibración, bucle anterior, actualización, diagnóstico, estado y fábrica).
+La reserva no cambia el límite de imagen del cargador existente. No está
+habilitada para ejecutar una imagen mayor. Nunca se borra al reservarla.
+
+G1FS gestiona 37 sectores físicos NOR de 4096 B, 148 KiB brutos. Página 0:
+`G1FS`, etiqueta de perfil `GFP1`, época u64, borrados estimados u32, CRC
+u32 y sector físico u32. Se inicializa según demanda sobre sectores en blanco.
+Página 15 siempre a FF. Páginas 1 a 14: registros `G1PG`. Todo little endian,
+relleno FF. CRC32 reflejado, polinomio 0xEDB88320, estado inicial
+`~0x31504647`, complemento final, 256 B con campo CRC a cero. No hay FAT ni
+sector fijo de publicación. La etiqueta de perfil no identifica una unidad.
+
+`app/work.h` solo lee el legado. Encuentra la secuencia más nueva con CRC
+válido, incluyendo wrap de 32 bits. Usa los lectores de versiones H1 y vuelve
+a serializar en el formato vigente. El resultado `G1W1`, longitud del estado,
+longitud de bucle con SONG (ambas u32), estado, H1LP y H1SG, forma un único
+fichero. El montaje usa temporalmente los buffers de pantalla antes de activar
+el audio. La raíz de clave 0 confirma toda la conversión. Los datos huérfanos
+sin raíz no activan el formato. No existe conversión inversa automática. El
+legado se congela y consume espacio a propósito, como punto de retorno.
+
+## Registros y códec
+
+Cabecera: magia (4), tipo (1), versión (1), bytes útiles (2), ID (8), ordinal
+(2), clave (2), CRC (4). Datos en byte 24. ID lógico monotónico, recuperado
+por barrido. Una copia de GC conserva ID y contenido. Tipos:
+
+1. DATA: clave FFFF, hasta 232 B; máximo ocho páginas por fragmento.
+2. ROOT: tamaño lógico y CRC32 zlib del fichero en 24 y 28, número de
+   fragmentos en 32. Desde 88, hasta 15 descriptores de 11 B: ID, longitud
+   lógica u16 y número de páginas. Máximo lógico 24 KiB por fichero.
+3. DELETE: lápida persistente, una como máximo por clave eliminada.
+4. RECLAIM: sector víctima relativo, desgaste nuevo y época anterior a
+   partir de 24. Su ID es la época de la nueva cabecera. La intención
+   pendiente se resuelve en reposo antes de admitir más escrituras.
+
+La clave fija la representación. Trabajo (0), proyectos (1–32), presets y
+recursos (34–47): PackBits G1, siempre. Configuración separada (33) y bancos
+(48–63): bytes exactos. El host prepara el audio; G1FS nunca lo recomprime.
+Las claves 33–63 son infraestructura: no hay todavía instalador de bancos ni
+se han extraído del ejecutable las muestras de H1. Sin política adaptativa.
+Cada fragmento de 1640 B se procesa por separado. Control bajo 7 bits =
+longitud menos uno; bit 7 repite el byte siguiente, sin él siguen literales.
+Se codifican repeticiones de al menos tres bytes. Peor caso 1653 B: cada
+corte por repetición ahorra como mínimo el control extra de literales.
+
+## Escritura y desgaste
+
+Comparación exacta de fragmentos antes de escribir; si no cambia nada no
+se publica otra raíz. Copiar un proyecto solo publica otra raíz. Escribir
+primero los datos y después la raíz, con relectura por página. Se conservan
+28 páginas para reciclaje y se presupuesta un máximo de 121 para trabajo.
+El límite de admisión de copias es conservador: páginas vivas + 121 + nueva
+raíz ≤ 370. Puede agotarse la capacidad antes que los números de proyecto.
+
+Guardado de tomas por páginas durante reproducción como H1, sin borrados;
+la generación de la toma invalida una escritura incompleta. Ajustes con el
+retardo del motor y SAVE explícito. Reciclaje en reposo, sin voces ni colas
+según `h1_silent`. La recogida puede copiar varias páginas antes de un
+borrado. Primero se revalida el volumen sin la víctima. Los sectores menos
+gastados tienen preferencia; hay rotación de datos fríos al superar 32 ciclos
+de diferencia. El contador es una estimación desde la inicialización, no
+incluye desgaste anterior ni todos los reintentos físicos tras un apagado.
+
+`tests/g1fs.c` simula NOR con cortes en programación y borrado. `tests/migrate.py`
+verifica la primera conversión, el contenido de SONG, la independencia del
+original y el rechazo de datos ajenos. `tests/projects.txt` y `looppower.txt`
+recorren panel, reinicio y reproducción. Pendiente en hardware: arranque,
+latencia máxima de programación y GC, interrupción de alimentación real,
+polifonía, ambas memorias y conservación durante una actualización.
