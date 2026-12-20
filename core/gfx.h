@@ -5,16 +5,28 @@
  * Pixel centres are at integer coordinates. Everything clips to the screen, and shapes that run
  * off the edge are fine: the black around the panel is part of the picture. */
 #pragma once
+#include "h1.h"
 #include "mathx.h"
 
-#define FB_W 240
-#define FB_H 240
+#define FB_W H1_W
+#define FB_H H1_H
+#define G_BAND_ROWS 20
 
 enum { G_MAX, G_ADD, G_PAINT };   /* MAX: line art (crossings don't blow out); PAINT: alpha over (a = 0 erases) */
 
-/* The framebuffer is kept as words, so it sits on a word boundary whatever the linker puts in front of
- * it: g_clear writes it a word at a time, and the FM-1's CPU stops on a word written to an odd address. */
-extern uint32_t g_fb_w[FB_W * FB_H / 8];
+/* Once its pixels are no longer needed, a frame can lend their storage to two
+ * RGB565 transfer bands. Keep both frames word-aligned for g_clear on the FM-1. */
+typedef struct __attribute__((packed, aligned(4))) {
+    __extension__ union {
+        uint32_t pixels[H1_FB_BYTES / sizeof(uint32_t)];
+        uint16_t bands[2][FB_W * G_BAND_ROWS];
+    };
+    uint16_t palette[H1_PALETTE_SIZE];
+} GFrame;
+
+extern GFrame g_frames[2];
+extern GFrame *g_draw, *g_previous;
+#define g_fb_w (g_draw->pixels)
 #define g_fb ((uint8_t *)g_fb_w)
 
 /* Twelve equal steps above black. White (1) and system colours (2,3) are
@@ -38,12 +50,14 @@ static inline int g_index_at(unsigned pos)
     return (g_fb[pos >> 1] >> ((pos & 1) * 4)) & 15;
 }
 
-static inline void g_set_index_at(unsigned pos, int idx)
+static inline void g_store_index(uint8_t *fb, unsigned pos, int idx)
 {
-    uint8_t *p = &g_fb[pos >> 1];
+    uint8_t *p = &fb[pos >> 1];
     int shift = (pos & 1) * 4;
     *p = (uint8_t)((*p & ~(15 << shift)) | ((idx & 15) << shift));
 }
+
+static inline void g_set_index_at(unsigned pos, int idx) { g_store_index(g_fb, pos, idx); }
 
 static inline int g_index(int x, int y)
 {

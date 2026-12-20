@@ -1,11 +1,9 @@
 /* h1 - graphics primitives. See gfx.h. */
-#include "gfx.h"
+#include "internal.h"
 
-#ifdef H1_DEVICE
-uint32_t g_fb_w[FB_W * FB_H / 8] __attribute__((section(".pool")));
-#else
-uint32_t g_fb_w[FB_W * FB_H / 8];
-#endif
+GFrame g_frames[2] H1_POOL;
+GFrame *g_draw = &g_frames[0];
+GFrame *g_previous = &g_frames[1];
 
 static int gm = G_MAX;
 static int glevel = 255;      /* the ink level of the primitive being drawn, 0..255 */
@@ -27,7 +25,8 @@ void g_clear(void)
 
 void g_fade(int mul256)
 {
-    uint8_t fade[16];
+    uint8_t *fb = g_fb;
+    uint8_t fade[H1_PALETTE_SIZE];
     int i;
     if (mul256 >= 256)
         return;
@@ -35,15 +34,15 @@ void g_fade(int mul256)
         g_clear();
         return;
     }
-    for (i = 0; i < 16; i++) {
+    for (i = 0; i < H1_PALETTE_SIZE; i++) {
         fade[i] = (uint8_t)g_quant((g_expand(i) * mul256) >> 8);
         /* Rounding must not leave the last shade stuck indefinitely. */
         if (i >= 4 && fade[i] == i)
             fade[i] = (uint8_t)(i == 4 ? 0 : i - 1);
     }
-    for (i = 0; i < FB_W * FB_H / 2; i++) {
-        int pair = g_fb[i];
-        g_fb[i] = (uint8_t)(fade[pair & 15] | (fade[pair >> 4] << 4));
+    for (i = 0; i < H1_FB_BYTES; i++) {
+        int pair = fb[i];
+        fb[i] = (uint8_t)(fade[pair & 15] | (fade[pair >> 4] << 4));
     }
 }
 
@@ -54,9 +53,9 @@ static inline void set_level(f32 a)
 }
 
 /* Blend in intensity space, quantizing only the result. pos is a clipped pixel offset. */
-static inline void ink(int pos, int cov, int mode, int lev)
+static inline void ink(uint8_t *fb, int pos, int cov, int mode, int lev)
 {
-    int old = g_expand(g_index_at(pos)), v;
+    int old = g_expand(h1_pixel(fb, pos)), v;
     if (cov > 256)
         cov = 256;
     if (mode == G_PAINT) {
@@ -68,13 +67,13 @@ static inline void ink(int pos, int cov, int mode, int lev)
         if (v <= old || old == 255)
             return;
     }
-    g_set_index_at(pos, g_quant(v));
+    g_store_index(fb, pos, g_quant(v));
 }
 
 static inline void put(int x, int y, int cov)
 {
     if ((unsigned)x < FB_W && (unsigned)y < FB_H && cov > 0)
-        ink(y * FB_W + x, cov, gm, glevel);
+        ink(g_fb, y * FB_W + x, cov, gm, glevel);
 }
 
 static inline int cov_of(f32 c) { return c <= 0.0f ? 0 : (c >= 1.0f ? 256 : (int)(c * 256.0f)); }
@@ -83,17 +82,18 @@ static inline int cov_of(f32 c) { return c <= 0.0f ? 0 : (c >= 1.0f ? 256 : (int
  * destination reads except for the two possible unpaired endpoints. */
 static void solid_span(int p, int end)
 {
+    uint8_t *fb = g_fb;
     if (gm == G_PAINT) {
         int idx = g_quant(glevel);
         if ((p & 1) && p < end)
-            g_set_index_at(p++, idx);
+            g_store_index(fb, p++, idx);
         for (; p + 1 < end; p += 2)
-            g_fb[p / 2] = (uint8_t)(idx * 17);
+            fb[p / 2] = (uint8_t)(idx * 17);
         if (p < end)
-            g_set_index_at(p, idx);
+            g_store_index(fb, p, idx);
     } else {
         for (; p < end; p++)
-            ink(p, 256, gm, glevel);
+            ink(fb, p, 256, gm, glevel);
     }
 }
 
@@ -284,6 +284,7 @@ void g_ellipse(f32 cx, f32 cy, f32 rx, f32 ry, f32 w, f32 a)
 static void line_scan(f32 m0, f32 n0, f32 m1, f32 n1, f32 um, f32 un, f32 len, f32 R,
                       int mlim, int nlim, int mstride, int nstride, int skip)
 {
+    uint8_t *fb = g_fb;
     const int mode = gm, lev = glevel;
     const f32 slope = (n1 - n0) / (m1 - m0), reach = R / um + 0.01f;
     const f32 RR = R * R, solid = R > 1.0f ? (R - 1.0f) * (R - 1.0f) : -1.0f;
@@ -320,7 +321,7 @@ static void line_scan(f32 m0, f32 n0, f32 m1, f32 n1, f32 um, f32 un, f32 len, f
                 for (n = na; n <= nb; n++, p += nstride, s -= UM20) {   /* all of it beside the line */
                     int c = (R20 - (s < 0 ? -s : s)) >> 12;
                     if (c > 0)
-                        ink(p, c, mode, lev);
+                        ink(fb, p, c, mode, lev);
                 }
             } else {
                 for (n = na; n <= nb; n++, p += nstride, s -= UM20, t += UN16) {
@@ -346,7 +347,7 @@ static void line_scan(f32 m0, f32 n0, f32 m1, f32 n1, f32 um, f32 un, f32 len, f
                         c = d2 <= solid ? 256 : cov_of(R - sqrtfx(d2));
                     }
                     if (c > 0)
-                        ink(p, c, mode, lev);
+                        ink(fb, p, c, mode, lev);
                 }
             }
         }
@@ -479,11 +480,7 @@ void g_line(f32 x0, f32 y0, f32 x1, f32 y1, f32 w, f32 a) { line_seg(x0, y0, x1,
  * go. However often the path crosses itself, each pixel is cleared once: a 9-wide g_line with no ink
  * went over every pixel of a tangled cord five and six times, and that was most of its frame. */
 #define BED_WORDS ((FB_W + 31) / 32)
-#ifdef H1_DEVICE
-static uint32_t bed[FB_H * BED_WORDS] __attribute__((section(".pool")));
-#else
-static uint32_t bed[FB_H * BED_WORDS];
-#endif
+static uint32_t bed[FB_H * BED_WORDS] H1_POOL;
 static int bed_y0 = FB_H, bed_y1 = -1;           /* the rows that hold anything */
 static int32_t bed_x, bed_y;                     /* where the path is, 16.16 */
 static int bed_px, bed_py;
@@ -555,6 +552,7 @@ void g_bed_to(f32 x, f32 y)
 
 void g_bed_clear(void)
 {
+    uint32_t *pixels = g_fb_w;
     int y, w, n;
     for (y = bed_y0; y <= bed_y1; y++) {
         uint32_t *row = &bed[y * BED_WORDS];
@@ -564,7 +562,7 @@ void g_bed_clear(void)
             if (!m)
                 continue;
             row[w] = 0;
-            fw = &g_fb_w[(y * FB_W + w * 32) / 8];
+            fw = &pixels[(y * FB_W + w * 32) / 8];
             for (n = 0; m; n++, m >>= 8) {
                 static const uint8_t keep[4] = {0xff, 0xf0, 0x0f, 0};
                 uint8_t *p = (uint8_t *)&fw[n];
@@ -692,12 +690,12 @@ void g_fillv(const f32 *xy, int n, f32 ya, f32 a, f32 yb, f32 b) { fill_poly(xy,
 static const uint8_t BAYER[16] = {0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5};
 
 /* one pixel of soft ink, v = 0..65535. MAX and ADD as for lines; PAINT darkens what is there. */
-static inline void put_soft(int x, int y, int v)
+static inline void put_soft(uint8_t *fb, int x, int y, int v)
 {
     int pos = y * FB_W + x, old, step, bias;
     if (v <= 0)
         return;
-    old = g_index_at(pos);
+    old = h1_pixel(fb, pos);
     step = old == 1 ? 12 : imax(0, old - 3);
     bias = (BAYER[(y & 3) * 4 + (x & 3)] << 12) + 2048;
     if (gm == G_PAINT) {
@@ -708,7 +706,7 @@ static inline void put_soft(int x, int y, int v)
             return;
         step = gm == G_MAX ? q : imin(12, step + q);
     }
-    g_set_index_at(pos, step ? step + 3 : 0);
+    g_store_index(fb, pos, step ? step + 3 : 0);
 }
 
 void g_glow(f32 cx, f32 cy, f32 r, f32 a)
@@ -716,6 +714,7 @@ void g_glow(f32 cx, f32 cy, f32 r, f32 a)
     int x, y, x0, x1, y0, y1;
     f32 ir2, peak;
     G_POLL();
+    uint8_t *fb = g_fb;
     a = sat(a * gdim);
     if (r < 1.0f || a < 0.004f)
         return;
@@ -734,7 +733,7 @@ void g_glow(f32 cx, f32 cy, f32 r, f32 a)
         for (x = x0; x <= x1; x++) {
             f32 dx = (f32)x - cx, f = 1.0f - (dx * dx + dy * dy) * ir2;
             if (f > 0.0f)
-                put_soft(x, y, (int)(f * f * peak));
+                put_soft(fb, x, y, (int)(f * f * peak));
         }
     }
 }
@@ -744,6 +743,7 @@ void g_beam(f32 x0, f32 y0, f32 x1, f32 y1, f32 w0, f32 w1, f32 a0, f32 a1, f32 
     f32 dx = x1 - x0, dy = y1 - y0, l2 = dx * dx + dy * dy, len, il, ux, uy, h0 = w0 * 0.5f, h1 = w1 * 0.5f, hm = maxf(h0, h1) + 1.0f, bias;
     int x, y, ya, yb, bx0, bx1;
     G_POLL();
+    uint8_t *fb = g_fb;
     a0 = sat(a0 * gdim); a1 = sat(a1 * gdim);
     if (l2 < 0.25f || (a0 < 0.004f && a1 < 0.004f))
         return;
@@ -781,7 +781,7 @@ void g_beam(f32 x0, f32 y0, f32 x1, f32 y1, f32 w0, f32 w1, f32 a0, f32 a1, f32 
             if (c > 1.0f) c = 1.0f;
             if (al < 0.5f) c *= al + 0.5f;
             else if (al > len - 0.5f) c *= len + 0.5f - al;
-            put_soft(x, y, (int)(c * (a0 + (a1 - a0) * t) * 65535.0f));
+            put_soft(fb, x, y, (int)(c * (a0 + (a1 - a0) * t) * 65535.0f));
         }
     }
 }
