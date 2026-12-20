@@ -45,6 +45,16 @@ assert boot(converted) == converted
 no_legacy = bytearray(converted)
 no_legacy[END:0xdc000] = b'\xff' * (0xdc000 - END)
 assert boot(no_legacy) == no_legacy
+# The largest loop + SONG must survive borrowing the packed frame during
+# import and again on the next boot. State loading resets the UI in between.
+large = bytearray(b'\xff' * 1048576)
+full = loop[:6] + struct.pack('<HHH', 2048, 4096, 0)
+full += b''.join(struct.pack('<H', i) + loop[14 + 8*(i%2):20 + 8*(i%2)] for i in range(2048))
+assert len(full) == 16396
+record(large, END, 1, full + song)
+checks = 'expect fs_blocked 0\nexpect loop_size 16396\nexpect panel\n'
+migrated = boot(large, checks)
+assert boot(migrated, checks) == migrated
 # Check that the actual active root contains H1SG, including its arrangement.
 chunks = {}
 for i in range(START, END, 256):

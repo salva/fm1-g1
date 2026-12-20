@@ -41,6 +41,9 @@ ASAN_OPTIONS=detect_leaks=0 build/g1ink
     core/*.c tests/packed.c -o build/g1packed -lm
 ASAN_OPTIONS=detect_leaks=0 build/g1packed
 "${CC:-cc}" -std=c99 -O1 -g -ffp-contract=off -fsanitize=address,undefined -fno-sanitize-recover=all -w \
+    core/*.c tests/display.c -o build/g1display -lm
+ASAN_OPTIONS=detect_leaks=0 build/g1display
+"${CC:-cc}" -std=c99 -O1 -g -ffp-contract=off -fsanitize=address,undefined -fno-sanitize-recover=all -w \
     core/*.c tests/layers.c -o build/h1layers -lm
 ASAN_OPTIONS=detect_leaks=0 build/h1layers
 "${CC:-cc}" -std=c99 -O1 -g -ffp-contract=off -fsanitize=address,undefined -fno-sanitize-recover=all -w \
