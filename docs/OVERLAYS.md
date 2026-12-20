@@ -6,6 +6,44 @@ los módulos se comprimirían **en el ordenador, dentro del firmware**. El
 códec de código es independiente de G1FS. `boot_pack` de fm1-base descomprime
 al arranque y no implementa por sí solo esta política.
 
+## Unidad de carga: funcionalidad con varias entradas
+
+Cada pantalla o banco se enlaza y comprime como bloque. En flash se propone
+una cabecera de 16 bytes (versión ABI y número de entradas u16, tamaño en
+RAM, tamaño comprimido y CRC32 u32), seguida del bloque LZ4. El bloque
+descomprimido comienza con la tabla de punteros de función de 32 bits,
+seguida del código público, auxiliares privados y constantes del módulo.
+Los datos mutables que deban sobrevivir al cambio de pantalla son residentes.
+
+Por ejemplo, la interfaz de la vista de capas sería:
+
+```c
+typedef struct {
+    int  (*button)(int btn);
+    void (*hold)(void);
+    int  (*key)(int key, int down);
+    void (*volume)(int delta);
+    void (*draw)(void);
+} LayersApi;
+```
+
+El código residente selecciona por ID y versión, valida la tabla y llama a
+la entrada tipada dentro del despacho. No entrega el puntero al cliente.
+`lv_key_up` y `lv_toast` son privados; no necesitan entrada. Un módulo puede
+seguir **en caché, inactivo**, tras volver al despachador: un giro y cien
+fotogramas en la misma pantalla requieren una sola descompresión. Las
+pruebas de si la vista está activa deben quedar en el residente para que
+`layview_hold` no provoque una carga en cada fotograma de HOME.
+
+En HOME el renderizador del instrumento invoca primitivas `g_*`. Si se
+superponen los dibujos, las primitivas, `G_POLL` y `send_some` deben quedar
+residentes. La tabla `insts` conservaría un ID de banco e índice de entrada
+o un adaptador residente, nunca una dirección reemplazable. `draw_layview`
+puede aparecer encima de HOME: cargar dos bancos por fotograma sería legal
+tras cada retorno pero costoso. Mantener esa vista residente si se eligen
+los bancos de dibujos. La interfaz de audio de cada instrumento se separa
+siempre de su dibujo.
+
 ## Una única ventana, sin anidamiento
 
 - El enlazador asigna a todos los segmentos la misma dirección de ejecución
@@ -32,11 +70,22 @@ al arranque y no implementa por sí solo esta política.
 
 ## Medición
 
-Tras `./build.sh --release 0.2.0`, ejecutar `python3 tools/overlay_budget.py`
-(o pasar símbolos concretos). Mide y comprueba la descompresión LZ4 por
-función; no prueba que cada función sea elegible o relocatable. En el primer
-binario de prueba, las seis funciones sumaban 3794 B y ocupaban 3632 B
-comprimidas. Los 162 B brutos no justifican aún el despachador, las tablas,
-la descompresión y una ventana de al menos 1006 B. Repetir con módulos de
-edición mayores antes de reservar SRAM. Criterio: ahorro neto medido en el
-paquete, sin reducir el margen de seguridad de RAM ni la continuidad de audio.
+Tras `./build.sh --release 0.2.0`, ejecutar `python3 tools/overlay_budget.py`.
+Los símbolos pasados como argumentos forman un único módulo. El ensayo usa
+desplazamientos en vez de direcciones definitivas, alinea a cuatro bytes,
+comprime conjuntamente y comprueba cada entrada después de descomprimir.
+No genera código ejecutable. Estimación del ELF E60C0150, en bytes:
+
+| Alternativa | Entradas | XIP | Flash con tabla y cabecera | RAM máxima | Ahorro |
+|---|---:|---:|---:|---:|---:|
+| Vista de capas | 5 | 1 254 | 1 212 | 1 276 | 42 |
+| Primitivas gráficas | 22 | 14 382 | 12 396 | 14 500 | 1 986 |
+| Dibujos en un módulo | 16 | 109 410 | 86 276 | 109 492 | 23 134 |
+| Dibujos en siete bancos | 2–3 por banco | 109 410 | 91 908 | 16 368 | 17 502 |
+
+No sumar alternativas. Faltan el coste del cargador, adaptadores, cambios
+del enlazado y auxiliares no capturados por los símbolos. Quedan 2 364 B
+de SRAM sobre el margen de 8 KiB. Investigar si la ventana puede compartir
+los 23 040 B del lienzo de sistema `cv_px` **solo** demostrando exclusión
+con las pantallas de diagnóstico, actualización, recuperación y su DMA.
+Las bandas de pantalla de G1 sí están en uso mientras se dibuja.
