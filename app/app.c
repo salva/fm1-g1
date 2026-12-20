@@ -9,12 +9,14 @@ static uint16_t band[2][240 * BAND_ROWS] PLAT_POOL;   /* two, so one can go out 
 static uint16_t pal_be[H1_PALETTE_SIZE]; /* the palette as the panel wants it: big-endian */
 static uint32_t band_i;
 
-static void palette_sync(void)
+static void queue_picture(void)
 {
-    const uint16_t *pal = h1_palette();
+    const uint16_t *pal;
     uint32_t i;
     /* Called only after send_rest: a change of instrument must not recolor
      * a queued rectangle belonging to the preceding frame. */
+    h1_present_begin();
+    pal = h1_panel_palette();
     for (i = 0; i < H1_PALETTE_SIZE; i++)
         pal_be[i] = (uint16_t)((pal[i] >> 8) | (pal[i] << 8));
 }
@@ -198,7 +200,7 @@ int app_host_cmd(const char *cmd, const char *a, const char *b, const char *c, c
         /* Drain the actual DMA path, then check every simulated LCD pixel,
          * including clean regions that were not in the last dirty queue. */
         const uint8_t *packed = h1_panel();
-        const uint16_t *palette = h1_palette();
+        const uint16_t *palette = h1_panel_palette();
         send_rest();
         for (unsigned i = 0; i < H1_W * H1_H; i++) {
             unsigned index = (packed[i / 2] >> ((i & 1u) * 4)) & 15u;
@@ -469,8 +471,7 @@ void app_frame(void)
     h1_frame(plat_ms());                                    /* (and most of the last frame goes out meanwhile) */
     t1 = plat_ticks24();
     send_rest();                                            /* what is left of the last frame */
-    palette_sync();
-    h1_present_begin();                                     /* this frame, queued: it goes out during the next */
+    queue_picture();                                        /* this frame, queued: it goes out during the next */
     t2 = plat_ticks24();
     sent.bytes += h1_present_bytes();
     sent.rects += (uint32_t)h1_present_rects();

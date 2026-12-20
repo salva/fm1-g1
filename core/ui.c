@@ -152,6 +152,7 @@ static uint32_t btn_ms[H1_NBTN];
 static uint8_t btn_fired[H1_NBTN];
 
 static uint16_t pal[H1_PALETTE_SIZE];
+static uint16_t panel_pal[H1_PALETTE_SIZE];
 static uint8_t pal_key[5];
 static uint32_t prev_w[H1_FB_BYTES / sizeof(uint32_t)] H1_POOL;   /* one word per 8-pixel tile */
 #define prev_fb ((uint8_t *)prev_w)
@@ -1146,7 +1147,6 @@ static APART void build_palette(void)
         uint32_t b = (uint32_t)((f32)ink[2] * v * (31.0f / 255.0f) + 0.5f);
         pal[i] = (uint16_t)((r << 11) | (g << 5) | b);
     }
-    force_full = 1;
 }
 
 /* ---- drawing ---------------------------------------------------------------------------- */
@@ -1573,17 +1573,23 @@ SMALL void ui_init(void)
 #define TILES (FB_W / 8)
 #define PRESENT_RECT 200                 /* what a rectangle costs besides its pixels, in bytes' worth of time */
 #define PRESENT_GAP 256                  /* clean pixels' bytes it is cheaper to send than to start another rectangle */
-static uint32_t row_tiles(int y)
+static uint32_t snapshot_row(int y, int palette_changed)
 {
-    const uint32_t *wa = &g_fb_w[y * TILES], *wb = &prev_w[y * TILES];
-    uint32_t m = 0;
+    const uint32_t *wa = &g_fb_w[y * TILES];
+    uint32_t *wb = &prev_w[y * TILES];
+    uint32_t m = force_full ? (1u << TILES) - 1u : 0;
     int t;
-    if (force_full)
-        return (1u << TILES) - 1u;
     for (t = 0; t < TILES; t++) {
         uint32_t a = wa[t], b = wb[t];
-        for (; a != b; a >>= 4, b >>= 4)
-            if (pal[a & 15u] != pal[b & 15u]) {
+        int i;
+        /* Even an RGB alias needs its new index in the snapshot: changing
+         * the palette on the next frame may separate the two colours. */
+        if (a != b)
+            wb[t] = a;
+        if (force_full || (!palette_changed && a == b))
+            continue;
+        for (i = 0; i < 8; i++, a >>= 4, b >>= 4)
+            if (pal[a & 15u] != panel_pal[b & 15u]) {
                 m |= 1u << t;
                 break;
             }
@@ -1597,11 +1603,13 @@ static uint32_t row_tiles(int y)
 
 void h1_present_begin(void)
 {
-    int y = 0;
+    int y = 0, i, palette_changed = 0;
+    for (i = 0; i < H1_PALETTE_SIZE; i++)
+        palette_changed |= pal[i] != panel_pal[i];
     rq_n = rq_i = 0;
     rq_bytes = 0;
     while (y < FB_H) {
-        uint32_t rm[20], all = row_tiles(y);
+        uint32_t rm[20], all = snapshot_row(y, palette_changed);
         int n = 0, y0 = y, t = 0;
         if (!all) {
             y++;
@@ -1609,15 +1617,17 @@ void h1_present_begin(void)
         }
         rm[n++] = all;
         for (y++; y < FB_H && n < 20; y++) {
-            uint32_t m = row_tiles(y);
-            if (!m)
+            uint32_t m = snapshot_row(y, palette_changed);
+            if (!m) {
+                y++;                            /* already snapshotted this clean row */
                 break;
+            }
             rm[n++] = m;
             all |= m;
         }
         while (t < TILES) {
             uint32_t run;
-            int t0, t1, r0 = 0, r1 = n - 1, yy, x0, x1;
+            int t0, t1, r0 = 0, r1 = n - 1, x0, x1;
             if (!(all >> t & 1u)) {
                 t++;
                 continue;
@@ -1638,13 +1648,6 @@ void h1_present_begin(void)
             while (!(rm[r1] & run)) r1--;
             x0 = t0 * 8;
             x1 = t1 * 8 + 7;
-            for (yy = y0 + r0; yy <= y0 + r1; yy++) {
-                const uint32_t *src = &g_fb_w[yy * TILES];
-                uint32_t *dst = &prev_w[yy * TILES];
-                int k;
-                for (k = t0; k <= t1; k++)
-                    dst[k] = src[k];
-            }
             rq[rq_n][0] = (uint8_t)x0;
             rq[rq_n][1] = (uint8_t)(y0 + r0);
             rq[rq_n][2] = (uint8_t)(x1 - x0 + 1);
@@ -1654,6 +1657,8 @@ void h1_present_begin(void)
             t = t1 + 1;
         }
     }
+    for (i = 0; i < H1_PALETTE_SIZE; i++)
+        panel_pal[i] = pal[i];
     force_full = 0;
 }
 
@@ -1673,6 +1678,7 @@ int h1_present_left(void) { return rq_n - rq_i; }
 uint32_t h1_present_bytes(void) { return rq_bytes; }
 int h1_present_rects(void) { return rq_n; }
 const uint8_t *h1_panel(void) { return prev_fb; }
+const uint16_t *h1_panel_palette(void) { return panel_pal; }
 void h1_while_drawing(void (*fn)(void)) { g_poll_fn = fn; }
 
 /* all of it at once, for a port that has nothing better to do while it waits */

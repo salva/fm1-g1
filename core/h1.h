@@ -79,11 +79,13 @@ typedef void (*h1_blit_fn)(int x, int y, int w, int h);
 uint32_t h1_present(h1_blit_fn blit);
 /* The same in pieces, for a panel that is slow to take its pixels (the FM-1's: a full screen is 21 ms):
  * begin() finds what changed and queues it, next() hands out one rectangle at a time, and the pixels
- * of a queued rectangle are read from h1_panel(), which the next h1_frame does not touch. So the queue
+ * of a queued rectangle are read from h1_panel() with h1_panel_palette(). Both are frozen
+ * until the next begin(), even while h1_frame changes h1_framebuffer() and h1_palette(). So the queue
  * can go out while the next frame is drawn: h1_while_drawing(fn) has fn called many times a frame from
  * inside the drawing, and fn sends a rectangle when the panel is ready for one. Empty the queue before
  * the next begin(). */
 void h1_present_begin(void);
+const uint16_t *h1_panel_palette(void);
 int h1_present_next(int *x, int *y, int *w, int *h);   /* 0: the queue is empty */
 int h1_present_left(void);                       /* rectangles still queued */
 int h1_present_rects(void);                      /* rectangles the last begin() queued */

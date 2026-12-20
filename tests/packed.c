@@ -16,6 +16,7 @@ static void queue(void)
     for (i = 0; i < H1_W * H1_H; i++)
         want[i / H1_W][i % H1_W] = palette[(fb[i / 2] >> (4 * (i & 1))) & 15];
     h1_present_begin();
+    assert(!memcmp(h1_panel(), fb, H1_FB_BYTES));
     assert(h1_panel() != fb && h1_present_left() == h1_present_rects());
 }
 
@@ -24,14 +25,16 @@ static void drain(void)
     const uint8_t *panel = h1_panel();
     int x, y, w, h, i, j, n = 0;
     uint32_t pixels = 0;
+    const uint16_t *frozen = h1_panel_palette();
+    assert(!memcmp(frozen, palette, sizeof palette));
     while (h1_present_next(&x, &y, &w, &h)) {
         assert(x >= 0 && w > 0 && x + w <= H1_W && !(x % 8) && !(w % 8));
         assert(y >= 0 && h > 0 && h <= 20 && y + h <= H1_H);
         for (j = y; j < y + h; j++)
             for (i = x; i < x + w; i += 2) {
                 int pair = panel[j * H1_FB_STRIDE + i / 2];
-                shown[j][i] = palette[pair & 15];
-                shown[j][i + 1] = palette[pair >> 4];
+                shown[j][i] = frozen[pair & 15];
+                shown[j][i + 1] = frozen[pair >> 4];
             }
         pixels += w * h;
         n++;
@@ -95,7 +98,36 @@ int main(void)
     assert(palette[3] == 0x07e0 && palette[15] == 0x001f);
     drain();
     assert(h1_present(NULL) == 0);
-    for (i = 3; i < 30; i++) {
+    /* A palette-only edit must update just the single coloured tile, not
+     * the black background or a system-colour pixel on another row. */
+    g_clear();
+    g_set_index(239, 239, H1_PAL_GREEN);
+    g_set_index(3, 0, 15);
+    queue();
+    drain();
+    h1_set_ink(h1_instrument(), 0, 255, 0);
+    h1_frame(48);
+    g_clear();
+    g_set_index(239, 239, H1_PAL_GREEN);
+    g_set_index(3, 0, 15);
+    queue();
+    assert(h1_present_rects() == 1 && h1_present_bytes() == 216);
+    drain();
+    /* Switching to a system alias costs no transfer. A later change of
+     * instrument ink must not recolour that pixel or leave a stale index. */
+    g_set_index(3, 0, H1_PAL_GREEN);
+    queue();
+    assert(!h1_present_rects());
+    drain();
+    h1_set_ink(h1_instrument(), 255, 0, 0);
+    h1_frame(64);
+    g_clear();
+    g_set_index(239, 239, H1_PAL_GREEN);
+    g_set_index(3, 0, H1_PAL_GREEN);
+    queue();
+    assert(!h1_present_rects());
+    drain();
+    for (i = 5; i < 30; i++) {
         if (!(i % 5))
             h1_encoder(H1_ENC_SELECT, 1);
         h1_frame(i * 16);

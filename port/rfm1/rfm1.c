@@ -263,7 +263,7 @@ static void lights(void)
 static uint16_t pal_be[H1_PALETTE_SIZE];
 static void blit(int x, int y, int w, int h)
 {
-    const uint8_t *fb = h1_framebuffer();
+    const uint8_t *fb = h1_panel();
     int i, j;
     for (j = y; j < y + h; j++)
         for (i = x; i < x + w; i++)
@@ -274,11 +274,15 @@ static void picture(void)
 {
     const uint16_t *pal;
     uint32_t i;
+    int x, y, w, h;
     h1_frame(ms_now);
-    pal = h1_palette();
+    h1_present_begin();
+    pal = h1_panel_palette();
     for (i = 0; i < H1_PALETTE_SIZE; i++)
         pal_be[i] = (uint16_t)((pal[i] >> 8) | (pal[i] << 8));
-    link_bytes = h1_present(blit);
+    link_bytes = h1_present_bytes();
+    while (h1_present_next(&x, &y, &w, &h))
+        blit(x, y, w, h);
     if (link_bytes)
         panel.lcd_writes++;
 }

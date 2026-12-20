@@ -119,8 +119,7 @@ static int g1_hold(void)
     h1_toast("G1 USB BACKUP");
     h1_frame(plat_ms());
     send_rest();
-    palette_sync();
-    h1_present_begin();
+    queue_picture();
     send_rest();
     while (g1_live()) {
         const uint8_t *p;
