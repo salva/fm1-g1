@@ -54,6 +54,20 @@ and `app/fm1.toml` sets `cpu2_fallback`, so an FM-1 that fails a check goes on w
 it is switched off. A misread inside a job's own data is not checked. The timing readout ends with
 `CORES 2` and how deep the second core's stack has gone, or `CORES 1` and why.
 
+## Sine lookup
+
+`dsp_init()` generates 513 floats from zero through π/2 inclusive. `tsin()`
+reflects the interval in odd quadrants and changes sign in the second half.
+It preserves the original 2,048 intervals per turn and interpolation order.
+The table costs 2,052 bytes instead of 8,196. Sharing the function across
+instruments also reduces flash compared with inlining at every call site.
+
+This is a per-sample operation (five calls per voice for KNOT). In one host
+run of `build/sine-test --bench`, full and quarter lookups took 3.66 and
+5.65 ns. With anchors every 16 intervals, direct offsets (lossy) and corrected
+linear predictions (exact) each used 1,220 bytes and took 9.16 and 10.88 ns.
+Both experiments stay in the host test. Check audio load on the FM-1 separately.
+
 ## The picture
 
 G1's animation profile uses two 240 × 240 packed 4-bit buffers. Each is 28,800 bytes:
@@ -286,18 +300,19 @@ treatments of it (slowed, small, shuffled): eight separate sampled kits would no
 
 ## RAM and flash on the device
 
-G1 0.2.0 dual-core release build with rotating frames (`a7d3218`). Against
-the fixed 4-bit build this saves 21,164 bytes of SRAM. Against the 8-bit build
-(`18014f4`) this saves 79,692 bytes at a cost of 4,336 bytes of flash.
-After the 8,192-byte reserve the remaining application budget is 82,056 bytes.
+G1 0.2.0 dual-core release build with rotating frames and quarter-wave sine
+(`1d83dee`). The rotating frames saved 21,164 bytes of SRAM and the sine
+table saved another 6,144. Against the 8-bit build (`18014f4`) this saves
+85,836 bytes of SRAM and 6,144 bytes of flash. After the 8,192-byte reserve
+the remaining application budget is 88,200 bytes.
 
 | | Bytes | Of |
 |---|---|---|
-| App image | 571,040 | the 581,564-byte app slot, with 10,524 free |
+| App image | 560,560 | the 581,564-byte app slot, with 21,004 free |
 | RAM code | 5,764 | |
-| `.data` + `.bss` | 100,676 | |
+| `.data` + `.bss` | 94,532 | |
 | Pool | 278,436 | |
-| SRAM including alignment | 384,888 | 475,136, with 90,248 free |
+| SRAM including alignment | 378,744 | 475,136, with 96,392 free |
 
 `app/fm1.toml` sets `ram_layout = "packed"`: RAM code, `.data`/`.bss` and the pool share one
 budget. `app/app.h` cuts fm1-base's own canvas to a 48-row strip (23 KB, down from 69 KB), since G1 draws with

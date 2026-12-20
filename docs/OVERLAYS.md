@@ -86,7 +86,8 @@ No genera código ejecutable. Estimación del ELF E60C0150, en bytes:
 No sumar alternativas. Faltan el coste del cargador, adaptadores, cambios
 del enlazado y auxiliares no capturados por los símbolos. En esa compilación
 quedaban 2 364 B de SRAM sobre el margen de 8 KiB. Con el [perfil gráfico
-de 4 bits y búferes rotativos](ARCHITECTURE.md#the-picture) quedan 82 056 B sobre ese margen;
+de 4 bits y búferes rotativos](ARCHITECTURE.md#the-picture) y la tabla de seno
+de un cuarto de onda quedan 88 200 B sobre ese margen;
 la ventana de 16 KiB cabría sin compartir el lienzo de sistema `cv_px`.
 Repetir la simulación con el nuevo ELF antes de elegir bancos.
 Las bandas de pantalla de G1 sí están en uso mientras se dibuja.
