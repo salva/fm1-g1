@@ -21,8 +21,8 @@
  *
  * It checks what the checkers cannot see: every rectangle sent to the panel is inside the screen
  * and no taller than a band (20 rows), after any state the values a picture and a sound index
- * with are in range, and a frame sent the way the device sends it (in pieces, while the next one is
- * drawn) leaves the panel showing exactly that frame. */
+ * with are in range, and a frame sent in pieces through the reclaimed pixels leaves the panel
+ * showing exactly that frame before the next draw. */
 #include <pthread.h>
 #include <semaphore.h>
 #include <stdio.h>
@@ -49,12 +49,6 @@ static void die(const char *what, int a, int b, int c, int d)
 {
     fprintf(stderr, "FAIL (%s, seed %u): %s %d %d %d %d\n", part, seed_now, what, a, b, c, d);
     exit(1);
-}
-
-static void blit(int x, int y, int w, int h)
-{
-    if (x < 0 || y < 0 || w <= 0 || h <= 0 || x + w > H1_W || y + h > H1_H || h > 20)
-        die("a rectangle the device cannot take", x, y, w, h);
 }
 
 extern uint32_t h1_fuzz_nan;                 /* core/synth.c, in this build: samples that were not numbers */
@@ -107,33 +101,71 @@ static void sound(uint32_t n)
             die("a sample outside 24 bits", (int)i, (int)lr[i], 0, 0);
 }
 
-/* The device sends a frame while the next one is drawn (h1_present_begin, _next, h1_while_drawing).
- * Here the same, with a panel of our own: rectangles leave the queue at any moment of the next frame's
- * drawing, and when the queue is empty the panel has to show exactly the frame that was queued. */
-static uint16_t shown[H1_W * H1_H], want[H1_W * H1_H], pal_then[H1_PALETTE_SIZE];
-static int piped, have_want;
+/* Compare both presentation APIs with a full conversion made before the swap. */
+static uint16_t shown[H1_W * H1_H], want[H1_W * H1_H];
+static int piped, rects;
+static uint32_t bytes;
+static const uint8_t *last_fb;
+static const uint16_t *last_pal;
 
 static int pixel(const uint8_t *px, int i)
 {
     return (px[i / 2] >> (4 * (i & 1))) & 15;
 }
 
-static void pipe_one(void)
+static void blit(int x, int y, int w, int h)
 {
     const uint8_t *px = h1_panel();
-    int x, y, w, h, i, j;
-    if (!h1_present_next(&x, &y, &w, &h))
-        return;
-    blit(x, y, w, h);
-    for (j = y; j < y + h; j++)
-        for (i = x; i < x + w; i++)
-            shown[j * H1_W + i] = pal_then[pixel(px, j * H1_W + i)];
+    const uint16_t *pal = h1_panel_palette();
+    uint16_t *band = h1_transfer_band(rects & 1);
+    int i, j;
+    if (x < 0 || y < 0 || w <= 0 || h <= 0 || w > H1_W - x || h > H1_H - y ||
+        h > 20 || ((x | y | w | h) & 7))
+        die("a rectangle the device cannot take", x, y, w, h);
+    if (px != last_fb || pal != last_pal || !band)
+        die("wrong panel pair or missing band", x, y, w, h);
+    for (j = 0; j < h; j++)
+        for (i = 0; i < w; i++)
+            band[j * w + i] = pal[pixel(px, (y + j) * H1_W + x + i)];
+    for (j = 0; j < h; j++)
+        memcpy(shown + (y + j) * H1_W + x, band + j * w, w * sizeof *band);
+    bytes += 2u * w * h + 200u;
+    if (++rects > (H1_W / 8) * (H1_H / 8))
+        die("too many rectangles", rects, x, y, h);
 }
 
-static void pipe_poll(void)
+static void present(void)
 {
-    if (piped && below(4) == 0)
-        pipe_one();
+    const uint8_t *fb = h1_framebuffer();
+    const uint16_t *pal = h1_palette();
+    int i, x, y, w, h;
+    if (!fb || !pal || fb == last_fb || pal == last_pal)
+        die("frame pair did not switch", 0, 0, 0, 0);
+    last_fb = fb;
+    last_pal = pal;
+    for (i = 0; i < H1_W * H1_H; i++)
+        want[i] = pal[pixel(fb, i)];
+    bytes = rects = 0;
+    if (piped) {
+        h1_present_begin();
+        memset(h1_transfer_band(0), 0xa5, 4800 * sizeof(uint16_t));
+        memset(h1_transfer_band(1), 0x5a, 4800 * sizeof(uint16_t));
+        while (h1_present_next(&x, &y, &w, &h)) {
+            blit(x, y, w, h);
+            if (h1_present_left() != h1_present_rects() - rects)
+                die("wrong remaining count", h1_present_left(), h1_present_rects(), rects, 0);
+        }
+    } else {
+        uint32_t sent = h1_present(blit);
+        if (sent != bytes)
+            die("wrong transfer cost", sent, bytes, 0, 0);
+    }
+    if (h1_present_left() || h1_present_rects() != rects || h1_present_bytes() != bytes)
+        die("wrong queue totals", h1_present_rects(), rects, h1_present_bytes(), bytes);
+    if (memcmp(shown, want, sizeof shown))
+        die("the panel does not show the frame that was sent", 0, 0, 0, 0);
+    if (h1_panel() != fb || h1_panel_palette() != pal || h1_framebuffer() != fb || h1_palette() != pal)
+        die("presentation lost the rendered pair", 0, 0, 0, 0);
 }
 
 static void frame(uint32_t ms, int with_sound)
@@ -142,24 +174,7 @@ static void frame(uint32_t ms, int with_sound)
     if (with_sound)
         sound(ms > 16 ? 256u * 3u : 256u * (uint32_t)(1 + below(3)));
     h1_frame(now_ms);
-    if (piped) {
-        const uint8_t *fb = h1_framebuffer();
-        int i;
-        while (h1_present_left())
-            pipe_one();
-        if (have_want && memcmp(shown, want, sizeof shown))
-            die("the panel does not show the frame that was sent", 0, 0, 0, 0);
-        memcpy(pal_then, h1_palette(), sizeof pal_then);
-        h1_present_begin();
-        if (h1_present_rects() > 512 || (h1_panel() == fb))
-            die("the queue", h1_present_rects(), 0, 0, 0);
-        for (i = 0; i < H1_W * H1_H; i++)
-            want[i] = pal_then[pixel(fb, i)];
-        have_want = 1;
-    } else {
-        h1_present(blit);
-        have_want = 0;
-    }
+    present();
     if (h1_instrument() < 0 || h1_instrument() >= h1_instrument_count() || h1_algorithm() < 0 || h1_algorithm() >= nalgos(h1_instrument()) ||
         h1_page() < 0 || h1_page() > 10)
         die("out of range", h1_instrument(), h1_algorithm(), h1_page(), 0);
@@ -292,9 +307,10 @@ static void fresh(uint32_t t0)
     default: h1_two_cores(0, 0); break;
     }
     h1_stems(rnd() & 1u ? stem_frame : 0, 10);
-    h1_while_drawing(pipe_poll);
     h1_midi_out(midi_out_check);
-    have_want = 0;
+    last_fb = NULL;
+    last_pal = NULL;
+    memset(shown, 0xa5, sizeof shown);
     piped = (int)(rnd() & 1u);                   /* half the time as the device sends, half all at once */
     now_ms = t0;
     keys_down = btns_down = 0;
