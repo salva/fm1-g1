@@ -73,8 +73,10 @@ intensities: blend in intensity space and quantize on write. System indices are 
 not the three faintest shades. Keep them out of intensity effects. Animation and ordinary
 UI drawing share black and the twelve ink shades. No per-pixel layer or third buffer is needed.
 Each buffer has its own palette. The dirty pass compares the new index through
-`h1_palette()` with the previous index through `h1_panel_palette()`. Matching words
-can be skipped only with matching palettes. An unused palette change needs no transfer.
+`h1_palette()` with the previous index through `h1_panel_palette()`. XOR compares
+eight indices at once. A 16-bit change mask identifies recoloured entries; if only
+instrument ink changed, an identical word containing only system indices is clean.
+An unused palette change needs no transfer. Startup forces a complete repaint.
 Even when two different indices look identical, retain the new index in the snapshot.
 Only after all rows are compared is the new palette copied into the panel snapshot.
 
@@ -272,14 +274,14 @@ treatments of it (slowed, small, shuffled): eight separate sampled kits would no
 
 ## RAM and flash on the device
 
-G1 0.2.0 dual-core release build `B6E46EC5`, with the animation palette and
+G1 0.2.0 dual-core release build from `5a57fc8`, with the animation palette and
 paired snapshots. Against the 8-bit build (`18014f4`) this saves 58,528 bytes
-of SRAM at a cost of 4,336 bytes of flash. After the 8,192-byte reserve the
+of SRAM at a cost of 4,208 bytes of flash. After the 8,192-byte reserve the
 remaining application budget is 60,892 bytes.
 
 | | Bytes | Of |
 |---|---|---|
-| App image | 571,040 | the 581,564-byte app slot, with 10,524 free |
+| App image | 570,912 | the 581,564-byte app slot, with 10,652 free |
 | RAM code | 5,764 | |
 | `.data` + `.bss` | 102,704 | |
 | Pool | 297,572 | |
