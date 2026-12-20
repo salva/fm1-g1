@@ -56,27 +56,19 @@ it is switched off. A misread inside a job's own data is not checked. The timing
 
 ## Sine lookup
 
-`dsp_init()` generates 513 floats from zero through π/2 inclusive. `tsin()`
+`dsp_init()` generates 513 unsigned 16-bit values from zero through π/2 inclusive. `tsin()`
 reflects the interval in odd quadrants and changes sign in the second half.
 It preserves the original 2,048 intervals per turn and interpolation order.
-The table costs 2,052 bytes instead of 8,196. Sharing the function across
-instruments also reduces flash compared with inlining at every call site.
+The table costs 1,026 bytes instead of 8,196. The R3 compiler converts both
+samples with `utof`, interpolates in FP32, then multiplies by a constant
+1/65535 so both endpoints are exact. No runtime division is needed.
 
-This is a per-sample operation (five calls per voice for KNOT). In one host
-run of `build/sine-test --bench`, full and quarter lookups took 3.66 and
-5.65 ns. With anchors every 16 intervals, direct offsets (lossy) and corrected
-linear predictions (exact) each used 1,220 bytes and took 9.16 and 10.88 ns.
-Both experiments stay in the host test. Check audio load on the FM-1 separately.
-
-For experimental half storage set `-DG1_SINE_FP16=1` in `app/fm1.toml`
-(`o2_cflags`) and rebuild. For standalone host tests pass the same flag
-to the C compiler. JieLi R3 uses `__fp16` with two native `ftof` conversions
-per lookup, followed by FP32 interpolation. The host uses `_Float16`.
-The 1,026-byte table saves 1,024 linked SRAM bytes after alignment, at a
-48-byte flash cost. Eight samples at the peak round to 1.0. In a 32-second
-host comparison (key 9 held 1.5 s then released 0.5 s on each instrument),
-the RMS difference was 76.54 dB below the FP32 signal, with a maximum
-absolute difference of 10 PCM16 counts. FP32 remains the reference default.
+In a 32-second host comparison (key 9 held 1.5 s then released 0.5 s on
+each instrument), the RMS difference was 86.97 dB below the FP32 signal
+(76.54 dB for FP16). Maximum absolute difference: 3 PCM16 counts versus
+10 for FP16. `build/sine-test --bench` compares the lookup with alternative
+encodings on the host. Check the FM-1's audio load separately, especially
+with KNOT (five lookups per voice per sample).
 
 ## The picture
 
@@ -311,18 +303,18 @@ treatments of it (slowed, small, shuffled): eight separate sampled kits would no
 ## RAM and flash on the device
 
 G1 0.2.0 dual-core release build with rotating frames and quarter-wave sine
-(`1d83dee`). The rotating frames saved 21,164 bytes of SRAM and the sine
-table saved another 6,144. Against the 8-bit build (`18014f4`) this saves
-85,836 bytes of SRAM and 6,144 bytes of flash. After the 8,192-byte reserve
-the remaining application budget is 88,200 bytes.
+(`bd23dba`). The rotating frames saved 21,164 bytes of SRAM and the sine
+table saved another 7,168. Against the 8-bit build (`18014f4`) this saves
+86,860 bytes of SRAM and 6,032 bytes of flash. After the 8,192-byte reserve
+the remaining application budget is 89,224 bytes.
 
 | | Bytes | Of |
 |---|---|---|
-| App image | 560,560 | the 581,564-byte app slot, with 21,004 free |
+| App image | 560,672 | the 581,564-byte app slot, with 20,892 free |
 | RAM code | 5,764 | |
-| `.data` + `.bss` | 94,532 | |
+| `.data` + `.bss` | 93,508 | |
 | Pool | 278,436 | |
-| SRAM including alignment | 378,744 | 475,136, with 96,392 free |
+| SRAM including alignment | 377,720 | 475,136, with 97,416 free |
 
 `app/fm1.toml` sets `ram_layout = "packed"`: RAM code, `.data`/`.bss` and the pool share one
 budget. `app/app.h` cuts fm1-base's own canvas to a 48-row strip (23 KB, down from 69 KB), since G1 draws with

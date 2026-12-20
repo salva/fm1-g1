@@ -11,8 +11,8 @@
 - Rotate full frames after comparing 8×8 tiles. Both DMA bands reuse the
   retired frame, saving another 21,164 bytes of SRAM. Finish all transfers
   before drawing again.
-- Generate only the first quarter of the DSP sine table, saving 6 KiB of
-  SRAM while retaining all 2,048 interpolation intervals.
+- Store the first quarter of the DSP sine table as `uint16_t`, saving 7 KiB
+  of SRAM while retaining all 2,048 interpolation intervals.
 
 # Upstream H1 history
 
