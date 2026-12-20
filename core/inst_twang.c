@@ -201,9 +201,10 @@ static void twang_post(const Blk *b, f32 *l, f32 *r, int n)
 }
 
 /* ---- picture ---------------------------------------------------------------------------- */
-#define NSTR 8
+enum { NSTR = ART_COUNT(g_art.twang) };
 #define NSEG 22
-static struct { f32 amp, ph, hz, e[4], ev[4]; uint32_t serial; } S[NSTR];
+/* These are not reset on entry: preserve the phase of a returning string. */
+static struct { f32 ph, hz; uint32_t serial; } motion[NSTR];
 static f32 pk_x, pk_y, pk_vx, pk_vy, pk_side = 1.0f, pk_off, pk_offv, pk_ang[2], hit;
 static int pk_str;
 static uint32_t seen;
@@ -240,6 +241,7 @@ static APART void layout(int algo, int i, f32 *e)
 
 static SMALL void twang_draw(const Vis *vis)
 {
+    TwangString *S = g_art.twang;
     f32 dt = vis->dt, damp = vis->k[0], pick = lerpf(0.5f, 0.13f, vis->k[1]), tone = vis->k[2], buzz = vis->k[3];
     f32 mute = damp * 0.34f, wline = lerpf(4.2f, 1.5f, tone), c[5], norm = 0.0f, mt = smooth01(vis->algo_t);
     f32 want[NSTR] = {0}, t60 = 7.0f * exp2fx(-damp * 5.5f);
@@ -270,10 +272,10 @@ static SMALL void twang_draw(const Vis *vis)
             f32 a = vis->v[i].env * exp2fx(-4.0f * vis->v[i].age / t60);
             if (vis->algo == 7 && vis->v[i].gate) a = vis->v[i].env * 0.8f;
             if (a > want[s]) want[s] = a;
-            if (vis->v[i].serial != S[s].serial && vis->v[i].age < 0.2f) {
-                S[s].serial = vis->v[i].serial;
-                S[s].ph = 0.0f;
-                S[s].hz = 2.2f + (vis->v[i].pitch - 53.0f) * 0.07f;
+            if (vis->v[i].serial != motion[s].serial && vis->v[i].age < 0.2f) {
+                motion[s].serial = vis->v[i].serial;
+                motion[s].ph = 0.0f;
+                motion[s].hz = 2.2f + (vis->v[i].pitch - 53.0f) * 0.07f;
             }
         }
     if (vis->notes != seen) {
@@ -296,7 +298,7 @@ static SMALL void twang_draw(const Vis *vis)
         for (j = 0; j < 4; j++)
             S[i].e[j] = e[j];
         S[i].amp += (want[i] - S[i].amp) * minf(1.0f, dt * (want[i] > S[i].amp ? 60.0f : 14.0f));
-        S[i].ph = fractf(S[i].ph + dt * S[i].hz);
+        motion[i].ph = fractf(motion[i].ph + dt * motion[i].hz);
         amp = S[i].amp;
         x0 = e[0]; y0 = e[1];
         dx = e[2] - e[0]; dy = e[3] - e[1];
@@ -317,7 +319,7 @@ static SMALL void twang_draw(const Vis *vis)
             f32 u = (f32)j / (f32)NSEG, d = 0.0f;
             if (amp > 0.01f)
                 for (n = 0; n < 5; n++)
-                    d += c[n] * sin_turns((f32)(n + 1) * u * 0.5f) * cos_turns((f32)(n + 1) * S[i].ph);
+                    d += c[n] * sin_turns((f32)(n + 1) * u * 0.5f) * cos_turns((f32)(n + 1) * motion[i].ph);
             d *= A;
             if (u < bzone && zz > 0.05f)         /* BUZZ: the bridge end rattles, further along the harder it buzzes */
                 d += ((j & 1) ? zz : -zz) * (1.0f - u / bzone) * (0.55f + 1.6f * amp + 0.45f * sin_turns(vis->t * 9.0f + (f32)i * 0.3f));

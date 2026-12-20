@@ -4,7 +4,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
-#include "../core/h1.h"
+#include "../core/internal.h"
 
 static uint32_t fm1_lcd_timeouts;
 static int scr_speed, stopped, recovered, fail_at, transfers, pending;
@@ -77,7 +77,10 @@ static void frame(unsigned ms, int fail)
     fail_at = fail;
     h1_frame(ms);
     const uint8_t *drawn = h1_framebuffer();
+    Art saved;
+    memcpy(&saved, &g_art, sizeof saved);
     present_picture();
+    assert(!memcmp(&saved, &g_art, sizeof saved));
     assert(!pending && !stopped && !locked && !stalled && !h1_present_left());
     assert(h1_panel() == drawn && recovered == before + !!(fail || fault));
     if (fault) {
@@ -94,14 +97,72 @@ static void frame(unsigned ms, int fail)
     }
 }
 
+static int polls, nested;
+static void recursive_poll(void)
+{
+    if (++polls == 1) {
+        h1_frame(999);
+        nested = polls - 1;
+    }
+}
+
+static void check_art(void)
+{
+    enum { URCHIN = 7 };
+    uint8_t *bytes = (uint8_t *)&g_art;
+    uint32_t size;
+    memset(&g_art, 0xff, sizeof g_art);
+    h1_init(44100);
+    h1_while_drawing(recursive_poll);
+    h1_frame(16);
+    h1_while_drawing(NULL);
+    assert(polls && !nested && !bytes[sizeof g_art - 1]);
+
+    h1_encoder(H1_ENC_PRESET, URCHIN - h1_instrument());
+    h1_frame(32);
+    assert(g_art.urchin.cs_tab[0][0] > 0.99f);
+    /* A hidden round trip must restart A, not resume its stale table. */
+    g_art.urchin.cs_tab[0][0] = 0.25f;
+    opt[OPT_ANIM] = 1;
+    h1_encoder(H1_ENC_PRESET, 1);
+    h1_frame(48);
+    h1_encoder(H1_ENC_PRESET, -1);
+    h1_frame(64);
+    assert(g_art.urchin.cs_tab[0][0] == 0.25f);
+    opt[OPT_ANIM] = 0;
+    h1_frame(80);
+    assert(g_art.urchin.cs_tab[0][0] > 0.99f);
+    g_art.urchin.cs_tab[0][0] = 0.5f;
+    h1_frame(96);
+    assert(g_art.urchin.cs_tab[0][0] == 0.5f);
+
+    const void *state = h1_state(&size);
+    uint8_t saved[sizeof st];
+    assert(size == sizeof saved);
+    memcpy(saved, state, size);
+    h1_init(44100);
+    assert(!h1_state_load(saved, size));
+    memset(&g_art, 0xff, sizeof g_art);
+    h1_button(H1_BTN_FX, 1);
+    h1_button(H1_BTN_FX, 0);
+    h1_frame(112);
+    assert(bytes[0] == 0xff);
+    h1_button(H1_BTN_HOME, 1);
+    h1_button(H1_BTN_HOME, 0);
+    h1_frame(128);
+    assert(h1_instrument() == URCHIN && g_art.urchin.cs_tab[0][0] > 0.99f);
+}
+
 int main(void)
 {
+    check_art();
     h1_init(44100);
     memset(h1_boot_scratch(), 0x5a, H1_FB_BYTES);
     frame(16, 0);
     int full = transfers;
     assert(full == 15);
     for (int i = 1; i <= full; i++) {
+        h1_encoder(H1_ENC_PRESET, 1);
         h1_present_invalidate();
         frame(32 * i, i);
         frame(32 * i + 16, 0);

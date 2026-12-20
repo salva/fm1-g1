@@ -117,8 +117,7 @@ static void lava_render(Voice *v, const Blk *b, f32 *out, int n)
 #define GN (240 / CELL + 1)
 #define NRES 4
 #define NBLOB (NVOICE + NRES + 1)
-static f32 field[GN * GN] H1_POOL;
-static struct { f32 x, y, vy, r, s, pop, popv; } bl[NBLOB];
+_Static_assert(ART_COUNT(g_art.lava.field) == GN * GN && ART_COUNT(g_art.lava.bl) == NBLOB, "lava workspace");
 static uint32_t seen_s[NVOICE];
 static f32 boil, lev_s, lean_s, hoov_turn;         /* (HOOVER: the vortex's turn, in turns) */
 
@@ -151,6 +150,7 @@ static f32 cross(f32 a, f32 b)
 
 static void contour(f32 level, f32 w, f32 a)
 {
+    f32 *field = g_art.lava.field;
     int i, j;
     for (j = 0; j < GN - 1; j++) {
         const f32 *r0 = &field[j * GN], *r1 = r0 + GN;
@@ -183,6 +183,8 @@ static void contour(f32 level, f32 w, f32 a)
 
 static void lava_draw(const Vis *vis)
 {
+    f32 *field = g_art.lava.field;
+    LavaBlob *bl = g_art.lava.bl;
     f32 dt = vis->dt, t = vis->t, fold = vis->k[0], heat = vis->k[1], lean = (vis->k[2] - 0.0f), sub = vis->k[3];
     f32 speed = 0.35f + 1.6f * heat, nlev = 2.0f + fold * 6.0f, mt = smooth01(vis->algo_t), pool = 2.6f, strata = 0.0f, swirl = 0.0f;
     int i, j, b, algo = mt < 0.5f ? vis->algo_prev : vis->algo, nb = 0, act[NBLOB];

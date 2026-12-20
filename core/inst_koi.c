@@ -152,25 +152,8 @@ static void koi_post(const Blk *b, f32 *l, f32 *r, int n)
 }
 
 /* ---- picture ---------------------------------------------------------------------------- */
-#define NFISH 10
-#define NJ 9
-#define NRIP 10
-#define NTR 6
-#define NDROP 12
-
-typedef struct Fish {
-    f32 j[NJ][2];                /* the spine, head first: each joint is towed by the one ahead */
-    f32 hx, hy;                  /* which way it is facing */
-    f32 sp, tx, ty, ph, ex, wait, fa;
-    f32 tr[NTR][2];              /* where its tail has been */
-    f32 tr_t;
-    uint8_t tr_i, chase;
-} Fish;
-typedef struct Rip { f32 x, y, age, hard; } Rip;
-
-static Fish fish[NFISH];
-static Rip rip[NRIP];
-static struct { f32 x, y, age; } drop[NDROP];
+enum { NFISH = ART_COUNT(g_art.koi.fish), NJ = ART_COUNT(g_art.koi.fish[0].j), NTR = ART_COUNT(g_art.koi.fish[0].tr),
+       NRIP = ART_COUNT(g_art.koi.rip), NDROP = ART_COUNT(g_art.koi.drop) };
 static uint32_t vser[NVOICE];
 static f32 kR, bloom, drop_acc, pad_kick[5];
 static int rip_i, drop_i;
@@ -217,6 +200,7 @@ static void fish_place(Fish *f, int i, f32 seg)
 
 static void fish_move(Fish *f, int i, int algo, f32 R, f32 lev, f32 dt, uint32_t *rng)
 {
+    Fish *fish = g_art.koi.fish;
     f32 seg = R * 0.8f, hx = f->j[0][0], hy = f->j[0][1], dx, dy, d2, inv, cr, dot, amt, ang, want, base = R < 4.0f ? 30.0f : 15.0f + lev * 10.0f;
     int j;
 
@@ -396,6 +380,8 @@ static void fish_draw(const Fish *f, int i, f32 R, f32 dim, f32 linger)
 
 static void strike_at(f32 pitch, f32 hard, int algo, int nfish)
 {
+    Fish *fish = g_art.koi.fish;
+    Rip *rip = g_art.koi.rip;
     int pc = ((int)(pitch + 0.5f) % 12 + 12) % 12, i, best = -1, second = -1;
     f32 x = 30.0f + sat((pitch - 53.0f) * (1.0f / 26.0f)) * 180.0f, y = 36.0f + (f32)((pc * 7) % 12) * (168.0f / 11.0f), bd = 1e9f, sd = 1e9f;
     Rip *r = &rip[rip_i];
@@ -478,6 +464,7 @@ static int frog_done;
 
 static APART void frog_run(const Vis *vis)
 {
+    Rip *rip = g_art.koi.rip;
     f32 t = vis->t, u, j, fly, s, x, y, hx, hy, puff;
     int i;
     {
@@ -524,6 +511,9 @@ static APART void frog_run(const Vis *vis)
 
 static SMALL void koi_draw(const Vis *vis)
 {
+    Fish *fish = g_art.koi.fish;
+    Rip *rip = g_art.koi.rip;
+    ArtSpark *drop = g_art.koi.drop;
     f32 dt = vis->dt, t = vis->t, mallet = vis->k[0], ripple = vis->k[1], linger = vis->k[2], sink = vis->k[3], mt = smooth01(vis->algo_t);
     f32 lev = sat(vis->level * 3.0f), life = 1.2f + 3.2f * linger, dim = 1.0f - 0.58f * sink, Rv;
     int algo = vis->algo, nfish = FK[algo].n, i, j;

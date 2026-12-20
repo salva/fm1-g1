@@ -232,8 +232,7 @@ static void tilt_render(Voice *v, const Blk *b, f32 *out, int n)
 #define PH 276.5f
 #define PY0 (-392.4f)
 #define SQ (PH / PF)                             /* a circle lying on the table: this much of PS flatter than it is wide */
-#define NBALL 6
-#define NSEG 48
+enum { NBALL = ART_COUNT(g_art.tilt.ball), NSEG = ART_COUNT(g_art.tilt.seg) };
 #define GRAV 150.0f
 #define FLIP_L 13.0f
 #define BELL_X 76.0f
@@ -305,13 +304,6 @@ static const uint8_t SPR[NSPR][3] = {
     {30, 35, 15}, {30, 35, 15}, {17, 10, 10}, {20, 12, 6}, {22, 30, 10}, {9, 12, 90},
 };
 
-typedef struct Ball {
-    f32 x, y, vx, vy, z, vz;
-    f32 tx[3], ty[3];                            /* where it was on the screen a frame ago, and before */
-    uint8_t on, drawn;
-} Ball;
-static Ball ball[NBALL];
-static uint8_t seg[NSEG][5];                     /* the walls as strokes: ax, ay, bx, by, flags */
 static int nseg;
 static uint32_t seen_serial[NVOICE];
 static f32 beat_prev;
@@ -404,6 +396,7 @@ SMALL static f32 bump(Ball *b, f32 ax, f32 ay, f32 bx, f32 by, f32 rad, f32 rest
 
 SMALL static Ball *ball_new(void)
 {
+    Ball *ball = g_art.tilt.ball;
     Ball *b = &ball[0];
     int i;
     for (i = 0; i < NBALL; i++) {
@@ -424,6 +417,7 @@ SMALL static Ball *ball_new(void)
  * dir: which way, in turns; < 0: any */
 SMALL static void throw(f32 cx, f32 cy, f32 R, f32 speed, f32 dir, uint32_t *rng)
 {
+    Ball *ball = g_art.tilt.ball;
     Ball *b;
     f32 c, s;
     int i, any = 0;
@@ -452,6 +446,8 @@ SMALL static void throw(f32 cx, f32 cy, f32 R, f32 speed, f32 dir, uint32_t *rng
 
 SMALL static void physics(f32 dt, f32 rad, f32 size, f32 rest, f32 hop)
 {
+    Ball *ball = g_art.tilt.ball;
+    uint8_t (*seg)[5] = g_art.tilt.seg;
     int n = iclamp((int)(dt * 300.0f) + 1, 1, 12), s, i, j;
     f32 h = dt / (f32)n;
     for (s = 0; s < n; s++) {
@@ -539,6 +535,7 @@ SMALL static void physics(f32 dt, f32 rad, f32 size, f32 rest, f32 hop)
 /* ---- a note ---- */
 SMALL static void hit(int type, f32 v, uint32_t *rng)
 {
+    Ball *ball = g_art.tilt.ball;
     static const uint8_t PTS[NDRUM] = {1, 5, 50, 25, 10, 20, 1, 30, 2, 15, 3, 100};
     f32 s = 0.45f + 0.55f * v, sp = 75.0f + 95.0f * v;
     int d = -1, i;
@@ -873,6 +870,7 @@ SMALL static void floor_art(const Vis *vis, int algo, f32 size)
 /* the backbox: the score, the bulbs round it, the plumb bob that knows how hard the table is played */
 SMALL static void backbox(const Vis *vis, f32 tail)
 {
+    Ball *ball = g_art.tilt.ball;
     static const f32 BOX[8] = {28.0f, 2.0f, 212.0f, 2.0f, 212.0f, 46.0f, 28.0f, 46.0f};
     static const f32 WIN[8] = {62.0f, 13.0f, 180.0f, 13.0f, 180.0f, 41.0f, 62.0f, 41.0f};
     char s[8];
@@ -939,6 +937,7 @@ SMALL static void mosaic(int q)
 /* A list of walls into strokes (keep 0: only gone through). Returns where the list ended. */
 SMALL static const uint8_t *walls(const uint8_t *wp, int keep)
 {
+    uint8_t (*seg)[5] = g_art.tilt.seg;
     while (*wp != WEND) {
         int fl = *wp++, np = 0, m, k;
         while (wp[np * 2] != WEND)
@@ -957,6 +956,8 @@ SMALL static const uint8_t *walls(const uint8_t *wp, int keep)
 
 SMALL static void tilt_draw(const Vis *vis)
 {
+    Ball *ball = g_art.tilt.ball;
+    uint8_t (*seg)[5] = g_art.tilt.seg;
     f32 dt = vis->dt, tune = vis->k[0], decay = vis->k[1], bounce = vis->k[2], bits = vis->k[3];
     f32 size = 1.25f - 0.5f * tune, rad = 2.9f - 1.1f * tune, glow_k = 1.0f / (0.1f + 0.8f * decay * decay);
     f32 pulse = (1.0f - vis->beat) * (1.0f - vis->beat), tail = 8.0f - 6.6f * decay, c, sn, yp, strobe;

@@ -265,14 +265,7 @@ static void bard_post(const Blk *b, f32 *l, f32 *r, int n)
 
 
 /* ---- picture ---------------------------------------------------------------------------- */
-#define NNM 54
-typedef struct Neume {
-    uint8_t staff, live, down, tied;
-    uint8_t voice;
-    uint32_t serial;
-    f32 x, y, born, gone;
-} Neume;
-static Neume nm[NNM];
+enum { NNM = ART_COUNT(g_art.bard) };
 static int nm_w, cur_staff;
 static f32 cur_x, last_t, last_y, ears, pagel, drone_vis;
 static f32 bud[12];
@@ -553,6 +546,7 @@ static void creature(int kind, f32 gy, const Vis *vis, f32 lev)
 
 static SMALL void bard_draw(const Vis *vis)
 {
+    Neume *nm = g_art.bard;
     f32 dt = vis->dt, t = vis->t, drone = vis->k[0], course = vis->k[1], bite = vis->k[2], age = vis->k[3], mt = smooth01(vis->algo_t);
     f32 lev, nib = 4.0f + 3.4f * bite, shake = age * age, want[12] = {0}, gy = 221.0f;
     int i, j, algo = vis->algo;

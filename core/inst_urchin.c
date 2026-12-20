@@ -120,8 +120,7 @@ static void urchin_render(Voice *v, const Blk *b, f32 *out, int n)
 }
 
 /* ---- picture ---------------------------------------------------------------------------- */
-#define UN 120
-#define NECHO 6
+enum { UN = ART_COUNT(g_art.urchin.rad), NECHO = ART_COUNT(g_art.urchin.echo) };
 static const uint8_t LOBES[NALGO] = {7, 5, 4, 6, 12, 9, 11, 5};
 static const uint8_t EYES[NALGO] = {1, 1, 1, 2, 3, 1, 2, 5};
 static const f32 EYE_POS[6][5][2] = {
@@ -134,11 +133,9 @@ static const f32 EYE_POS[6][5][2] = {
 };
 static const f32 EYE_R[6] = {0, 19, 13, 11, 10, 9};
 
-static f32 rad[UN], cs_tab[UN][2];
-static struct { f32 s, life, rot; } echo[NECHO];
 static f32 kick, kickv, rot, rotv, bump[12], lev, look[2], lookv[2], blink, since, phase2;
 static uint32_t seen;
-static int cs_ready, spin_dir = 1;
+static int spin_dir = 1;
 
 static APART f32 spine(int algo, f32 th, f32 mlo, f32 mfr, f32 I, f32 t)
 {
@@ -164,6 +161,8 @@ static APART f32 spine(int algo, f32 th, f32 mlo, f32 mfr, f32 I, f32 t)
 
 static APART void outline(f32 scale, f32 turn, int stepv, f32 w, f32 a)
 {
+    f32 *rad = g_art.urchin.rad;
+    f32 (*cs_tab)[2] = g_art.urchin.cs_tab;
     f32 xy[2 * UN + 2], cd = cos_turns(turn), sd = sin_turns(turn);
     int i, n = 0;
     for (i = 0; i < UN; i += stepv) {
@@ -202,18 +201,18 @@ static APART void eyes(int count, f32 sc, const Vis *vis)
 
 static SMALL void urchin_draw(const Vis *vis)
 {
+    f32 *rad = g_art.urchin.rad;
+    f32 (*cs_tab)[2] = g_art.urchin.cs_tab;
+    UrchinEcho *echo = g_art.urchin.echo;
     f32 dt = vis->dt, x = vis->k[0] * 4.999f, mlo, mfr, I, A, R0, fz = vis->k[2] * vis->k[2], tail = vis->k[3], mt;
     f32 lvl = 0.0f, tx = 0.0f, ty = 0.0f;
     int i, j, nest;
 
-    if (!cs_ready) {
+    if (vis->fresh) {
         for (i = 0; i < UN; i++) {
             cs_tab[i][0] = cos_turns((f32)i / (f32)UN);
             cs_tab[i][1] = sin_turns((f32)i / (f32)UN);
         }
-        cs_ready = 1;
-    }
-    if (vis->fresh) {
         seen = vis->notes;
         kick = kickv = rotv = lev = 0.0f;
         since = 9.0f;

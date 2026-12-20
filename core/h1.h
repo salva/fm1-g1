@@ -93,6 +93,8 @@ int h1_present_left(void);                       /* rectangles still queued */
 int h1_present_rects(void);                      /* rectangles the last begin() queued */
 uint32_t h1_present_bytes(void);                 /* what the last begin() queued costs to send, in bytes */
 const uint8_t *h1_panel(void);                   /* the picture as the panel has it once the queue is out */
+/* Poll external hardware only. Queue input for later: do not mutate the UI,
+ * load state, draw, present or access the frame storage from this callback. */
 void h1_while_drawing(void (*fn)(void));
 
 /* lights */

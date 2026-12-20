@@ -73,8 +73,7 @@ static inline void g_set_index(int x, int y, int idx)
 static inline int g_get(int x, int y) { return g_expand(g_index(x, y)); }
 static inline void g_set(int x, int y, int intensity) { g_set_index(x, y, g_quant(intensity)); }
 
-/* Optional port callback while drawing. It must not present or access the
- * transfer bands, which now alias the draw target. */
+/* Non-reentrant port poll only; see h1_while_drawing. */
 extern void (*g_poll_fn)(void);
 #define G_POLL() do { if (g_poll_fn) g_poll_fn(); } while (0)
 
@@ -104,7 +103,7 @@ void g_comet(f32 x, f32 y, f32 r, f32 dx, f32 dy, f32 len, f32 curl, f32 a, f32 
                                                            /* head at x, y, r across; tails along the unit vector dx, dy */
 
 /* A bed: the path of a stroke 9 wide with no ink, cleared out of the picture in one go (g_bed_clear).
- * For a cord that passes in front of what is already drawn. */
+ * KNOT only: its mask aliases every other instrument's animation state. */
 void g_bed_move(f32 x, f32 y);
 void g_bed_to(f32 x, f32 y);
 void g_bed_clear(void);

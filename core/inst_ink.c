@@ -108,10 +108,8 @@ static void ink_render(Voice *v, const Blk *b, f32 *out, int n)
 }
 
 /* ---- picture ---------------------------------------------------------------------------- */
-#define HN 124                                   /* columns of the scroll, 2 pixels apart */
+enum { HN = ART_COUNT(g_art.ink) };                   /* columns of the scroll, 2 pixels apart */
 #define PEN 196.0f
-typedef struct Col { int16_t y[NVOICE]; uint8_t w[NVOICE]; uint8_t id[NVOICE]; } Col;
-static Col hist[HN] H1_POOL;
 static int head;                                 /* the newest column */
 static uint32_t col_n;                           /* columns laid down so far */
 static f32 scroll, pen_y = 120.0f, pen_v, beat_x, splay;
@@ -191,6 +189,7 @@ static void ink_col(int style, int x, f32 y, f32 w, uint32_t cn, uint32_t id, f3
 
 static SMALL void ink_draw(const Vis *vis)
 {
+    Col *hist = g_art.ink;
     f32 dt = vis->dt, t = vis->t, shake = vis->k[1], press = vis->k[2], dry = vis->k[3], mt = smooth01(vis->algo_t);
     f32 speed = 18.0f + 0.26f * (f32)st.glo[0], dim = 0.2f + 0.8f * absf(2.0f * mt - 1.0f), bw = (3.0f + 29.0f * press * (0.4f + 0.6f * press));
     int i, c, x, style = mt < 0.5f ? vis->algo_prev : vis->algo, any = 0;

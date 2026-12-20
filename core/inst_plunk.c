@@ -187,12 +187,9 @@ static const Sky SKIES[NALGO] = {
     {40, 12, -260, -14, 0, 1, 1},                /* DICE: it rains upward */
 };
 
-#define NDROP 36
-#define NRING 10
+enum { NDROP = ART_COUNT(g_art.plunk.drop), NRING = ART_COUNT(g_art.plunk.ring) };
 #define CX 120.0f
 #define BASE 211.0f                              /* where the drum's underside meets the lawn */
-static struct { f32 x, y, vx, vy, life; } drop[NDROP];
-static struct { f32 x, y, t; } ring[NRING];
 static f32 glow[NDRUM], nod[3], nod_v[3], bolt_t;
 static uint32_t seen_serial[NVOICE], bolt_seed;
 static int next_drop, next_ring;
@@ -228,6 +225,8 @@ static APART void tuft(f32 x, f32 y, f32 h, f32 sway, f32 a)
 
 static SMALL void plunk_draw(const Vis *vis)
 {
+    ArtParticle *drop = g_art.plunk.drop;
+    PlunkRing *ring = g_art.plunk.ring;
     f32 dt = vis->dt, t = vis->t, tune = vis->k[0], decay = vis->k[1], wind = vis->k[2], storm = vis->k[3];
     int algo = vis->algo & 7, i, n, half;
     const Sky *sky = &SKIES[algo];

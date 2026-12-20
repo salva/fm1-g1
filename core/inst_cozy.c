@@ -177,8 +177,7 @@ static void cozy_post(const Blk *b, f32 *l, f32 *r, int n)
 #define WY0 24.0f
 #define WY1 150.0f
 #define NMOTE 36
-static f32 lit[12], ear, tail_ph, rec_ph, steam, lamp_a, lamp_v, cur_c, bolt, bolt_x;
-static struct { f32 x, y, age; } fw[4];
+static f32 ear, tail_ph, rec_ph, steam, lamp_a, lamp_v, cur_c, bolt, bolt_x;
 static uint32_t seen, bolt_seed;
 enum { W_RAIN, W_SUNSET, W_SNOW, W_MOON, W_STARS, W_FOG, W_FIREWORKS, W_STORM };
 
@@ -186,6 +185,7 @@ static f32 hsh(uint32_t n) { n = (n ^ 61u) ^ (n >> 16); n *= 9u; n ^= n >> 4; n 
 
 static APART void weather(int w, f32 a, const Vis *vis)
 {
+    ArtSpark *fw = g_art.cozy.fw;
     f32 t = vis->t, W = WX1 - WX0, H = WY1 - WY0;
     int i, j;
     if (a < 0.02f)
@@ -396,6 +396,8 @@ static APART void pot(const Vis *vis)
 
 static SMALL void cozy_draw(const Vis *vis)
 {
+    f32 *lit = g_art.cozy.lit;
+    ArtSpark *fw = g_art.cozy.fw;
     f32 dt = vis->dt, t = vis->t, dust = vis->k[0], wow = vis->k[1], muffle = vis->k[2], sway = vis->k[3], mt = smooth01(vis->algo_t);
     f32 lev = sat(vis->level * 3.0f), want[12] = {0}, W = WX1 - WX0;
     int i, j;

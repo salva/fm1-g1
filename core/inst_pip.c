@@ -208,8 +208,7 @@ static const char *const FEET[NALGO] = {
     "...XX..XX...", ".X.X.XX.X.X.", "..XX....XX..", "..XX.XX.XX..",
 };
 
-#define NBIT 28
-static struct { f32 x, y, vx, vy, life; } bits[NBIT];
+enum { NBIT = ART_COUNT(g_art.pip) };
 static f32 hop, hopv, str, strv, mouth_o, blink, look_x, look_v, wob_ph, zflash;
 static uint32_t seen;
 static int dance;
@@ -258,6 +257,7 @@ static void sprite(int algo, uint8_t m[12][12], const Vis *vis, int mouth_w, int
 
 static APART void one_up(const Vis *vis)
 {
+    ArtParticle *bits = g_art.pip;
     int i;
     if (vis->hand != run_seen) {
         run_seen = vis->hand;
@@ -292,6 +292,7 @@ static APART void one_up(const Vis *vis)
 
 static SMALL void pip_draw(const Vis *vis)
 {
+    ArtParticle *bits = g_art.pip;
     uint8_t ma[12][12], mb[12][12];
     f32 dt = vis->dt, cs = 14.0f, sx, sy, x0, y0, lvl = 0.0f, zap = (vis->k[2] - 0.5f) * 2.0f, wob = vis->k[1];
     int x, y, i, res, bs, mouth_w, open, blinking, lookr;

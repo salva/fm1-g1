@@ -182,11 +182,8 @@ static void orbit_render(Voice *v, const Blk *b, f32 *out, int n)
 }
 
 /* ---- picture ---------------------------------------------------------------------------- */
-#define NS 64
-#define NF 7
+enum { NS = ART_COUNT(g_art.orbit.star), NF = ART_COUNT(g_art.orbit.fly) };
 enum { ROCK, RINGED, COMET, PROBE, MAN, GATE };
-static struct { f32 x, y, z; } star[NS];
-static struct { f32 ang, z, rot, rotv, seed; uint8_t on, kind; } fly[NF];
 static f32 roll, turn, pop, popv, idle_t, lens, big, ping[4], ping_a[4], comet_t;
 static uint32_t seen;
 static int ready;
@@ -206,6 +203,7 @@ static void lensed(f32 *x, f32 *y)
 
 static APART void spawn(int kind, f32 ang, uint32_t *rng)
 {
+    OrbitFly *fly = g_art.orbit.fly;
     int i, best = 0;
     for (i = 0; i < NF; i++) {
         if (!fly[i].on) { best = i; break; }
@@ -473,6 +471,8 @@ static APART void saucer(const Vis *vis)
 
 static SMALL void orbit_draw(const Vis *vis)
 {
+    OrbitStar *star = g_art.orbit.star;
+    OrbitFly *fly = g_art.orbit.fly;
     f32 dt = vis->dt, t = vis->t, sweep = vis->k[0], spin = vis->k[1], shimmer = vis->k[2], grav = vis->k[3], mt = smooth01(vis->algo_t);
     f32 lev = sat(vis->level * 3.0f), speed, rate = 0.02f + 0.5f * spin * spin, S, cr, sr;
     int i, ns = 22 + (int)(shimmer * 42.0f), algo = ORDER[vis->algo];

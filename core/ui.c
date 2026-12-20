@@ -110,6 +110,7 @@ static int page = PG_HOME;
 static uint32_t now, last_ms, frame_n;
 static f32 tsec;
 static Vis vis;
+static int art_pending, drawing;
 static f32 vk[4], vkv[4];
 static uint32_t vrng = 0x9E3779B9u;
 
@@ -266,6 +267,7 @@ static APART void set_instrument(int i)
     name_t = 0.0f;
     page = PG_HOME;
     vis.fresh = 1;
+    art_pending = 1;
     vis.enter = 0.0f;
     vis.algo = vis.algo_prev = st.ip[i].algo;
     vis.algo_t = 1.0f;
@@ -1468,8 +1470,9 @@ void ui_frame(uint32_t now_ms)
 {
     f32 dt;
     int i;
-    if (rects_left)                              /* transfer bands occupy the draw buffer until drained */
+    if (drawing || rects_left)                   /* neither the art nor the draw target is reentrant */
         return;
+    drawing = 1;
     now = now_ms;
     dt = clampf((f32)(now - last_ms) * 0.001f, 0.001f, 0.05f);
     if (!frame_n)
@@ -1528,8 +1531,17 @@ void ui_frame(uint32_t now_ms)
         g_dim(name_t < 0.55f ? 0.3f : 0.3f + 0.7f * smooth01((name_t - 0.55f) / 0.4f));
         if (opt[OPT_ANIM])                       /* SETUP ANIM OFF: no picture, the name and the algorithm still */
             draw_still();
-        else
+        else {
+            /* A page or ANIM OFF can consume vis.fresh before the first draw,
+             * even when a hidden selection returns to the previous instrument. */
+            if (art_pending) {
+                for (i = 0; i < (int)sizeof g_art; i++)
+                    ((uint8_t *)&g_art)[i] = 0;
+                art_pending = 0;
+                vis.fresh = 1;
+            }
             insts[st.inst]->draw(&vis);
+        }
         g_dim(1.0f);
         g_mode(G_MAX);
         g_origin(0.0f, 0.0f);
@@ -1548,10 +1560,12 @@ void ui_frame(uint32_t now_ms)
     vis.fresh = 0;
     vis.enter += dt;
     frame_ready = 1;
+    drawing = 0;
 }
 
 SMALL void ui_init(void)
 {
+    art_pending = 1;
     vis.fresh = 1;
     vis.algo = vis.algo_prev = st.ip[st.inst].algo;
     vis.algo_t = 1.0f;

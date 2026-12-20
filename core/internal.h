@@ -6,6 +6,7 @@
 #include "gfx.h"
 
 #define NVOICE 8
+#include "art.h"
 #define NSTEP 64                 /* the step sequencer's pattern, at most */
 #define NSNOTE 8                 /* notes a step holds, at most */
 #define NINST 16

@@ -132,8 +132,7 @@ static void turbo_render(Voice *v, const Blk *b, f32 *out, int n)
 /* ---- picture ---------------------------------------------------------------------------- */
 #define HZ 126.0f
 #define DEP 124.0f
-#define NOBJ 12
-static struct { f32 z; int8_t side; uint8_t lit; f32 seed; } ob[NOBJ];
+enum { NOBJ = ART_COUNT(g_art.turbo) };
 static f32 dist, curve, curvev, steer, steerv, bounce, bouncev, slat, flash, tear_y = 60.0f;
 static uint32_t seen;
 
@@ -291,6 +290,7 @@ static APART void mirror(const Vis *vis)
 
 static SMALL void turbo_draw(const Vis *vis)
 {
+    TurboObject *ob = g_art.turbo;
     f32 dt = vis->dt, t = vis->t, chorus = vis->k[0], tape = vis->k[1], glare = vis->k[2], drive = vis->k[3], mt = smooth01(vis->algo_t);
     f32 lev = sat(vis->level * 3.0f), speed = (1.4f + 6.5f * drive * (0.4f + 0.6f * drive)) * (0.85f + 0.3f * lev), want, par, sunx, R, cy;
     int i, k, algo = mt < 0.5f ? vis->algo_prev : vis->algo, night = algo == 7 || algo == 6, lanes;

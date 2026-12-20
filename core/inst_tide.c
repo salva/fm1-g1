@@ -100,12 +100,11 @@ static void tide_render(Voice *v, const Blk *b, f32 *out, int n)
 /* ---- picture ---------------------------------------------------------------------------- */
 #define NLINE 9
 #define NPT 44
-#define NBG 12
+enum { NBG = ART_COUNT(g_art.tide.bg) };
+_Static_assert(ART_COUNT(g_art.tide.wxy) == 2 * (2 * NPT - 1), "wave path");
 static f32 swell[NVOICE], swx[NVOICE], lev, sea_ph[3], bolt_t, bolt_x, comet_u, comet_v, eye_x, eye_xv, eye_o, hz_y = 128.0f, hz_v;
 static f32 gyre, hole_ey, hole_tw;
 static uint32_t seen, bolt_seed;
-static f32 bg[NBG][2];
-static int bg_ready;
 
 static f32 key_x(f32 pitch) { return 16.0f + clampf((pitch - 41.0f) / 50.0f, 0.0f, 1.0f) * 208.0f; }
 
@@ -272,19 +271,17 @@ static void sky(int algo, f32 a, const Vis *vis, f32 mx, f32 my, f32 H)
 
 static void tide_draw(const Vis *vis)
 {
+    f32 (*bg)[2] = g_art.tide.bg;
     f32 dt = vis->dt, t = vis->t, glow = vis->k[0], drift = vis->k[2], surge = vis->k[3], mt = smooth01(vis->algo_t);
     f32 H, mx = 152.0f, my, big, ab, want[NVOICE] = {0};
     int i, j, k;
 
-    if (!bg_ready) {
+    if (vis->fresh) {
         uint32_t s = 0xC0FFEE11u;
         for (i = 0; i < NBG; i++) {
             bg[i][0] = rng_f(&s) * 240.0f;
             bg[i][1] = rng_f(&s);
         }
-        bg_ready = 1;
-    }
-    if (vis->fresh) {
         seen = vis->notes;
         lev = 0.0f;
         bolt_t = 0.0f;
@@ -369,7 +366,7 @@ static void tide_draw(const Vis *vis)
             xy[2 * j + 1] = y0 + y + heave;
         }
         if (ab > 0.0f && y0 > hole_ey - 70.0f) { /* ABYSS: the line is bent round the hole, with a point more between two where the bend is tight */
-            static f32 wxy[2 * (2 * NPT - 1)];
+            f32 *wxy = g_art.tide.wxy;
             int n = 0;
             for (j = 0; j < NPT; j++) {
                 f32 nx = (xy[2 * j] - 120.0f) * (1.0f / 112.0f), ny = (xy[2 * j + 1] - hole_ey) * (1.0f / 60.0f);

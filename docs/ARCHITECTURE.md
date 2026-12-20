@@ -302,19 +302,25 @@ treatments of it (slowed, small, shuffled): eight separate sampled kits would no
 
 ## RAM and flash on the device
 
-G1 0.2.0 dual-core release build with rotating frames and quarter-wave sine
-(`bd23dba`). The rotating frames saved 21,164 bytes of SRAM and the sine
-table saved another 7,168. Against the 8-bit build (`18014f4`) this saves
-86,860 bytes of SRAM and 6,032 bytes of flash. After the 8,192-byte reserve
-the remaining application budget is 89,224 bytes.
+G1 0.2.0 dual-core release build with rotating frames, quarter-wave sine and
+shared animation storage. Compared with `687573b`, sharing the animation
+workspace saves 21,884 bytes of SRAM and 160 bytes of flash. Against the
+8-bit build (`18014f4`) the total savings are 108,744 bytes of SRAM and
+6,192 bytes of flash. After the 8,192-byte reserve the remaining application
+budget is **111,108 bytes**.
 
 | | Bytes | Of |
 |---|---|---|
-| App image | 560,672 | the 581,564-byte app slot, with 20,892 free |
+| App image | 560,512 | the 581,564-byte app slot, with 21,052 free |
 | RAM code | 5,764 | |
-| `.data` + `.bss` | 93,508 | |
-| Pool | 278,436 | |
-| SRAM including alignment | 377,720 | 475,136, with 97,416 free |
+| `.data` + `.bss` | 79,236 | |
+| Pool | 270,824 | |
+| SRAM including alignment | 355,836 | 475,136, with 119,300 free |
+
+The application occupies `[0x01C00000,0x01C56DFC)` and can grow up to the
+reserve below `0x01C74000`. The remaining 48 KiB of physical SRAM is outside
+the application budget: 32 KiB of stacks and guards, 15,696 bytes of `.noinit`
+space (520 linked), and 688 bytes above it. No cache ways are used as RAM.
 
 `app/fm1.toml` sets `ram_layout = "packed"`: RAM code, `.data`/`.bss` and the pool share one
 budget. `app/app.h` cuts fm1-base's own canvas to a 48-row strip (23 KB, down from 69 KB), since G1 draws with
@@ -329,8 +335,24 @@ G1's packed pool:
 | Echo | 65,536 |
 | Reverb | 48,024 |
 | System canvas | 23,040 |
-| LAVA's field, INK's scroll history and KNOT's mask | 18,372 |
+| Shared animation workspace (all 16 instruments) | 10,760 |
 | Announcements | 264 |
+
+`core/art.h` gives each instrument a typed view of one foreground-only union.
+KNOT sets its size: its 7,680-byte stroke mask must coexist with 3,080 bytes of
+path coordinates. Selecting an instrument, initializing or loading state marks
+the workspace for clearing on the next actual animation draw. A menu or ANIM
+OFF cannot consume that request, even on a hidden A → B → A switch. Ordinary
+frames retain the workspace. TIDE and URCHIN regenerate cached tables on
+entry; TWANG keeps phase, frequency and serial separately across switches.
+The polling callback cannot reenter drawing. No animation pointers may escape
+to audio, a transfer buffer or another instrument.
+
+The three largest audio histories can be live together. TWANG and BARD use
+two 1,024-sample floating-point string loops per voice. ECHO stores 32,768
+mono int16 samples at half rate and reads two taps. SPACE has four combs and
+two all-pass delays per stereo channel, 12,006 floats total. A LOOP layer
+can keep its strings ringing through both effects after changing the display.
 
 These are link-time numbers. Stack depth has not been measured on hardware. Frame and audio time
 can be: send MIDI CC 119 to the FM-1 while a screen reader is listening (`base/tools/fm1_remote.py

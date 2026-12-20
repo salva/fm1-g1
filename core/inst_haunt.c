@@ -148,10 +148,7 @@ static void haunt_render(Voice *v, const Blk *b, f32 *out, int n)
 }
 
 /* ---- picture ---------------------------------------------------------------------------- */
-#define NTH 11
-#define NSEG 7
-typedef struct Ghost { f32 x, y, home, grow, a, fray, toll; } Ghost;
-static Ghost gh[NVOICE];
+enum { NTH = ART_COUNT(g_art.haunt.path), NSEG = ART_COUNT(g_art.haunt.path[0]) - 1 };
 static uint32_t seen_g[NVOICE];
 static f32 lev_h, wisp_x = 60.0f, wisp_y = 150.0f, flick;
 static f32 thin;                                 /* 0 alone .. 1 a crowd: every other thread is let go */
@@ -177,7 +174,7 @@ static void shroud(f32 x, f32 top, f32 len, f32 hw, f32 a, f32 t, f32 sway, f32 
 {
     int k, j, step;
     uint32_t js = jitter_seed + id * 7919u;
-    static f32 P[NTH][NSEG + 1][2];              /* (not on the stack: the FM-1's is small) */
+    f32 (*P)[NSEG + 1][2] = g_art.haunt.path;
     if (a <= 0.01f || len < 2.0f)
         return;
     if (style == 1) {                            /* STATIC: the same shape, as lines of a bad picture */
@@ -391,6 +388,7 @@ static APART void eyes_run(const Vis *vis)
 
 static SMALL void haunt_draw(const Vis *vis)
 {
+    Ghost *gh = g_art.haunt.gh;
     f32 dt = vis->dt, t = vis->t, fog = vis->k[0], dread = vis->k[1], shiver = vis->k[2], depth = vis->k[3], mt = smooth01(vis->algo_t);
     f32 fine, water = 232.0f - 46.0f * depth, dim = 0.15f + 0.85f * absf(2.0f * mt - 1.0f), tall = 84.0f + 80.0f * dread, vx = 120.0f, vy = 78.0f;
     int i, j, algo = mt < 0.5f ? vis->algo_prev : vis->algo, dir = 1, style = 0;

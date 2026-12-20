@@ -2,6 +2,7 @@
 #include "internal.h"
 
 GFrame g_frames[2] H1_POOL;
+Art g_art H1_POOL;
 GFrame *g_draw = &g_frames[0];
 GFrame *g_previous = &g_frames[1];
 
@@ -479,8 +480,6 @@ void g_line(f32 x0, f32 y0, f32 x1, f32 y1, f32 w, f32 a) { line_seg(x0, y0, x1,
  * A path is stamped into a mask of one bit a pixel, and the mask is taken out of the picture in one
  * go. However often the path crosses itself, each pixel is cleared once: a 9-wide g_line with no ink
  * went over every pixel of a tangled cord five and six times, and that was most of its frame. */
-#define BED_WORDS ((FB_W + 31) / 32)
-static uint32_t bed[FB_H * BED_WORDS] H1_POOL;
 static int bed_y0 = FB_H, bed_y1 = -1;           /* the rows that hold anything */
 static int32_t bed_x, bed_y;                     /* where the path is, 16.16 */
 static int bed_px, bed_py;
@@ -506,7 +505,7 @@ static void bed_dot(int x, int y)
         if (b > FB_W - 1) b = FB_W - 1;
         if (a > b)
             continue;
-        row = &bed[yy * BED_WORDS];
+        row = &g_art.knot.bed[yy * BED_WORDS];
         ma = 0xFFFFFFFFu << (a & 31);
         mb = 0xFFFFFFFFu >> (31 - (b & 31));
         if (a >> 5 == b >> 5)
@@ -555,7 +554,7 @@ void g_bed_clear(void)
     uint32_t *pixels = g_fb_w;
     int y, w, n;
     for (y = bed_y0; y <= bed_y1; y++) {
-        uint32_t *row = &bed[y * BED_WORDS];
+        uint32_t *row = &g_art.knot.bed[y * BED_WORDS];
         for (w = 0; w < BED_WORDS; w++) {
             uint32_t m = row[w];
             uint32_t *fw;
