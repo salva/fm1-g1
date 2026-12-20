@@ -9,6 +9,7 @@ cd "$(dirname "$0")/.."
 ./build.sh --host
 out=app/build/host
 python3 tests/g1.py
+python3 tests/panel.py
 python3 tests/migrate.py
 "$out/g1_host" tests/projects.txt "$out"
 "${CC:-cc}" -std=c99 -O2 -g -fsanitize=address,undefined -fno-sanitize-recover=all tests/g1fs.c -o "$out/g1fs"
@@ -33,6 +34,9 @@ FM1B_CPU2=0 ./build.sh --host
 "$out/g1_host" tests/basic.txt "$out"
 ./build.sh --host
 mkdir -p build
+"${CC:-cc}" -std=c99 -O1 -g -ffp-contract=off -fsanitize=address,undefined -fno-sanitize-recover=all -w \
+    core/*.c tests/packed.c -o build/g1packed -lm
+ASAN_OPTIONS=detect_leaks=0 build/g1packed
 "${CC:-cc}" -std=c99 -O1 -g -ffp-contract=off -fsanitize=address,undefined -fno-sanitize-recover=all -w \
     core/*.c tests/layers.c -o build/h1layers -lm
 ASAN_OPTIONS=detect_leaks=0 build/h1layers
