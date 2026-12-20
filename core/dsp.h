@@ -3,22 +3,12 @@
 #include "mathx.h"
 
 #define SIN_N 2048
-extern f32 sin_tab[SIN_N + 1];
+#define SIN_QUARTER (SIN_N / 4)
+extern f32 sin_tab[SIN_QUARTER + 1];
 void dsp_init(void);
 
-/* sin(2*pi*t) from the table, t in turns, any value */
-static inline f32 tsin(f32 t)
-{
-    f32 x;
-    int32_t i;
-    t -= (f32)ifloor(t);
-    x = t * (f32)SIN_N;
-    i = (int32_t)x;
-    x -= (f32)i;
-    i &= SIN_N - 1;                              /* (a t just under a whole number rounds up to SIN_N; and whatever
-                                                  * a number that is not one turns into, it stays in the table) */
-    return sin_tab[i] + (sin_tab[i + 1] - sin_tab[i]) * x;
-}
+/* sin(2*pi*t) from the table, t in turns. Share the fold across instruments. */
+f32 tsin(f32 t);
 
 /* MIDI note to Hz (fractional notes fine) */
 static inline f32 mtof(f32 n) { return 440.0f * exp2fx((n - 69.0f) * (1.0f / 12.0f)); }

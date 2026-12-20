@@ -34,6 +34,8 @@ FM1B_CPU2=0 ./build.sh --host
 "$out/g1_host" tests/basic.txt "$out"
 ./build.sh --host
 mkdir -p build
+"${CC:-cc}" -std=c99 -O2 -ffp-contract=off -w core/*.c tests/sine.c -o build/sine-test -lm
+build/sine-test
 "${CC:-cc}" -std=c99 -O1 -g -ffp-contract=off -fsanitize=address,undefined -fno-sanitize-recover=all -w \
     core/gfx.c tests/ink.c -o build/g1ink -lm
 ASAN_OPTIONS=detect_leaks=0 build/g1ink
