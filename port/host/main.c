@@ -90,7 +90,7 @@ static void shot(const char *name)
     if (!f) { perror(path); exit(1); }
     fprintf(f, "P6\n240 240\n255\n");
     for (i = 0; i < 240 * 240; i++) {
-        uint16_t c = pal[fb[i]];
+        uint16_t c = pal[h1_pixel(fb, (unsigned)i)];
         uint8_t rgb[3] = {(uint8_t)(((c >> 11) & 31) * 255 / 31), (uint8_t)(((c >> 5) & 63) * 255 / 63), (uint8_t)((c & 31) * 255 / 31)};
         fwrite(rgb, 1, 3, f);
     }

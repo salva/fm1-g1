@@ -260,23 +260,24 @@ static void lights(void)
 }
 
 /* the core's palette into RGB565 as the panel is sent it, high byte first */
-static uint16_t pal_be[256];
+static uint16_t pal_be[H1_PALETTE_SIZE];
 static void blit(int x, int y, int w, int h)
 {
     const uint8_t *fb = h1_framebuffer();
     int i, j;
     for (j = y; j < y + h; j++)
         for (i = x; i < x + w; i++)
-            panel.lcd[j * H1_W + i] = pal_be[fb[j * H1_W + i]];
+            panel.lcd[j * H1_W + i] = pal_be[h1_pixel(fb, (unsigned)(j * H1_W + i))];
 }
 static uint32_t link_bytes;
 static void picture(void)
 {
-    const uint16_t *pal = h1_palette();
+    const uint16_t *pal;
     uint32_t i;
-    for (i = 0; i < 256u; i++)
-        pal_be[i] = (uint16_t)((pal[i] >> 8) | (pal[i] << 8));
     h1_frame(ms_now);
+    pal = h1_palette();
+    for (i = 0; i < H1_PALETTE_SIZE; i++)
+        pal_be[i] = (uint16_t)((pal[i] >> 8) | (pal[i] << 8));
     link_bytes = h1_present(blit);
     if (link_bytes)
         panel.lcd_writes++;

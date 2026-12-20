@@ -3,22 +3,19 @@
 #include "app.h"
 #include "../core/h1.h"
 
-/* ---- the screen: 8-bit ink through the palette into RGB565, band by band -------------------- */
+/* ---- the screen: packed indices through the previous frame's palette into RGB565 ------------ */
 #define BAND_ROWS 20                     /* the core never asks for a taller rectangle */
 static uint16_t band[2][240 * BAND_ROWS] PLAT_POOL;   /* two, so one can go out while the next is filled */
-static uint16_t pal_be[256];             /* the palette as the panel wants it: big-endian */
-static uint16_t pal_seen[2];
+static uint16_t pal_be[H1_PALETTE_SIZE]; /* the palette as the panel wants it: big-endian */
 static uint32_t band_i;
 
 static void palette_sync(void)
 {
     const uint16_t *pal = h1_palette();
     uint32_t i;
-    if (pal[255] == pal_seen[0] && pal[128] == pal_seen[1])
-        return;
-    pal_seen[0] = pal[255];
-    pal_seen[1] = pal[128];
-    for (i = 0; i < 256u; i++)
+    /* Called only after send_rest: a change of instrument must not recolor
+     * a queued rectangle belonging to the preceding frame. */
+    for (i = 0; i < H1_PALETTE_SIZE; i++)
         pal_be[i] = (uint16_t)((pal[i] >> 8) | (pal[i] << 8));
 }
 
@@ -50,10 +47,14 @@ static void band_fill(void)
     int i, j;
     if (!h1_present_next(&sq[0], &sq[1], &sq[2], &sq[3]))
         return;
-    src = h1_panel() + sq[1] * H1_W + sq[0];
-    for (j = 0; j < sq[3]; j++, src += H1_W)
-        for (i = 0; i < sq[2]; i++)
-            *dst++ = pal_be[src[i]];
+    /* Dirty rectangles start and end on 8-pixel tile boundaries. */
+    src = h1_panel() + sq[1] * H1_FB_STRIDE + sq[0] / 2;
+    for (j = 0; j < sq[3]; j++, src += H1_FB_STRIDE)
+        for (i = 0; i < sq[2] / 2; i++) {
+            unsigned pair = src[i];
+            *dst++ = pal_be[pair & 15u];
+            *dst++ = pal_be[pair >> 4];
+        }
     sq_full = 1;
 }
 
@@ -193,6 +194,22 @@ int app_host_cmd(const char *cmd, const char *a, const char *b, const char *c, c
 {
     (void)c; (void)d;
     if (!strcmp(cmd, "expect") && fs_expect(a, b)) return 1;
+    if (!strcmp(cmd, "expect") && !strcmp(a, "panel")) {
+        /* Drain the actual DMA path, then check every simulated LCD pixel,
+         * including clean regions that were not in the last dirty queue. */
+        const uint8_t *packed = h1_panel();
+        const uint16_t *palette = h1_palette();
+        send_rest();
+        for (unsigned i = 0; i < H1_W * H1_H; i++) {
+            unsigned index = (packed[i / 2] >> ((i & 1u) * 4)) & 15u;
+            unsigned pixel = palette[index];
+            if (fb[i] != (uint16_t)((pixel << 8) | (pixel >> 8))) {
+                printf("FAIL panel x=%u y=%u index=%u\n", i % H1_W, i / H1_W, index);
+                exit(1);
+            }
+        }
+        return 1;
+    }
     if (!strcmp(cmd, "expect") && !strcmp(a, "loop_size")) {   /* expect loop_size N: the loop's saved bytes */
         uint32_t size = 0;
         (void)h1_loop(&size);
