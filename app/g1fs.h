@@ -58,13 +58,17 @@ static int fs_program(unsigned page, uint8_t *p)
     wr32(p + 20, fs_crc(p));
     return plat_data_write(FS_BASE + page * 256, p, 256) || memcmp(fs_at(page), p, 256);
 }
-static int fs_open_sector(unsigned s, uint64_t epoch, uint32_t wear)
+static void fs_header(unsigned s, uint64_t epoch, uint32_t wear)
 {
     uint8_t *p = fs.page;
     memset(p, 255, 256);
     wr32(p, FS_SECTOR); wr32(p + 4, FS_VOLUME); fs_putid(p + 8, epoch);
     wr32(p + 16, wear); wr32(p + 24, FS_BASE / 4096 + s);
-    if (fs_program(s * 16, p)) return -1;
+}
+static int fs_open_sector(unsigned s, uint64_t epoch, uint32_t wear)
+{
+    fs_header(s, epoch, wear);
+    if (fs_program(s * 16, fs.page)) return -1;
     fs.wear[s] = wear; fs.ready[s] = 1; fs.used[s] = 0;
     fs.valid[s] = fs.live[s] = 0;
     return 0;
@@ -276,7 +280,14 @@ static int fs_mount(void)
         /* A torn first header with no records: quarantine, never erase it.
          * Anything else may be another firmware's data. */
         const uint8_t *p = fs_at(bad * 16);
-        if (rd32(p) != FS_SECTOR || !ring_blank(p + 256, 3840)) return fs_fail();
+        if (rd32(p) != FS_SECTOR || !ring_blank(p + 28, 4096 - 28)) return fs_fail();
+        /* A different profile may use the same magic. Only accept a prefix
+         * of our own first-use header, including the physical sector. */
+        uint8_t *expected = fs.page;
+        fs_header(bad, fs_id(p + 8), 0);
+        wr32(expected + 20, fs_crc(expected));
+        for (i = 4; i < 28 && p[i] == expected[i]; i++) {}
+        if (!ring_blank(p + i, 28 - i)) return fs_fail();
         fs.used[bad] = 14;
     }
     if (fs_index(-1)) return fs_fail();

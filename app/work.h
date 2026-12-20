@@ -167,7 +167,11 @@ static void work_service(void)
     int status;
     if (fs.blocked) { project = project_save = 0; if (h1_state_asked()) h1_toast("G1FS READ ONLY"); return; }
     if (fs.tx.busy) {
-        if (h1_taking() || work_gen != h1_loop_gen() || (!project_save && work_input != g1_activity)) {
+        /* Holds and MIDI can edit the state without a new panel edge. Never
+         * acknowledge such an edit with the preceding snapshot's root. */
+        if (h1_taking() || work_gen != h1_loop_gen() || (!project_save && work_input != g1_activity) ||
+            (fs.tx.offset == fs.tx.size && !fs.tx.bytes &&
+             memcmp(work_state, h1_state(0), fs.tx.src[1].n))) {
             if (project_save) { project = project_save = 0; h1_toast("SAVE CANCELLED"); }
             fs.tx.busy = 0; /* an edit superseded the snapshot, no root */
             work_pending = 0;

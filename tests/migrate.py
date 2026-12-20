@@ -74,4 +74,7 @@ for end in (START + 8, START + 256, root_at - 103, root_at + 12):
 foreign = image.copy()
 foreign[START + 100] = 42
 assert boot(foreign, 'expect fs_blocked 1\nexpect loop_size 28\n') == foreign
+foreign = image.copy()
+foreign[START:START + 8] = b'G1FSGFP2'
+assert boot(foreign, 'expect fs_blocked 1\nexpect loop_size 28\n') == foreign
 print('G1FS: migration, SONG, cold reboot, torn import and unknown data OK')
