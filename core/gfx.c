@@ -2,9 +2,9 @@
 #include "gfx.h"
 
 #ifdef H1_DEVICE
-uint32_t g_fb_w[FB_W * FB_H / 4] __attribute__((section(".pool")));
+uint32_t g_fb_w[FB_W * FB_H / 8] __attribute__((section(".pool")));
 #else
-uint32_t g_fb_w[FB_W * FB_H / 4];
+uint32_t g_fb_w[FB_W * FB_H / 8];
 #endif
 
 static int gm = G_MAX;
@@ -21,15 +21,26 @@ void g_clear(void)
 {
     uint32_t *p = g_fb_w;
     uint32_t i;
-    for (i = 0; i < FB_W * FB_H / 4u; i++)
+    for (i = 0; i < sizeof g_fb_w / sizeof *p; i++)
         p[i] = 0;
 }
 
 void g_fade(int mul256)
 {
-    uint32_t i;
-    for (i = 0; i < FB_W * FB_H; i++)
-        g_fb[i] = (uint8_t)((g_fb[i] * mul256) >> 8);
+    uint8_t fade[16];
+    int i;
+    if (mul256 >= 256)
+        return;
+    if (mul256 <= 0) {
+        g_clear();
+        return;
+    }
+    for (i = 0; i < 16; i++)
+        fade[i] = (uint8_t)g_quant((g_expand(i) * mul256) >> 8);
+    for (i = 0; i < FB_W * FB_H / 2; i++) {
+        int pair = g_fb[i];
+        g_fb[i] = (uint8_t)(fade[pair & 15] | (fade[pair >> 4] << 4));
+    }
 }
 
 static inline void set_level(f32 a)
@@ -38,27 +49,28 @@ static inline void set_level(f32 a)
     glevel = a <= 0.0f ? 0 : (a >= 1.0f ? 255 : (int)(a * 255.0f + 0.5f));
 }
 
-/* one pixel, coverage 0..256 */
-static inline void put(int x, int y, int cov)
+/* Blend in intensity space, quantizing only the result. pos is a clipped pixel offset. */
+static inline void ink(int pos, int cov, int mode, int lev)
 {
-    uint8_t *p;
-    int v;
-    if ((unsigned)x >= FB_W || (unsigned)y >= FB_H || cov <= 0)
-        return;
+    int old = g_expand(g_index_at(pos)), v;
     if (cov > 256)
         cov = 256;
-    p = &g_fb[y * FB_W + x];
-    if (gm == G_MAX) {
-        v = (cov * glevel) >> 8;
-        if (v > *p)
-            *p = (uint8_t)v;
-    } else if (gm == G_ADD) {
-        v = *p + ((cov * glevel) >> 8);
-        *p = (uint8_t)(v > 255 ? 255 : v);
+    if (mode == G_PAINT) {
+        v = old + ((lev - old) * cov) / 256;
     } else {
-        v = glevel - *p;
-        *p = (uint8_t)(*p + (v * cov) / 256);
+        v = (cov * lev) >> 8;
+        if (mode == G_ADD)
+            v += old;
+        if (v <= old || old == 255)
+            return;
     }
+    g_set_index_at(pos, g_quant(v));
+}
+
+static inline void put(int x, int y, int cov)
+{
+    if ((unsigned)x < FB_W && (unsigned)y < FB_H && cov > 0)
+        ink(y * FB_W + x, cov, gm, glevel);
 }
 
 static inline int cov_of(f32 c) { return c <= 0.0f ? 0 : (c >= 1.0f ? 256 : (int)(c * 256.0f)); }
@@ -232,25 +244,6 @@ void g_ellipse(f32 cx, f32 cy, f32 rx, f32 ry, f32 w, f32 a)
     }
 }
 
-/* one pixel that is on the screen, coverage 1 and up */
-static inline void ink(uint8_t *p, int cov, int mode, int lev)
-{
-    int v;
-    if (cov > 256)
-        cov = 256;
-    if (mode == G_MAX) {
-        v = (cov * lev) >> 8;
-        if (v > *p)
-            *p = (uint8_t)v;
-    } else if (mode == G_ADD) {
-        v = *p + ((cov * lev) >> 8);
-        *p = (uint8_t)(v > 255 ? 255 : v);
-    } else {
-        v = lev - *p;
-        *p = (uint8_t)(*p + (v * cov) / 256);
-    }
-}
-
 /* A line as the pixels within R of it. It goes along its major axis m a column at a time (a column
  * is a row when the line is steep: the strides say which), and down each column over the pixels the
  * line can reach. How far a pixel is from the line (S) and how far along it (T) are straight in m
@@ -297,7 +290,7 @@ static void line_scan(f32 m0, f32 n0, f32 m1, f32 n1, f32 um, f32 un, f32 len, f
             nb = nlim - 1;
         if (na <= nb) {
             int32_t s = S - (na - nr) * UM20, t = T + (na - nr) * UN16, tb = t + (nb - na) * UN16;
-            uint8_t *p = g_fb + m * mstride + na * nstride;
+            int p = m * mstride + na * nstride;
             if ((uint32_t)t <= (uint32_t)LEN && (uint32_t)tb <= (uint32_t)LEN) {
                 for (n = na; n <= nb; n++, p += nstride, s -= UM20) {   /* all of it beside the line */
                     int c = (R20 - (s < 0 ? -s : s)) >> 12;
@@ -546,17 +539,18 @@ void g_bed_clear(void)
             if (!m)
                 continue;
             row[w] = 0;
-            fw = &g_fb_w[(y * FB_W + w * 32) / 4];   /* (a row starts on a word, and so does every 32 pixels of it) */
-            for (n = 0; m; n++, m >>= 4) {
+            fw = &g_fb_w[(y * FB_W + w * 32) / 8];
+            for (n = 0; m; n++, m >>= 8) {
+                static const uint8_t keep[4] = {0xff, 0xf0, 0x0f, 0};
                 uint8_t *p = (uint8_t *)&fw[n];
-                if ((m & 15u) == 15u) {
+                if ((m & 255u) == 255u) {
                     fw[n] = 0;
                     continue;
                 }
-                if (m & 1u) p[0] = 0;
-                if (m & 2u) p[1] = 0;
-                if (m & 4u) p[2] = 0;
-                if (m & 8u) p[3] = 0;
+                p[0] &= keep[m & 3];
+                p[1] &= keep[(m >> 2) & 3];
+                p[2] &= keep[(m >> 4) & 3];
+                p[3] &= keep[(m >> 6) & 3];
             }
         }
     }
@@ -649,19 +643,9 @@ static void fill_poly(const f32 *xy, int n, f32 a, f32 ya, f32 b, f32 yb)
         for (x = a0; x <= a1; x++) {
             f32 d = 1e9f;
             if (x >= i0 && x <= i1) {            /* the inside of the row in one run */
-                uint8_t *p = &g_fb[y * FB_W + x], *e = p + (i1 - x);
-                if (gm == G_MAX) {
-                    for (; p <= e; p++)
-                        if (glevel > *p) *p = (uint8_t)glevel;
-                } else if (gm == G_ADD) {
-                    for (; p <= e; p++) {
-                        int v = *p + glevel;
-                        *p = (uint8_t)(v > 255 ? 255 : v);
-                    }
-                } else {
-                    for (; p <= e; p++)
-                        *p = (uint8_t)glevel;
-                }
+                int p = y * FB_W + x, end = y * FB_W + i1;
+                for (; p <= end; p++)
+                    ink(p, 256, gm, glevel);
                 x = i1;
                 continue;
             }
@@ -681,30 +665,27 @@ void g_fillv(const f32 *xy, int n, f32 ya, f32 a, f32 yb, f32 b) { fill_poly(xy,
 
 /* ---- soft things: light, not line --------------------------------------------------------
  * Their ink changes from pixel to pixel, so it is worked out to 16 bits and brought down to the
- * framebuffer's 8 through a 4 x 4 ordered dither: a slow gradient on a 16-bit panel would band. */
+ * twelve ink steps through a 4 x 4 ordered dither to avoid banding. */
 static const uint8_t BAYER[16] = {0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5};
 
 /* one pixel of soft ink, v = 0..65535. MAX and ADD as for lines; PAINT darkens what is there. */
 static inline void put_soft(int x, int y, int v)
 {
-    uint8_t *p = &g_fb[y * FB_W + x];
-    int q;
+    int pos = y * FB_W + x, old, step, bias;
     if (v <= 0)
         return;
+    old = g_index_at(pos);
+    step = old == 1 ? 12 : imax(0, old - 3);
+    bias = (BAYER[(y & 3) * 4 + (x & 3)] << 12) + 2048;
     if (gm == G_PAINT) {
-        *p = (uint8_t)((*p * (65536 - v)) >> 16);
-        return;
-    }
-    q = ((v + (BAYER[(y & 3) * 4 + (x & 3)] << 5)) >> 9) << 1;        /* to every other level: about what the panel can show */
-    if (q > 255) q = 255;
-    if (!q)
-        return;
-    if (gm == G_MAX) {
-        if (q > *p) *p = (uint8_t)q;
+        step = (step * (65536 - v) + bias) >> 16;
     } else {
-        q += *p;
-        *p = (uint8_t)(q > 255 ? 255 : q);
+        int q = (v * 12 + bias) >> 16;
+        if (!q || step == 12 || (gm == G_MAX && q <= step))
+            return;
+        step = gm == G_MAX ? q : imin(12, step + q);
     }
+    g_set_index_at(pos, step ? step + 3 : 0);
 }
 
 void g_glow(f32 cx, f32 cy, f32 r, f32 a)
