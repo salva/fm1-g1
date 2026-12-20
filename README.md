@@ -59,3 +59,5 @@ primero en simulación. No validado aún en un FM‑1 físico. Las imágenes
 `dist/h1.rfm1` y los metadatos de publicación de H1 son históricos.
 
 [Formato, migración y desgaste](docs/G1FS.md) · [Overlays](docs/OVERLAYS.md)
+
+[Comparación con FM1 Open: arquitectura, RTOS y plan de trabajo](docs/FM1-OPEN-COMPARISON.md)
