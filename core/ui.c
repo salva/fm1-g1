@@ -151,16 +151,17 @@ static uint32_t btn_held;
 static uint32_t btn_ms[H1_NBTN];
 static uint8_t btn_fired[H1_NBTN];
 
-static uint16_t pal[H1_PALETTE_SIZE];
-static uint16_t panel_pal[H1_PALETTE_SIZE];
-static uint8_t pal_key[5];
-static uint32_t prev_w[H1_FB_BYTES / sizeof(uint32_t)] H1_POOL;   /* one word per 8-pixel tile */
-#define prev_fb ((uint8_t *)prev_w)
+static uint8_t palette_keys[2][5];
+static int frame_ready;
 static int force_full = 1;
-#define RQ_MAX 512
-static uint8_t rq[RQ_MAX][4];                    /* what is queued for the panel: x, y, w, h (h1_present_begin) */
-static int rq_n, rq_i;
-static uint32_t rq_bytes;
+enum { TILE_COLS = FB_W / 8, TILE_ROWS = FB_H / 8 };
+typedef struct {
+    uint32_t bits[TILE_ROWS];
+    int row;
+} TileQueue;
+static TileQueue queued;
+static int rects, rects_left;
+static uint32_t present_bytes;
 static int dirty, save_asked;                    /* save_asked: SAVE pressed, saved even while a tail rings */
 static uint32_t dirty_ms;
 
@@ -1127,6 +1128,8 @@ SMALL void h1_control_set(int enc, int v)
 /* ---- palette ---------------------------------------------------------------------------- */
 static APART void build_palette(void)
 {
+    uint8_t *pal_key = palette_keys[g_draw - g_frames];
+    uint16_t *pal = g_draw->palette;
     const uint8_t *ink = st.ink[st.inst];
     f32 bright = (f32)st.glo[3] * 0.01f;
     int i;
@@ -1465,6 +1468,8 @@ void ui_frame(uint32_t now_ms)
 {
     f32 dt;
     int i;
+    if (rects_left)                              /* transfer bands occupy the draw buffer until drained */
+        return;
     now = now_ms;
     dt = clampf((f32)(now - last_ms) * 0.001f, 0.001f, 0.05f);
     if (!frame_n)
@@ -1542,6 +1547,7 @@ void ui_frame(uint32_t now_ms)
     draw_volume(dt);
     vis.fresh = 0;
     vis.enter += dt;
+    frame_ready = 1;
 }
 
 SMALL void ui_init(void)
@@ -1551,8 +1557,13 @@ SMALL void ui_init(void)
     vis.algo_t = 1.0f;
     name_t = 0.0f;
     force_full = 1;
-    rq_n = rq_i = 0;                             /* (nothing queued for the panel) */
-    pal_key[4] = 0;
+    g_draw = &g_frames[0];
+    g_previous = &g_frames[1];
+    frame_ready = 0;
+    queued.row = TILE_ROWS;
+    rects = rects_left = 0;
+    present_bytes = 0;
+    palette_keys[0][4] = palette_keys[1][4] = 0;
     dirty = 0;                                   /* what is in RAM is what was loaded: nothing to save */
     btn_held = 0;                                /* (and no button is down) */
     ring_kind = 0;
@@ -1565,14 +1576,8 @@ SMALL void ui_init(void)
 }
 
 /* ---- presenting: only what changed goes to the panel -----------------------------------------
- * A row is 30 tiles of 8 pixels. A tile is dirty when a pixel in it would show another colour than
- * the panel has now (two ink levels that come out as the same colour are the same). Dirty rows are
- * taken up to 20 at a time, and inside such a band every run of dirty tiles goes out as its own
- * rectangle, cut down to the rows that touch it: a ring, or two things far apart, do not drag the
- * unchanged pixels between them along. */
-#define TILES (FB_W / 8)
+ * One bit per 8x8 tile. Compare the eight packed words by displayed colour, not just index. */
 #define PRESENT_RECT 200                 /* what a rectangle costs besides its pixels, in bytes' worth of time */
-#define PRESENT_GAP 256                  /* clean pixels' bytes it is cheaper to send than to start another rectangle */
 /* Bit i of changed means that palette entry i has a different RGB565 value.
  * The top two bits of each nibble are zero for black and system colours.
  * A normal instrument change can thus skip a whole word of UI in one test. */
@@ -1586,7 +1591,7 @@ static inline int tile_changed(uint32_t a, uint32_t b, uint32_t changed)
     while (a | b) {
         unsigned index = a & 15u;
         if (delta & 15u) {
-            if (pal[index] != panel_pal[b & 15u])
+            if (g_draw->palette[index] != g_previous->palette[b & 15u])
                 return 1;
         } else if (changed & (1u << index)) {
             return 1;
@@ -1598,108 +1603,99 @@ static inline int tile_changed(uint32_t a, uint32_t b, uint32_t changed)
     return 0;
 }
 
-static uint32_t snapshot_row(int y, uint32_t changed)
+static uint32_t dirty_tiles(int row, uint32_t changed)
 {
-    const uint32_t *wa = &g_fb_w[y * TILES];
-    uint32_t *wb = &prev_w[y * TILES];
-    uint32_t m = force_full ? (1u << TILES) - 1u : 0;
-    int t;
-    for (t = 0; t < TILES; t++) {
-        uint32_t a = wa[t], b = wb[t];
-        /* Even an RGB alias needs its new index in the snapshot: changing
-         * the palette on the next frame may separate the two colours. */
-        if (a != b)
-            wb[t] = a;
-        if (!force_full && tile_changed(a, b, changed))
-            m |= 1u << t;
+    uint32_t bits = 0;
+    int x, y;
+    for (x = 0; x < TILE_COLS; x++) {
+        int pos = row * 8 * TILE_COLS + x;
+        for (y = 0; y < 8; y++, pos += TILE_COLS)
+            if (tile_changed(g_fb_w[pos], g_previous->pixels[pos], changed)) {
+                bits |= 1u << x;
+                break;
+            }
     }
-    return m;
+    return bits;
 }
 
-/* What changed is found in one pass and queued as rectangles, and the changed pixels are copied to
- * the panel's copy as they are found. From then on a rectangle is read from that copy, not from the
- * framebuffer: the queue can go out to the panel while the next frame is being drawn. */
+/* Take a horizontal run and, if all of it continues below, the next eight lines too. */
+static int take_rect(TileQueue *q, int *x, int *y, int *w, int *h)
+{
+    int first = 0, end;
+    uint32_t bits, run;
+    while (q->row < TILE_ROWS && !q->bits[q->row])
+        q->row++;
+    if (q->row == TILE_ROWS)
+        return 0;
+    bits = q->bits[q->row];
+    while (!(bits & (1u << first)))
+        first++;
+    end = first + 1;
+    while (bits & (1u << end))
+        end++;
+    run = (1u << end) - (1u << first);
+    q->bits[q->row] &= ~run;
+    *x = first * 8;
+    *y = q->row * 8;
+    *w = (end - first) * 8;
+    *h = 8;
+    if (q->row + 1 < TILE_ROWS && (q->bits[q->row + 1] & run) == run) {
+        q->bits[q->row + 1] &= ~run;
+        *h = 16;
+    }
+    return 1;
+}
+
+void h1_present_invalidate(void) { force_full = 1; }
 
 void h1_present_begin(void)
 {
-    int y = 0, i;
+    TileQueue count;
+    GFrame *old;
+    int x, y, w, h, i;
     uint32_t changed = 0;
+    if (rects_left)
+        return;
+    rects = 0;
+    present_bytes = 0;
+    if (!frame_ready)
+        return;
     for (i = 0; i < H1_PALETTE_SIZE; i++)
-        if (pal[i] != panel_pal[i])
+        if (g_draw->palette[i] != g_previous->palette[i])
             changed |= 1u << i;
-    rq_n = rq_i = 0;
-    rq_bytes = 0;
-    while (y < FB_H) {
-        uint32_t rm[20], all = snapshot_row(y, changed);
-        int n = 0, y0 = y, t = 0;
-        if (!all) {
-            y++;
-            continue;
-        }
-        rm[n++] = all;
-        for (y++; y < FB_H && n < 20; y++) {
-            uint32_t m = snapshot_row(y, changed);
-            if (!m) {
-                y++;                            /* already snapshotted this clean row */
-                break;
-            }
-            rm[n++] = m;
-            all |= m;
-        }
-        while (t < TILES) {
-            uint32_t run;
-            int t0, t1, r0 = 0, r1 = n - 1, x0, x1;
-            if (!(all >> t & 1u)) {
-                t++;
-                continue;
-            }
-            t0 = t1 = t;
-            for (;;) {                           /* on through the dirty tiles, and over a gap too small to be worth a rectangle of its own */
-                int u = t1 + 1;
-                while (u < TILES && !(all >> u & 1u))
-                    u++;
-                if (u >= TILES)
-                    break;
-                if ((u - t1 - 1) * 8 * n * 2 > PRESENT_GAP && rq_n < RQ_MAX - FB_H)
-                    break;                       /* (a queue that is nearly full takes whole bands: it cannot overflow) */
-                t1 = u;
-            }
-            run = ((t1 - t0 + 1 >= 32 ? 0u : 1u << (t1 - t0 + 1)) - 1u) << t0;
-            while (!(rm[r0] & run)) r0++;
-            while (!(rm[r1] & run)) r1--;
-            x0 = t0 * 8;
-            x1 = t1 * 8 + 7;
-            rq[rq_n][0] = (uint8_t)x0;
-            rq[rq_n][1] = (uint8_t)(y0 + r0);
-            rq[rq_n][2] = (uint8_t)(x1 - x0 + 1);
-            rq[rq_n][3] = (uint8_t)(r1 - r0 + 1);
-            rq_n++;
-            rq_bytes += (uint32_t)((x1 - x0 + 1) * (r1 - r0 + 1) * 2 + PRESENT_RECT);
-            t = t1 + 1;
-        }
-    }
-    for (i = 0; i < H1_PALETTE_SIZE; i++)
-        panel_pal[i] = pal[i];
+    queued.row = 0;
+    for (i = 0; i < TILE_ROWS; i++)
+        queued.bits[i] = force_full ? (1u << TILE_COLS) - 1u : dirty_tiles(i, changed);
+
+    /* Rotate even for RGB aliases: the next comparison needs the new indices. */
+    old = g_previous;
+    g_previous = g_draw;
+    g_draw = old;
+    frame_ready = 0;
     force_full = 0;
+
+    count = queued;
+    while (take_rect(&count, &x, &y, &w, &h)) {
+        rects++;
+        present_bytes += (uint32_t)(w * h * 2 + PRESENT_RECT);
+    }
+    rects_left = rects;
 }
 
 int h1_present_next(int *x, int *y, int *w, int *h)
 {
-    if (rq_i >= rq_n)
+    if (!take_rect(&queued, x, y, w, h))
         return 0;
-    *x = rq[rq_i][0];
-    *y = rq[rq_i][1];
-    *w = rq[rq_i][2];
-    *h = rq[rq_i][3];
-    rq_i++;
+    rects_left--;
     return 1;
 }
 
-int h1_present_left(void) { return rq_n - rq_i; }
-uint32_t h1_present_bytes(void) { return rq_bytes; }
-int h1_present_rects(void) { return rq_n; }
-const uint8_t *h1_panel(void) { return prev_fb; }
-const uint16_t *h1_panel_palette(void) { return panel_pal; }
+int h1_present_left(void) { return rects_left; }
+uint32_t h1_present_bytes(void) { return present_bytes; }
+int h1_present_rects(void) { return rects; }
+const uint8_t *h1_panel(void) { return (const uint8_t *)g_previous->pixels; }
+const uint16_t *h1_panel_palette(void) { return g_previous->palette; }
+uint16_t *h1_transfer_band(unsigned index) { return index < 2 ? g_draw->bands[index] : 0; }
 void h1_while_drawing(void (*fn)(void)) { g_poll_fn = fn; }
 
 /* all of it at once, for a port that has nothing better to do while it waits */
@@ -1710,11 +1706,11 @@ uint32_t h1_present(h1_blit_fn blit)
     while (h1_present_next(&x, &y, &w, &h))
         if (blit)
             blit(x, y, w, h);
-    return rq_bytes;
+    return present_bytes;
 }
 
-const uint8_t *h1_framebuffer(void) { return g_fb; }
-const uint16_t *h1_palette(void) { return pal; }
+const uint8_t *h1_framebuffer(void) { return frame_ready ? g_fb : h1_panel(); }
+const uint16_t *h1_palette(void) { return frame_ready ? g_draw->palette : h1_panel_palette(); }
 
 /* ---- lights ----------------------------------------------------------------------------- */
 uint32_t h1_key_leds(void)
