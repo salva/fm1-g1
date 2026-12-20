@@ -927,11 +927,11 @@ SMALL static void mosaic(int q)
             int v = 0, x1 = imin(bx + q, FB_W), y1 = imin(by + q, FB_H);
             for (y = by; y < y1; y++)
                 for (x = bx; x < x1; x++)
-                    v = imax(v, g_fb[y * FB_W + x]);
-            v = (v >> sh) * 255 / (255 >> sh);
+                    v = imax(v, g_get(x, y));
+            v = g_quant((v >> sh) * 255 / (255 >> sh));
             for (y = by; y < y1; y++)
                 for (x = bx; x < x1; x++)
-                    g_fb[y * FB_W + x] = (uint8_t)v;
+                    g_set_index(x, y, (uint8_t)v);
         }
     }
 }

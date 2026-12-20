@@ -516,16 +516,14 @@ static SMALL void turbo_draw(const Vis *vis)
             tear_y = 250.0f + 60.0f * hsh((uint32_t)(t * 3.0f));
         y0 = (int)tear_y;
         for (y = y0; y < y0 + hgt; y++) {
-            uint8_t *row;
             if (y < 0 || y >= FB_H) continue;
-            row = &g_fb[y * FB_W];
             sh = (int)(tape * 26.0f * sin_turns((f32)(y - y0) / (f32)hgt * 0.5f)) + (int)(3.0f * tape * (hsh((uint32_t)y + (uint32_t)(t * 20.0f)) - 0.5f) * 6.0f);
             if (sh > 0) {
-                for (x = FB_W - 1; x >= sh; x--) row[x] = row[x - sh];
-                for (x = 0; x < sh; x++) row[x] = 0;
+                for (x = FB_W - 1; x >= sh; x--) g_set_index(x, y, g_index(x - sh, y));
+                for (x = 0; x < sh; x++) g_set_index(x, y, 0);
             } else if (sh < 0) {
-                for (x = 0; x < FB_W + sh; x++) row[x] = row[x - sh];
-                for (x = FB_W + sh; x < FB_W; x++) row[x] = 0;
+                for (x = 0; x < FB_W + sh; x++) g_set_index(x, y, g_index(x - sh, y));
+                for (x = FB_W + sh; x < FB_W; x++) g_set_index(x, y, 0);
             }
         }
         for (i = 0; i < (int)(tape * 9.0f); i++) {

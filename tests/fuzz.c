@@ -110,8 +110,13 @@ static void sound(uint32_t n)
 /* The device sends a frame while the next one is drawn (h1_present_begin, _next, h1_while_drawing).
  * Here the same, with a panel of our own: rectangles leave the queue at any moment of the next frame's
  * drawing, and when the queue is empty the panel has to show exactly the frame that was queued. */
-static uint16_t shown[H1_W * H1_H], want[H1_W * H1_H], pal_then[256];
+static uint16_t shown[H1_W * H1_H], want[H1_W * H1_H], pal_then[H1_PALETTE_SIZE];
 static int piped, have_want;
+
+static int pixel(const uint8_t *px, int i)
+{
+    return (px[i / 2] >> (4 * (i & 1))) & 15;
+}
 
 static void pipe_one(void)
 {
@@ -122,7 +127,7 @@ static void pipe_one(void)
     blit(x, y, w, h);
     for (j = y; j < y + h; j++)
         for (i = x; i < x + w; i++)
-            shown[j * H1_W + i] = pal_then[px[j * H1_W + i]];
+            shown[j * H1_W + i] = pal_then[pixel(px, j * H1_W + i)];
 }
 
 static void pipe_poll(void)
@@ -149,7 +154,7 @@ static void frame(uint32_t ms, int with_sound)
         if (h1_present_rects() > 512 || (h1_panel() == fb))
             die("the queue", h1_present_rects(), 0, 0, 0);
         for (i = 0; i < H1_W * H1_H; i++)
-            want[i] = pal_then[fb[i]];
+            want[i] = pal_then[pixel(fb, i)];
         have_want = 1;
     } else {
         h1_present(blit);
