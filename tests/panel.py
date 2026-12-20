@@ -20,8 +20,16 @@ for i, name in enumerate(instruments):
         if not capture:
             commands.append('expect panel')
     commands += ['wait 1300', 'key 9 down', 'wait 250',
-                 f'shot {name}.png' if capture else 'expect panel',
-                 'key 9 up', 'wait 150']
+                 f'shot {name}.png' if capture else 'expect panel']
+    if name == 'turbo':
+        # CC 21 (K2) sets TAPE to 100. Let the moving tear wrap back onto the screen.
+        commands += ['midi B0 15 7F', 'wait 2200',
+                     'shot turbo-tape.png' if capture else 'expect panel']
+    elif name == 'tilt':
+        # CC 23 (K4) sets BITS to 100: five-pixel blocks straddle packed bytes.
+        commands += ['midi B0 17 7F', 'wait 1500',
+                     'shot tilt-bits.png' if capture else 'expect panel']
+    commands += ['key 9 up', 'wait 150']
 for page in ('FX', 'SEQ', 'HOME'):
     commands += [f'tap {page}', 'wait 240',
                  f'shot {page}.png' if capture else 'expect panel']

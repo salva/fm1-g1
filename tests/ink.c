@@ -2,6 +2,59 @@
 #include <assert.h>
 #include "../core/gfx.h"
 
+/* A horizontal cord crosses a mask word, then a second one runs off the
+ * bottom right. Shift the ends through all eight positions in a packed word. */
+static void check_bed(void)
+{
+    int i, x, y;
+    for (i = 0; i < 8; i++) {
+        int left = 23 + i, right = 42 + i;
+        for (y = 0; y < FB_H; y++)
+            for (x = 0; x < FB_W; x++)
+                g_set_index(x, y, (x & 1) ? 13 : 6);
+        g_bed_move(left, 17);
+        g_bed_to(right, 17);
+        g_bed_move(228, 239);
+        g_bed_to(239, 239);
+        g_bed_clear();
+        for (y = 0; y < FB_H; y++)
+            for (x = 0; x < FB_W; x++) {
+                int dx = x < left ? left - x : (x > right ? x - right : 0);
+                int ex = x < 228 ? 228 - x : 0;
+                int clear = dx * dx + (y - 17) * (y - 17) <= 20 ||
+                            ex * ex + (239 - y) * (239 - y) <= 20;
+                assert(g_index(x, y) == (clear ? 0 : (x & 1) ? 13 : 6));
+            }
+    }
+}
+
+static void check_soft(void)
+{
+    /* A 3/8 beam dithers between steps 4 and 5 over steps 4 and 9.
+     * The glow peaks on an odd pixel, with a 9/16 shoulder on either side. */
+    static const int beam[][4] = {
+        [G_MAX] = {7, 8, 12, 12}, [G_ADD] = {11, 12, 15, 15}, [G_PAINT] = {5, 6, 8, 9}
+    };
+    static const int glow[][5] = {
+        [G_MAX] = {11, 11, 15, 11, 11}, [G_ADD] = {11, 15, 15, 15, 11}, [G_PAINT] = {11, 6, 0, 6, 11}
+    };
+    int mode, i;
+    for (mode = G_MAX; mode <= G_PAINT; mode++) {
+        g_clear();
+        g_mode(mode);
+        for (i = 0; i < 4; i++)
+            g_set_index(20 + i, 20, i < 2 ? 7 : 12);
+        g_beam(18, 20, 26, 20, 4, 4, 0.375f, 0.375f, 1);
+        for (i = 0; i < 4; i++)
+            assert(g_index(20 + i, 20) == beam[mode][i]);
+        for (i = 0; i < 5; i++)
+            g_set_index(29 + i, 20, 11);
+        g_glow(31, 20, 2, 1);
+        for (i = 0; i < 5; i++)
+            assert(g_index(29 + i, 20) == glow[mode][i]);
+    }
+}
+
 int main(void)
 {
     int i, start, end;
@@ -26,5 +79,7 @@ int main(void)
         g_fade(255);
     for (i = 0; i < FB_W; i++)
         assert(g_index(i, 239) == 0);
+    check_bed();
+    check_soft();
     return 0;
 }
