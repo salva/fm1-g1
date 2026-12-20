@@ -65,7 +65,7 @@ with tempfile.TemporaryDirectory() as tmp:
     frames = (root / "g1.syx").read_bytes().split(b"\xf7")
     assert frames.pop() == b"" and len(frames) == len(calls)
     replies = [response(f, *call) for f, call in zip(frames, calls)]
-    assert replies[0].startswith(b"G1 ") and replies[0].endswith(b" 1 1048576 256 1 READ")
+    assert replies[0].startswith(b"G1 ") and replies[0].endswith(b" 1 1048576 256 2 READ")
     assert replies[start-1] == replies[start]
     image = b"".join(replies[start:start+4096])
     assert image == bytes((i ^ (i >> 8) ^ (i >> 16)) & 255 for i in range(1 << 20))

@@ -21,6 +21,7 @@ void h1_init(uint32_t sample_rate);
 
 /* main loop side */
 void h1_key(int key, int down);                  /* key 0 = F3 */
+void h1_cancel_edit(void);
 void h1_button(int btn, int down);
 void h1_encoder(int enc, int detents);           /* + = clockwise */
 void h1_midi(uint8_t status, uint8_t d1, uint8_t d2);   /* MIDI in: notes with their velocity, CC 20-23 the
@@ -102,6 +103,7 @@ int h1_loop_dirty(void);
  * layer's volume cut (0..100), [38..53] each layer's mute and solo (1, 2). */
 #define H1_META_N 54
 const void *h1_loop_export(uint32_t *size, uint8_t meta[H1_META_N]);
+int h1_taking(void);
 int h1_loop_quiet(void);                         /* 1: the loop is stopped (or empty), no take going */
 void h1_loop_saved(void);
 #define H1_LOOP_MAX 16396u                       /* 12 + 8 x 2048 */

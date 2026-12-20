@@ -1,0 +1,53 @@
+wait 1000
+press EDIT
+tap SAVE
+release EDIT
+wait 300
+tap SAVE
+wait 1200
+expect project1 1
+turn PRESET 1
+wait 500
+tap SAVE
+wait 800
+power
+wait 800
+listen
+where
+wait 100
+said G1. ORBIT
+press EDIT
+tap SAVE
+release EDIT
+wait 200
+tap EDIT
+wait 200
+expect restarts 0
+tap EDIT
+wait 1000
+expect restarts 1
+listen
+where
+wait 100
+said G1. COZY
+press EDIT
+tap SAVE
+release EDIT
+wait 200
+tap REC
+wait 200
+expect project1 1
+tap HOME
+wait 300
+press EDIT
+tap SAVE
+release EDIT
+wait 200
+tap REC
+wait 200
+tap REC
+wait 500
+power
+wait 1000
+expect fs_blocked 0
+expect project1 0

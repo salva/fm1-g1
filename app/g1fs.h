@@ -1,0 +1,478 @@
+/* G1FS, profile 1. Included once by the platform unity build, or by the NOR
+ * fault harness. Single main-loop writer. All flash pointers are read-only.
+ * Dependencies: plat_data[_write/_erase], rd32, wr32, crc32_run, ring_blank. */
+#define FS_BASE 0xA3000u /* 64 KiB after the end of the updater's application */
+#define FS_END  0xC8000u /* first byte of H1's ring: never claim it */
+#define FS_N ((FS_END - FS_BASE) / 4096u)
+#define FS_PAY 232u
+#define FS_CHUNK 1640u
+#define FS_MAX 24576u
+#define FS_KEYS 64u
+#define FS_KEEP 28u
+#define FS_WORK_PAGES 121u
+#define FS_WORK 0u
+#define FS_SETTINGS 33u
+#define FS_SAMPLES 48u
+#define FS_SECTOR 0x53463147u /* G1FS */
+#define FS_PAGE 0x47503147u   /* G1PG */
+#define FS_VOLUME 0x31504647u
+
+enum { FS_DATA = 1, FS_ROOT, FS_DELETE, FS_RECLAIM };
+enum { FS_OK, FS_BUSY, FS_SPACE, FS_BAD, FS_IO };
+typedef struct { const uint8_t *p; uint32_t n; } FsSpan;
+static struct {
+    uint64_t high;
+    uint32_t wear[FS_N];
+    uint16_t valid[FS_N], live[FS_N], root[FS_KEYS];
+    uint8_t used[FS_N], ready[FS_N];
+    unsigned cursor, blocked, reclaim;
+    uint8_t page[256], publication[256], raw[FS_CHUNK], coded[8 * FS_PAY];
+    struct {
+        FsSpan src[4];
+        uint32_t key, size, offset, crc, bytes, sent, parts, changed, busy;
+    } tx;
+} fs;
+
+static uint64_t fs_id(const uint8_t *p) { return rd32(p) | ((uint64_t)rd32(p + 4) << 32); }
+static void fs_putid(uint8_t *p, uint64_t id) { wr32(p, (uint32_t)id); wr32(p + 4, (uint32_t)(id >> 32)); }
+static const uint8_t *fs_at(unsigned p) { return plat_data(FS_BASE + p * 256u); }
+static unsigned fs_compressed(unsigned key) { return key < FS_SAMPLES && key != FS_SETTINGS; }
+static unsigned fs_fail(void) { fs.blocked = 1; fs.tx.busy = 0; return FS_IO; }
+static uint32_t fs_crc(const uint8_t *p)
+{
+    static const uint8_t zero[4];
+    uint32_t c = crc32_run(~FS_VOLUME, p, 20);
+    return ~crc32_run(crc32_run(c, zero, 4), p + 24, 232);
+}
+static void fs_record(uint8_t *p, unsigned kind, unsigned key, uint64_t id, unsigned ord, unsigned len)
+{
+    memset(p, 255, 256);
+    wr32(p, FS_PAGE);
+    wr32(p + 4, kind | 0x100u | len << 16);
+    fs_putid(p + 8, id);
+    wr32(p + 16, ord | key << 16);
+}
+static int fs_program(unsigned page, uint8_t *p)
+{
+    if (fs.blocked || page >= FS_N * 16 || page % 16 == 15 || !ring_blank(fs_at(page), 256)) return -1;
+    wr32(p + 20, fs_crc(p));
+    return plat_data_write(FS_BASE + page * 256, p, 256) || memcmp(fs_at(page), p, 256);
+}
+static int fs_open_sector(unsigned s, uint64_t epoch, uint32_t wear)
+{
+    uint8_t *p = fs.page;
+    memset(p, 255, 256);
+    wr32(p, FS_SECTOR); wr32(p + 4, FS_VOLUME); fs_putid(p + 8, epoch);
+    wr32(p + 16, wear); wr32(p + 24, FS_BASE / 4096 + s);
+    if (fs_program(s * 16, p)) return -1;
+    fs.wear[s] = wear; fs.ready[s] = 1; fs.used[s] = 0;
+    fs.valid[s] = fs.live[s] = 0;
+    return 0;
+}
+static unsigned fs_free(void)
+{
+    unsigned s, n = 0;
+    for (s = 0; s < FS_N; s++) n += 14 - fs.used[s];
+    return n;
+}
+/* Prefer filling an opened sector. Once full, rotate among the least worn. */
+static int fs_alloc(int avoid)
+{
+    unsigned j, best = FS_N;
+    for (j = 0; j < FS_N; j++) {
+        unsigned s = (fs.cursor + j) % FS_N;
+        if ((int)s == avoid || fs.used[s] == 14) continue;
+        if (fs.used[s]) return (int)s;
+        if (best == FS_N || fs.wear[s] < fs.wear[best]) best = s;
+    }
+    return best == FS_N ? -1 : (int)best;
+}
+static unsigned fs_append(uint8_t *p, int avoid)
+{
+    int s = fs_alloc(avoid);
+    unsigned pos;
+    if (s < 0 || !fs.ready[s]) return 0;
+    pos = s * 16 + ++fs.used[s];
+    if (fs_program(pos, p)) return 0;
+    fs.valid[s] |= 1u << (pos % 16);
+    fs.cursor = (s + 1u) % FS_N;
+    return pos;
+}
+
+/* Fixed PackBits variant: high bit = repeat, low 7 bits = length minus
+ * one. A run costs two bytes; only encode runs of at least three. */
+static unsigned fs_pack(const uint8_t *x, unsigned n, uint8_t *out)
+{
+    unsigned i = 0, at = 0, lit = 0;
+    while (i < n) {
+        unsigned run = 1;
+        while (run < 128 && i + run < n && x[i + run] == x[i]) run++;
+        if (run >= 3) {
+            out[at++] = (uint8_t)(127 + run); out[at++] = x[i];
+            i += run; lit = 0;
+        } else {
+            if (!lit) out[at++] = 0;
+            out[at - lit - 1] = (uint8_t)lit;
+            out[at++] = x[i++];
+            lit = (lit + 1) & 127u;
+        }
+    }
+    return at;
+}
+static int fs_unpack(const uint8_t *x, unsigned n, uint8_t *out, unsigned want)
+{
+    unsigned i = 0, at = 0;
+    while (i < n) {
+        unsigned tag = x[i++], len = (tag & 127u) + 1;
+        if (len > want - at) return -1;
+        if (tag & 128u) {
+            if (i == n) return -1;
+            memset(out + at, x[i++], len);
+        } else {
+            if (len > n - i) return -1;
+            memcpy(out + at, x + i, len); i += len;
+        }
+        at += len;
+    }
+    return at == want ? 0 : -1;
+}
+
+/* Resolve a logical fragment, accepting identical GC copies. Only boot,
+ * maintenance and opening a file need a scan. Never called by the ISR. */
+static int fs_find(const uint8_t *desc, uint16_t pos[8], int avoid)
+{
+    unsigned s, i, count = desc[10];
+    if (!count || count > 8) return -1;
+    memset(pos, 0, 16);
+    for (s = 0; s < FS_N; s++) {
+        if ((int)s == avoid) continue;
+        for (i = 1; i <= fs.used[s]; i++) if (fs.valid[s] & (1u << i)) {
+            const uint8_t *p = fs_at(16 * s + i);
+            if (p[4] == FS_DATA && fs_id(p + 8) == fs_id(desc)) {
+                unsigned a = rd32(p + 16) & 65535u;
+                if (a >= count || (pos[a] && memcmp(fs_at(pos[a]), p, 256))) return -1;
+                pos[a] = (uint16_t)(16 * s + i);
+            }
+        }
+    }
+    for (i = 0; i < count; i++) if (!pos[i]) return -1;
+    return 0;
+}
+static int fs_gather(const uint16_t pos[8], unsigned count, int mark)
+{
+    unsigned i, n = 0;
+    for (i = 0; i < count; i++) {
+        const uint8_t *p = fs_at(pos[i]);
+        unsigned len = rd32(p + 4) >> 16;
+        if (!len || len > FS_PAY || (i + 1 < count && len != FS_PAY)) return -1;
+        if (mark) fs.live[pos[i] / 16] |= 1u << (pos[i] % 16);
+        memcpy(fs.coded + n, p + 24, len); n += len;
+    }
+    return (int)n;
+}
+typedef int (*FsSink)(unsigned, const uint8_t *, unsigned);
+static int fs_read(unsigned key, FsSink sink, int mark, int avoid)
+{
+    unsigned i, len = 0;
+    uint32_t crc = 0xFFFFFFFFu;
+    const uint8_t *r;
+    if (key >= FS_KEYS || !fs.root[key]) return -1;
+    r = fs_at(fs.root[key]);
+    if (mark) fs.live[fs.root[key] / 16] |= 1u << (fs.root[key] % 16);
+    if (r[4] == FS_DELETE) return sink ? -1 : 0;
+    if (r[32] > 15 || (rd32(r + 4) >> 16) != 64u + 11u * r[32]) return -1;
+    for (i = 0; i < r[32]; i++) {
+        const uint8_t *d = r + 88 + 11 * i;
+        unsigned n = rd32(d + 7) >> 8 & 65535u;
+        uint16_t pos[8];
+        int bytes;
+        if (!n || n > FS_CHUNK || n > FS_MAX - len || fs_find(d, pos, avoid)) return -1;
+        bytes = fs_gather(pos, d[10], mark);
+        if (bytes < 0) return -1;
+        if (fs_compressed(key)) {
+            if (fs_unpack(fs.coded, (unsigned)bytes, fs.raw, n)) return -1;
+        } else {
+            if ((unsigned)bytes != n) return -1;
+            memcpy(fs.raw, fs.coded, n);
+        }
+        crc = crc32_run(crc, fs.raw, n);
+        if (sink && sink(len, fs.raw, n)) return -1;
+        len += n;
+    }
+    return len == rd32(r + 24) && ~crc == rd32(r + 28) ? 0 : -1;
+}
+static int fs_mark(int avoid)
+{
+    unsigned k;
+    memset(fs.live, 0, sizeof fs.live);
+    for (k = 0; k < FS_KEYS; k++) if (fs.root[k] && fs_read(k, 0, 1, avoid)) return -1;
+    return 0;
+}
+
+/* Find newest publications, allowing a copied root outside the victim. */
+static int fs_index(int avoid)
+{
+    unsigned s, i;
+    memset(fs.root, 0, sizeof fs.root);
+    for (s = 0; s < FS_N; s++) if ((int)s != avoid) {
+        for (i = 1; i <= fs.used[s]; i++) if (fs.valid[s] & (1u << i)) {
+            unsigned page = s * 16 + i;
+            const uint8_t *p = fs_at(page);
+            unsigned k = rd32(p + 16) >> 16;
+            if (p[4] == FS_ROOT || p[4] == FS_DELETE) {
+                const uint8_t *old;
+                if (k >= FS_KEYS) return -1;
+                old = fs.root[k] ? fs_at(fs.root[k]) : 0;
+                if (old && fs_id(p + 8) == fs_id(old + 8) && memcmp(p, old, 256)) return -1;
+                if (!old || fs_id(p + 8) > fs_id(old + 8)) fs.root[k] = (uint16_t)page;
+            }
+        }
+    }
+    return fs_mark(avoid);
+}
+static int fs_mount(void)
+{
+    unsigned s, i, bad = FS_N;
+    memset(&fs, 0, sizeof fs);
+    for (s = 0; s < FS_N; s++) {
+        const uint8_t *h = fs_at(s * 16);
+        if (!h || !ring_blank(h + 3840, 256)) return fs_fail();
+        if (ring_blank(h, 4096)) continue; /* lazy sector initialisation */
+        if (rd32(h) != FS_SECTOR || rd32(h + 4) != FS_VOLUME || rd32(h + 24) != FS_BASE / 4096 + s ||
+            rd32(h + 20) != fs_crc(h)) {
+            if (bad != FS_N) return fs_fail();
+            bad = s;
+            continue;
+        }
+        fs.ready[s] = 1; fs.wear[s] = rd32(h + 16);
+        if (fs_id(h + 8) > fs.high) fs.high = fs_id(h + 8);
+        for (i = 1; i <= 14; i++) {
+            unsigned page = s * 16 + i;
+            const uint8_t *p = fs_at(page);
+            if (ring_blank(p, 256)) continue;
+            fs.used[s] = (uint8_t)i;
+            if (rd32(p + 20) != fs_crc(p)) continue; /* torn append */
+            if (rd32(p) != FS_PAGE || p[5] != 1 || p[4] < FS_DATA || p[4] > FS_RECLAIM ||
+                !fs_id(p + 8) || (rd32(p + 4) >> 16) > FS_PAY) return fs_fail();
+            fs.valid[s] |= 1u << i;
+            if (fs_id(p + 8) > fs.high) { fs.high = fs_id(p + 8); fs.cursor = (s + 1) % FS_N; }
+            if (p[4] == FS_RECLAIM && (!fs.reclaim || fs_id(p + 8) > fs_id(fs_at(fs.reclaim) + 8)))
+                fs.reclaim = page;
+        }
+    }
+    if (fs.high > ~(uint64_t)0 - 4096) return fs_fail();
+    if (fs.reclaim) {
+        const uint8_t *r = fs_at(fs.reclaim);
+        s = rd32(r + 24);
+        if (s >= FS_N || s == fs.reclaim / 16 || (rd32(r + 4) >> 16) != 16) return fs_fail();
+        if (fs.ready[s] && fs_id(fs_at(s * 16) + 8) >= fs_id(r + 8)) fs.reclaim = 0;
+        else {
+            if (bad != FS_N && bad != s) return fs_fail();
+            if (fs.ready[s] && fs_id(fs_at(s * 16) + 8) != fs_id(r + 32)) return fs_fail();
+            bad = FS_N; fs.valid[s] = 0; fs.used[s] = 14; /* never read a half-erased victim */
+        }
+    }
+    if (bad != FS_N) {
+        /* A torn first header with no records: quarantine, never erase it.
+         * Anything else may be another firmware's data. */
+        const uint8_t *p = fs_at(bad * 16);
+        if (rd32(p) != FS_SECTOR || !ring_blank(p + 256, 3840)) return fs_fail();
+        fs.used[bad] = 14;
+    }
+    if (fs_index(-1)) return fs_fail();
+    return FS_OK;
+}
+static unsigned fs_bits(unsigned mask)
+{
+    unsigned n = 0;
+    while (mask) { mask &= mask - 1; n++; }
+    return n;
+}
+/* One verified intent outside the victim makes the erase restartable.
+ * Only call in silence. The last, possibly interrupted, attempt counts once. */
+static int fs_finish_gc(void)
+{
+    const uint8_t *r = fs_at(fs.reclaim);
+    unsigned v = rd32(r + 24);
+    if (!ring_blank(fs_at(v * 16), 4096) && plat_data_erase(FS_BASE + v * 4096)) return fs_fail();
+    if (!ring_blank(fs_at(v * 16), 4096) || fs_open_sector(v, fs_id(r + 8), rd32(r + 28))) return fs_fail();
+    fs.reclaim = 0;
+    return FS_OK;
+}
+static int fs_gc(void)
+{
+    unsigned s, j, v = FS_N, score = 9999, lo = FS_N, hi = 0, sum = 0;
+    uint16_t old[FS_KEYS];
+    uint8_t *p = fs.page;
+    if (fs.blocked || fs.tx.busy) return FS_BAD;
+    if (fs.reclaim) return fs_finish_gc();
+    if (fs_mark(-1)) return fs_fail();
+    for (s = 0; s < FS_N; s++) {
+        if (!fs.ready[s]) continue;
+        if (fs.used[s] && (lo == FS_N || fs.wear[s] < fs.wear[lo])) lo = s;
+        if (hi < fs.wear[s]) hi = fs.wear[s];
+        sum += fs.wear[s];
+    }
+    if (lo == FS_N) return FS_SPACE;
+    for (j = 0; j < FS_N; j++) {
+        unsigned cost, live, penalty;
+        s = (fs.cursor + j) % FS_N;
+        if (!fs.ready[s] || !fs.used[s]) continue;
+        live = fs_bits(fs.live[s]);
+        if (live + 1 >= fs.used[s]) continue;
+        penalty = (fs.wear[s] - fs.wear[lo]) / 4;
+        cost = live + (penalty > 28 ? 28 : penalty) + 14 - fs.used[s];
+        if (cost < score) { score = cost; v = s; }
+    }
+    if (hi - fs.wear[lo] > 32 && !(sum & 15) && fs_free() > FS_KEEP + 14) v = lo;
+    if (v == FS_N || fs_free() < 15) return FS_SPACE;
+    /* Ready blank destinations before copying. GC never allocates in v. */
+    for (j = 1; j <= 14; j++) if (fs.live[v] & (1u << j)) {
+        memcpy(p, fs_at(v * 16 + j), 256);
+        if (!fs_append(p, (int)v)) return fs_fail();
+    }
+    memcpy(old, fs.root, sizeof old);
+    if (fs_index((int)v)) return fs_fail();
+    for (j = 0; j < FS_KEYS; j++) if (old[j] && (!fs.root[j] || memcmp(fs_at(old[j]), fs_at(fs.root[j]), 256)))
+        return fs_fail();
+    if (fs.wear[v] == 0xFFFFFFFFu) return fs_fail();
+    fs_record(p, FS_RECLAIM, 65535, ++fs.high, 0, 16);
+    wr32(p + 24, v); wr32(p + 28, fs.wear[v] + 1); fs_putid(p + 32, fs_id(fs_at(v * 16) + 8));
+    fs.reclaim = fs_append(p, (int)v);
+    if (!fs.reclaim) return fs_fail();
+    return fs_finish_gc();
+}
+
+/* A transaction streams up to four input spans. The caller keeps them stable
+ * until publication (or cancels if the sequencer generation changes). */
+static int fs_begin(unsigned key, const FsSpan src[4])
+{
+    unsigned i, n = 0, need, live = 0;
+    if (fs.blocked || key >= FS_KEYS || fs.tx.busy || fs.reclaim) return FS_BAD;
+    for (i = 0; i < 4; i++) {
+        if (src[i].n > FS_MAX - n || (src[i].n && !src[i].p)) return FS_BAD;
+        n += src[i].n;
+    }
+    need = ((n + FS_CHUNK - 1) / FS_CHUNK) * 8 + 1;
+    if (key != FS_WORK) {
+        if (fs_mark(-1)) return fs_fail();
+        for (i = 0; i < FS_N; i++) live += fs_bits(fs.live[i]);
+        if (live + need + FS_WORK_PAGES > 10 * FS_N) return FS_SPACE;
+    }
+    if (fs_free() < need + FS_KEEP + (key == FS_WORK ? 0 : FS_WORK_PAGES)) return FS_SPACE;
+    memset(&fs.tx, 0, sizeof fs.tx);
+    memcpy(fs.tx.src, src, sizeof fs.tx.src);
+    fs.tx.size = n; fs.tx.key = key; fs.tx.busy = 1; fs.tx.crc = 0xFFFFFFFFu;
+    fs_record(fs.publication, FS_ROOT, key, 0, 0, 64);
+    return FS_OK;
+}
+static void fs_fill(unsigned offset, unsigned n)
+{
+    unsigned i, at = 0;
+    for (i = 0; i < 4 && n; i++) {
+        FsSpan *a = &fs.tx.src[i];
+        unsigned take;
+        if (offset >= a->n) { offset -= a->n; continue; }
+        take = a->n - offset;
+        if (take > n) take = n;
+        memcpy(fs.raw + at, a->p + offset, take);
+        at += take; n -= take; offset = 0;
+    }
+}
+static int fs_same(const uint8_t *old, const uint8_t *d, unsigned bytes)
+{
+    unsigned i, at = 0;
+    uint16_t pos[8];
+    if (memcmp(old + 8, d + 8, 3) || fs_find(old, pos, -1)) return 0;
+    for (i = 0; i < d[10]; i++) {
+        const uint8_t *p = fs_at(pos[i]);
+        unsigned n = rd32(p + 4) >> 16;
+        if (n > bytes - at || memcmp(p + 24, fs.coded + at, n)) return 0;
+        at += n;
+    }
+    return at == bytes;
+}
+/* At most one page program per call, including opening a fresh sector. */
+static int fs_step(void)
+{
+    unsigned key = fs.tx.key, n, pos;
+    uint8_t *r = fs.publication, *d = r + 88 + 11 * fs.tx.parts;
+    const uint8_t *old = fs.root[key] ? fs_at(fs.root[key]) : 0;
+    int s;
+    if (!fs.tx.busy || fs.blocked) return FS_BAD;
+    if (!fs.tx.bytes && fs.tx.offset < fs.tx.size) {
+        n = fs.tx.size - fs.tx.offset;
+        if (n > FS_CHUNK) n = FS_CHUNK;
+        fs_fill(fs.tx.offset, n);
+        fs.tx.crc = crc32_run(fs.tx.crc, fs.raw, n);
+        if (fs_compressed(key)) fs.tx.bytes = fs_pack(fs.raw, n, fs.coded);
+        else { memcpy(fs.coded, fs.raw, n); fs.tx.bytes = n; }
+        d[8] = (uint8_t)n; d[9] = (uint8_t)(n >> 8); d[10] = (uint8_t)((fs.tx.bytes + FS_PAY - 1) / FS_PAY);
+        fs.tx.offset += n;
+        if (old && old[4] == FS_ROOT && fs.tx.parts < old[32] &&
+            fs_same(old + 88 + 11 * fs.tx.parts, d, fs.tx.bytes)) {
+            memcpy(d, old + 88 + 11 * fs.tx.parts, 11);
+            fs.tx.parts++; fs.tx.bytes = 0;
+            return FS_BUSY;
+        }
+        fs.tx.changed = 1;
+        fs_putid(d, ++fs.high);
+    }
+    if (!fs.tx.bytes && !fs.tx.changed && old && old[4] == FS_ROOT && old[32] == fs.tx.parts) {
+        fs.tx.busy = 0;
+        return FS_OK;
+    }
+    s = fs_alloc(-1);
+    if (s < 0) return fs_fail();
+    if (!fs.ready[s]) {
+        if (fs_open_sector((unsigned)s, ++fs.high, 0)) return fs_fail();
+        return FS_BUSY;
+    }
+    if (fs.tx.bytes) {
+        n = fs.tx.bytes - fs.tx.sent;
+        if (n > FS_PAY) n = FS_PAY;
+        fs_record(fs.page, FS_DATA, 65535, fs_id(d), fs.tx.sent / FS_PAY, n);
+        memcpy(fs.page + 24, fs.coded + fs.tx.sent, n);
+        if (!fs_append(fs.page, -1)) return fs_fail();
+        fs.tx.sent += n;
+        if (fs.tx.sent == fs.tx.bytes) {
+            fs.tx.sent = fs.tx.bytes = 0; fs.tx.parts++;
+        }
+        return FS_BUSY;
+    }
+    fs.tx.busy = 0;
+    fs_putid(r + 8, ++fs.high);
+    r[6] = (uint8_t)(64 + 11 * fs.tx.parts);
+    wr32(r + 24, fs.tx.size); wr32(r + 28, ~fs.tx.crc); r[32] = (uint8_t)fs.tx.parts;
+    pos = fs_append(r, -1);
+    if (!pos) return fs_fail();
+    fs.root[key] = (uint16_t)pos;
+    return FS_OK;
+}
+
+/* Project keys 1..32 and work share a representation. Clone only the root;
+ * retain tombstones (bounded by the key count) so old copies never return. */
+static int fs_publish(unsigned dst, int src)
+{
+    unsigned n = 0, k, pos;
+    int s;
+    if (fs.blocked || fs.reclaim || fs.tx.busy || dst > 32 || src > 32 || (src < 0 && !dst)) return FS_BAD;
+    if (src >= 0 && (!fs.root[src] || fs_at(fs.root[src])[4] != FS_ROOT)) return FS_BAD;
+    if (fs_free() <= FS_KEEP + FS_WORK_PAGES) return FS_SPACE;
+    if (fs_mark(-1)) return fs_fail();
+    for (k = 0; k < FS_N; k++) n += fs_bits(fs.live[k]);
+    if (src >= 0 && dst && n + FS_WORK_PAGES + 1 > FS_N * 10) return FS_SPACE;
+    s = fs_alloc(-1);
+    if (s < 0) return FS_SPACE;
+    if (!fs.ready[s] && fs_open_sector(s, ++fs.high, 0)) return fs_fail();
+    if (src < 0) fs_record(fs.page, FS_DELETE, dst, ++fs.high, 0, 0);
+    else {
+        memcpy(fs.page, fs_at(fs.root[src]), 256);
+        fs_putid(fs.page + 8, ++fs.high);
+        wr32(fs.page + 16, dst << 16);
+    }
+    pos = fs_append(fs.page, -1);
+    if (!pos) return fs_fail();
+    fs.root[dst] = (uint16_t)pos;
+    return FS_OK;
+}

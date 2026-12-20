@@ -2551,7 +2551,7 @@ int eng_loop_taking(void)
 int eng_loop_quiet(void)
 {
     int s = loop_state;
-    return s == LOOP_EMPTY || s == LOOP_IDLE;
+    return !step_playing && !step_write && (s == LOOP_EMPTY || s == LOOP_IDLE);
 }
 
 /* main loop: the layers notes are on (in the loop or the steps, whichever is showing) */

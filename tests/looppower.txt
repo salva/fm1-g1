@@ -1,6 +1,4 @@
-# The loop kept through a power-off while it plays (#39): it goes into its ring in the data area a page a frame
-# (app.c, ring_step), so a loop never stopped is there after a power-off. Run by tests/run_tests.sh in fm1-base's
-# host simulator: ./build.sh --host, then app/build/host/h1_host tests/looppower.txt app/build/host
+# G1FS: a new root commits a whole snapshot, including during playback.
 wait 600
 # a take: REC arms, a key starts it, REC closes it and the loop plays on
 tap REC
@@ -14,12 +12,9 @@ wait 300
 key 16 up
 wait 400
 tap REC
-# it plays; meanwhile the ring takes it (slot 0's header: "H1LR")
 wait 3000
-expect data.0xC8000 0x48
-expect data.0xC8001 0x31
-expect data.0xC8002 0x4C
-expect data.0xC8003 0x52
+expect data.0xA3000 0x47
+expect data.0xC8000 255
 # a power-off while it still plays, and on again: the loop is there, and PLAY plays it
 power
 wait 600
@@ -36,7 +31,7 @@ key 19 up
 wait 1500
 tap REC
 wait 3000
-expect data.0xC8B00 0x48
+expect loop_size 60
 power
 wait 600
 tap PLAY
@@ -52,10 +47,9 @@ strum 0 15 30
 strum 0 15 30
 wait 300
 tap REC
-# (a save begins a third of a second after the take closes; this one is part-way: its pages begun, no header)
+# Cut before the new root is durable.
 wait 350
-expect data.0xC9700 <255
-expect data.0xC9600 255
+expect fs_busy 1
 power
 wait 600
 tap PLAY
@@ -64,11 +58,7 @@ wait 3000
 expect peak_db_min -50
 # (and it is the one before: three notes, not the louder strummed overdub, about -28 dBFS)
 expect peak_db_max -32
-# seven takes layered while it goes on playing, never stopped, then a power-off: all seven are there. Each slot
-# takes record after record (0.3.0's first builds took one a slot, so with four slots a fourth take was lost).
-# The slot the cut-off save left part-written takes no more, so these go into the next one. One take is
-# overdubbed while its save is under way: that save is given up with a dead header, and the records after it
-# are still found.
+# Seven takes, including one while a save is in progress.
 press REC
 wait 3500
 release REC
@@ -140,7 +130,7 @@ wait 1200
 tap REC
 wait 2000
 expect loop_size 636
-expect data.0xD0703 0x58
+expect fs_busy 0
 power
 wait 600
 expect loop_size 636

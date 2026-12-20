@@ -151,11 +151,15 @@ static void usb_news(void)
         h1_midi(0xB0, 123, 0);
 }
 
+static int project_input(uint32_t keys, uint32_t buttons);
 static void input(void)
 {
     uint32_t keys = plat_keys(), btn = plat_buttons(), k;
     if (keys != keys_was || btn != btn_was)
         g1_activity = plat_ms();
+    if (project_input(keys, btn)) {
+        keys_was = keys; btn_was = btn; midi_in(); return;
+    }
     for (k = 0; k < NKEYS; k++)
         if ((keys ^ keys_was) >> k & 1u)
             h1_key((int)k, (int)(keys >> k & 1u));
@@ -183,10 +187,12 @@ static void input(void)
 #include <stdlib.h>
 #include <string.h>
 static void ring_dump(void);
+static int fs_expect(const char *a, const char *b);
 static int host_bad_start;                                  /* the tests' "badstart": the next start is one */
 int app_host_cmd(const char *cmd, const char *a, const char *b, const char *c, const char *d)
 {
     (void)c; (void)d;
+    if (!strcmp(cmd, "expect") && fs_expect(a, b)) return 1;
     if (!strcmp(cmd, "expect") && !strcmp(a, "loop_size")) {   /* expect loop_size N: the loop's saved bytes */
         uint32_t size = 0;
         (void)h1_loop(&size);
@@ -197,7 +203,7 @@ int app_host_cmd(const char *cmd, const char *a, const char *b, const char *c, c
         printf("  ok loop_size == %u\n", (unsigned)size);
         return 1;
     }
-    if (!strcmp(cmd, "ring")) {                  /* ring: where the loop's record is, and each slot's fill */
+    if (!strcmp(cmd, "ring")) {                  /* G1FS diagnostic */
         ring_dump();
         return 1;
     }
@@ -242,76 +248,20 @@ static void midi_send(uint8_t status, uint8_t d1, uint8_t d2)
         plat_midi_send(pkt, TO_USB);
 }
 
-/* ---- the loop, kept through a power-off while it plays (#39) -----------------------------------
- * A store save erases a sector first, and an erase stops the sound for about 50 ms, so the store only ever
- * took the loop once it had been stopped: a loop left playing was lost at power-off. The loop has a ring of
- * its own instead, in the data area: RING_SLOTS slots of RING_SECT sectors each. A save is a record: a header
- * page (magic, a sequence number, the blob's length and its CRC-32) and the blob after it, page-aligned. A
- * slot takes records one after another until it is full, so a loop that goes on playing has room for many
- * saves (a light loop dozens; a loop over about 600 notes, one a slot, so three), not one a slot. A save goes into erased space, a
- * 256-byte page a frame (a page program is short, no erase), with the header written last, so a record whose
- * header reads right holds a whole loop. The newest such record is the loop. A save given up part-way gets a
- * header marked dead, so the records after it can still be found. Slots are erased at start (before the
- * sound) and once the loop is stopped and nothing sounds, all but the one holding the loop.
- * A record holds the song after the loop (h1_song: the steps and the layers, 0.3.3), so they keep while it plays.
- * Before this the loop was store object OBJ_LOOP: read once, when the ring holds none, then emptied once the ring
- * has the loop (it came back after another firmware had the ring's sectors, #71). */
-#define RING_SECT 5u                     /* sectors a slot */
+/* Legacy H1 ring: migration is read-only, including stale and torn slots. */
+#define RING_SECT 5u
 #define RING_SLOTS 4u
 #define RING_SLOT_BYTES (RING_SECT * 4096u)
-#define RING_BASE (0xDC000u - RING_SLOTS * RING_SLOT_BYTES)   /* 0xC8000: just under the panel's calibration */
+#define RING_BASE 0xC8000u
 #define RING_BODY 256u
-#define RING_MAGIC 0x524C3148u           /* "H1LR": a record */
-#define RING_DEAD 0x584C3148u            /* "H1LX": a save given up; its length says how far it got */
+#define RING_MAGIC 0x524C3148u
+#define RING_DEAD 0x584C3148u
 #define RING_PAGE 256u
-#define RING_FULL RING_SLOT_BYTES        /* (a slot's fill: no more records go in until it is erased) */
-typedef char loop_fits_a_slot[H1_LOOP_MAX + H1_SONG_MAX <= RING_SLOT_BYTES - RING_BODY ? 1 : -1];
-typedef char ring_in_the_data_area[RING_BASE >= PLAT_DATA_LO ? 1 : -1];
-
-static struct {
-    int cur;                             /* the slot that holds the loop, -1 none */
-    uint32_t cur_at;                     /* where in it the loop's record begins */
-    uint32_t seq;                        /* the newest record's sequence number */
-    uint32_t fill[RING_SLOTS];           /* where a slot's next record goes; RING_FULL: none fits */
-    int to;                              /* the slot being written, -1 none */
-    uint32_t to_at;                      /* where in it the record begins */
-    uint32_t len, at, crc;               /* what is being written: its length, how far, its CRC */
-    uint32_t wait;                       /* frames the loop has been dirty: a save begins a moment after */
-    uint32_t gen;                        /* h1_loop_gen when it began: h1_loop is the engine's own memory, so a
-                                          * take recorded meanwhile moves its events, and that save is dropped */
-} ring = {-1, 0, 0, {RING_FULL, RING_FULL, RING_FULL, RING_FULL}, -1, 0, 0, 0, 0, 0, 0};
-#define RING_WAIT 20u                    /* (a third of a second: the save keeps clear of the take's own close) */
-static const uint8_t *ring_src;          /* the blob being written, as h1_loop gave it: it holds until a take
-                                          * records again (then the loop is dirty again, and saved anew) */
-static const uint8_t *ring_song;         /* and the song after it (h1_song's copy), from ring_n1 on */
-static uint32_t ring_n1;
-static int ring_force;                   /* a loop from OBJ_LOOP: into the ring, dirty or not */
+#define RING_FULL RING_SLOT_BYTES
 #define RING_MAX (RING_SLOT_BYTES - RING_BODY)
-
 static uint32_t ring_off(int slot) { return RING_BASE + (uint32_t)slot * RING_SLOT_BYTES; }
 static uint32_t ring_pages(uint32_t n) { return (n + RING_PAGE - 1u) & ~(RING_PAGE - 1u); }
-static uint32_t rd32(const uint8_t *p) { return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24; }
-static void wr32(uint8_t *p, uint32_t v) { p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); p[2] = (uint8_t)(v >> 16); p[3] = (uint8_t)(v >> 24); }
-
-static uint32_t crc32_run(uint32_t c, const uint8_t *p, uint32_t n)   /* c: ~0 to start, ~ of it at the end */
-{
-    uint32_t k;
-    while (n--) {
-        c ^= *p++;
-        for (k = 0; k < 8u; k++)
-            c = c >> 1 ^ (0xEDB88320u & (0u - (c & 1u)));
-    }
-    return c;
-}
-static uint32_t crc32_of(const uint8_t *p, uint32_t n) { return ~crc32_run(0xFFFFFFFFu, p, n); }
-
-static int ring_blank(const uint8_t *p, uint32_t n)
-{
-    while (n--)
-        if (*p++ != 0xFFu)
-            return 0;
-    return 1;
-}
+#include "bytes.h"
 
 /* a slot's records, read through: the newest whole one (its place, length and number, when *len is 0 or its
  * number is newer than *seq) and where the next record would go (RING_FULL when the rest is not erased:
@@ -341,164 +291,11 @@ static uint32_t ring_scan(int slot, uint32_t *at, uint32_t *len, uint32_t *seq)
     return o;
 }
 
-static void ring_erase(int slot)
-{
-    uint32_t k, at = 0, len = 0, seq = 0;
-    for (k = 0; k < RING_SECT; k++)
-        if (plat_data_erase(ring_off(slot) + k * 4096u) != 0)
-            break;
-    ring.fill[slot] = ring_scan(slot, &at, &len, &seq);
-}
-
-/* at start, before the sound: the newest whole loop, or 0 */
-static const uint8_t *ring_start(uint32_t *len)
-{
-    uint32_t at, n, s, best = 0;
-    int i;
-    ring.cur = -1;
-    ring.to = -1;                                /* (a save cut off by the restart is not carried on) */
-    ring.wait = 0;
-    ring.seq = 0;
-    for (i = 0; i < (int)RING_SLOTS; i++) {
-        at = n = s = 0;
-        ring.fill[i] = ring_scan(i, &at, &n, &s);
-        if (n && (ring.cur < 0 || (int32_t)(s - ring.seq) > 0)) {
-            ring.cur = i;
-            ring.cur_at = at;
-            ring.seq = s;
-            best = n;
-        }
-    }
-    for (i = 0; i < (int)RING_SLOTS; i++)        /* every other slot erased now, while it costs nothing */
-        if (i != ring.cur && ring.fill[i] != 0)
-            ring_erase(i);
-    *len = best;
-    return ring.cur >= 0 ? plat_data(ring_off(ring.cur) + ring.cur_at) + RING_BODY : 0;
-}
-
-/* a save given up part-way: its header says so, and how far it got, so the records after it can be found */
-static void ring_drop(void)
-{
-    static uint8_t head[16];
-    uint32_t used = RING_BODY + ring_pages(ring.at);
-    wr32(head, RING_DEAD);
-    wr32(head + 4, 0);
-    wr32(head + 8, ring.at);
-    wr32(head + 12, 0);
-    ring.fill[ring.to] = plat_data_write(ring_off(ring.to) + ring.to_at, head, sizeof head) == 0
-        ? ring.to_at + used : RING_FULL;
-    ring.to = -1;
-}
-
-static int er_slot = -1;
-static uint32_t er_k;
-
-/* every frame: a page of a save under way, or a save begun, or (stopped and silent) a slot erased */
-static void ring_step(void)
-{
-    int i;
-    if (ring.to >= 0) {
-        uint32_t off = ring_off(ring.to) + ring.to_at, n = ring.len - ring.at;
-        if (n) {
-            static uint8_t page[RING_PAGE];      /* (a page copied out first: what is written is what the CRC
-                                                  * covers, even where the engine's bytes move meanwhile) */
-            uint32_t k;
-            if (n > RING_PAGE)
-                n = RING_PAGE;
-            for (k = 0; k < n; k++)
-                page[k] = ring.at + k < ring_n1 ? ring_src[ring.at + k] : ring_song[ring.at + k - ring_n1];
-            ring.crc = crc32_run(ring.crc, page, n);
-            if (plat_data_write(off + RING_BODY + ring.at, page, n) != 0) {
-                ring.at += n;                    /* (a failed write: given up, the save tried anew) */
-                ring_drop();
-                return;
-            }
-            ring.at += n;
-            if (h1_loop_gen() != ring.gen)
-                ring_drop();                     /* (a take moved the events under it: given up, tried anew) */
-        } else {
-            static uint8_t head[16];
-            wr32(head, RING_MAGIC);
-            wr32(head + 4, ring.seq + 1u);
-            wr32(head + 8, ring.len);
-            wr32(head + 12, ~ring.crc);
-            ring.fill[ring.to] = ring.to_at + RING_BODY + ring_pages(ring.len);
-            if (plat_data_write(off, head, sizeof head) == 0) {
-                const uint8_t *h = plat_data(off);
-                if (h && rd32(h) == RING_MAGIC && rd32(h + 8) == ring.len
-                    && crc32_of(h + RING_BODY, ring.len) == rd32(h + 12)) {
-                    ring.cur = ring.to;
-                    ring.cur_at = ring.to_at;
-                    ring.seq++;
-                    ring_force = 0;
-                    h1_loop_saved();
-                }
-            } else
-                ring.fill[ring.to] = RING_FULL;
-            ring.to = -1;
-        }
-        return;
-    }
-    if (!h1_loop_dirty() && !ring_force)
-        ring.wait = 0;
-    else if (++ring.wait > RING_WAIT) {
-        uint32_t size, sn, gen = h1_loop_gen();
-        const uint8_t *p = (const uint8_t *)h1_loop(&size);
-        ring_song = (const uint8_t *)h1_song(&sn);
-        ring_n1 = size;
-        size += sn;
-        if (sn == size || size > RING_MAX)
-            return;
-        for (i = 0; i < (int)RING_SLOTS; i++) {  /* the slot holding the loop first, then the others */
-            int sl = ring.cur >= 0 ? (ring.cur + i) % (int)RING_SLOTS : i;
-            if (ring.fill[sl] + RING_BODY + ring_pages(size) <= RING_SLOT_BYTES) {
-                ring_src = p;
-                ring.to = sl;
-                ring.to_at = ring.fill[sl];
-                ring.len = size;
-                ring.gen = gen;
-                ring.at = 0;
-                ring.crc = 0xFFFFFFFFu;
-                return;
-            }
-        }
-    }
-    /* stopped and silent: a slot back to erased, one 4 KiB sector a frame (each one stalls the sound for
-     * ~17 ms: five in a row were a cut long enough to hear, and to see in the LEDs, #58 #64). A slot part
-     * erased is full until it is done, so no save goes into it; a power-off part way leaves it to ring_start. */
-    if (h1_loop_quiet() && h1_silent()) {
-        if (er_slot < 0)
-            for (i = 0; i < (int)RING_SLOTS; i++)
-                if (ring.fill[i] != 0 && i != ring.cur && i != ring.to) {
-                    er_slot = i;
-                    er_k = 0;
-                    ring.fill[i] = RING_FULL;
-                    break;
-                }
-        if (er_slot >= 0) {
-            uint32_t at = 0, len = 0, seq = 0;
-            if (plat_data_erase(ring_off(er_slot) + er_k * 4096u) == 0 && ++er_k < RING_SECT)
-                return;
-            ring.fill[er_slot] = ring_scan(er_slot, &at, &len, &seq);
-            er_slot = -1;
-        }
-    }
-}
-
-#ifdef PLAT_HOST
-static void ring_dump(void)
-{
-    printf("ring: loop in slot %d at 0x%X (0x%X), seq %u, fill %X %X %X %X\n", ring.cur, (unsigned)ring.cur_at,
-           ring.cur >= 0 ? (unsigned)(ring_off(ring.cur) + ring.cur_at) : 0u, (unsigned)ring.seq,
-           (unsigned)ring.fill[0], (unsigned)ring.fill[1], (unsigned)ring.fill[2], (unsigned)ring.fill[3]);
-}
-#endif
+#include "g1fs.h"
+#include "work.h"
 
 void app_init(void)
 {
-    static uint32_t blob[PLAT_STORE_MAX / 4];               /* words: the store fills it, the core reads it */
-    uint32_t size;
-    int n;
     h1_init(44100);
     h1_while_drawing(send_some);
     h1_midi_out(midi_send);
@@ -510,24 +307,7 @@ void app_init(void)
 #if PLAT_USB_CH >= 8
     h1_stems(plat_usb_ch, PLAT_USB_CH_STRIDE);              /* USB audio's channels 3..10: four stereo stems */
 #endif
-    if (last_start_failed())
-        return;
-    h1_state(&size);
-    n = size <= sizeof blob ? plat_store_load(OBJ_STATE, blob, sizeof blob) : -1;
-    if (n > 0)
-        h1_state_load(blob, (uint32_t)n);                   /* refused unless it is this version's, or one it knows */
-    {                                                       /* then the loop (the state's load empties it) */
-        uint32_t len;
-        const uint8_t *lp = ring_start(&len);
-        if (lp) {
-            h1_loop_load(lp, len);
-            if (plat_store_size(OBJ_LOOP) > 0)              /* the ring has it: the old one gone, or it would come */
-                plat_store_save(OBJ_LOOP, blob, 0);         /* back whenever the ring holds none (#71) */
-        } else if ((n = plat_store_load(OBJ_LOOP, blob, sizeof blob)) > 0) {
-            h1_loop_load(blob, (uint32_t)n);                /* (one saved before the ring: it goes there next) */
-            ring_force = 1;
-        }
-    }
+    work_boot(last_start_failed());
 }
 
 void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
@@ -654,13 +434,10 @@ void app_ui_init(void)
 {
     lcd_fill(0, 0, 240, 240, 0);
     g1_activity = plat_ms();
-    h1_toast(APP_NAME " " APP_VERSION);
+    h1_toast(fs.blocked ? "G1FS READ ONLY" : APP_NAME " " APP_VERSION);
 }
 
 static void ex_step(void);
-static uint32_t dirty_ms;                   /* when the state was first waiting to be saved, with no note sounding */
-static int dirty_wait;
-
 void app_frame(void)
 {
     uint32_t t0, t1, t2;
@@ -688,24 +465,7 @@ void app_frame(void)
     plat_glow(1);
     plat_leds(h1_button_leds(), h1_key_leds());
     speak();
-    /* the state's save erases flash, which stalls the sound for a moment: only when nothing is sounding. The
-     * loop goes into its ring a page a frame, playing or not (ring_step). */
-    /* (and not while an echo or a reverb still rings, either: the stall cuts its tail, #58. With no note
-     * sounding for half a minute, a tail that never ends does not keep a change from being saved.) */
-    if (!h1_state_dirty() || h1_voices_active())
-        dirty_wait = 0;
-    else if (!dirty_wait) {
-        dirty_wait = 1;
-        dirty_ms = plat_ms();
-    }
-    if (dirty_wait && (h1_silent() || h1_state_asked() || plat_ms() - dirty_ms > 30000u)) {
-        uint32_t size;
-        const void *p = h1_state(&size);
-        dirty_wait = 0;
-        if (plat_store_save(OBJ_STATE, p, size) == 0)
-            h1_state_saved();
-    } else
-        ring_step();
+    work_service();
 }
 
 void app_input_only(void) { if (!g1_hold()) input(); }

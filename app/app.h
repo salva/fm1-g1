@@ -31,6 +31,7 @@ int app_host_cmd(const char *cmd, const char *a, const char *b, const char *c, c
 #endif
 
 /* SysEx from the computer: the loop asked for as a .mid's makings (app.c, export) */
+#define APP_RESTART
 #define APP_SYSEX
 int app_sysex(const uint8_t *p, uint32_t n);
 

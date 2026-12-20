@@ -9,6 +9,10 @@ cd "$(dirname "$0")/.."
 ./build.sh --host
 out=app/build/host
 python3 tests/g1.py
+python3 tests/migrate.py
+"$out/g1_host" tests/projects.txt "$out"
+"${CC:-cc}" -std=c99 -O2 -g -fsanitize=address,undefined -fno-sanitize-recover=all tests/g1fs.c -o "$out/g1fs"
+"$out/g1fs"
 "$out/g1_host" tests/basic.txt "$out"
 # USB host: OCT- and OCT+ held, a keyboard plugged in and played, unplugged, and back to the computer
 "$out/g1_host" tests/usbhost.txt "$out"

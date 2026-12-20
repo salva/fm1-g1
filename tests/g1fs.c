@@ -1,0 +1,101 @@
+/* Standalone NOR model. Inject reset after arbitrary partial page/sector operations. */
+#include <assert.h>
+#include <setjmp.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#include "../app/bytes.h"
+static uint8_t flash[1048576], checkpoint[1048576], data[24576];
+static unsigned ops, cut, prefix, erases[256];
+static jmp_buf power;
+static const uint8_t *plat_data(unsigned off) { assert(off >= 0xA3000 && off < 0xC8000); return flash + off; }
+static int plat_data_write(unsigned off, const void *buf, unsigned n)
+{
+    const uint8_t *src = buf;
+    assert(n == 256 && off % 256 == 0 && off % 4096 != 3840 && ring_blank(plat_data(off), n));
+    ++ops;
+    for (unsigned i = 0; i < n && (cut != ops || i < prefix); i++) flash[off+i] &= src[i];
+    if (ops == cut) longjmp(power, 1);
+    return 0;
+}
+static int plat_data_erase(unsigned off)
+{
+    assert(plat_data(off) && off % 4096 == 0);
+    erases[off / 4096]++;
+    ++ops; memset(flash + off, 255, ops == cut ? prefix * 16 : 4096);
+    if (ops == cut) longjmp(power, 1);
+    return 0;
+}
+#include "../app/g1fs.h"
+static uint8_t result[FS_MAX];
+static int collect(unsigned at, const uint8_t *p, unsigned n) { memcpy(result + at, p, n); return 0; }
+static void put(unsigned k, unsigned n)
+{
+    FsSpan src[4] = {{data, n}};
+    assert(!fs_begin(k, src));
+    while (fs.tx.busy) assert(fs_step() <= FS_BUSY);
+    assert(!fs_read(k, collect, 0, -1) && !memcmp(data, result, n));
+}
+static void change(void) { put(0, sizeof data); }
+static void recycle(void) { assert(fs_gc() == FS_OK); }
+static void fault_test(void (*fn)(void))
+{
+    memcpy(checkpoint, flash, sizeof flash);
+    ops = 0; fn();
+    volatile unsigned total = ops;
+    for (cut = 1; cut <= total; cut++) for (prefix = 0; prefix <= 256; prefix += 64) {
+        memcpy(flash, checkpoint, sizeof flash);
+        assert(!fs_mount()); ops = 0;
+        if (!setjmp(power)) fn();
+        assert(!fs_mount());
+        unsigned save = cut; cut = 0;
+        if (fs.reclaim) assert(!fs_gc());
+        assert(!fs_mount());
+        assert(!fs_read(0, collect, 0, -1));
+        assert(result[0] == 17 || result[0] == data[0]);
+        assert(!memcmp(result + 1, data + 1, sizeof data - 1));
+        assert(!fs_read(1, collect, 0, -1) && result[0] == 17);
+        cut = save;
+    }
+    cut = 0;
+    memcpy(flash, checkpoint, sizeof flash); assert(!fs_mount());
+}
+int main(void)
+{
+    memset(flash, 255, sizeof flash);
+    flash[FS_BASE+1000] = 3;
+    assert(fs_mount() && !ops);
+    flash[FS_BASE+1000] = 255;
+    assert(!fs_mount());
+    for (unsigned i = 0; i < sizeof data; i++) data[i] = (uint8_t)(i + 17);
+    put(0, sizeof data);
+    unsigned n = ops;
+    put(0, sizeof data); assert(ops == n);
+    assert(!fs_publish(1, 0));
+    data[0] = 99;
+    fault_test(change); change();
+    assert(!fs_read(1, collect, 0, -1) && result[0] == 17);
+    for (unsigned i = 0; i < 10; i++) { data[0]++; change(); }
+    for (unsigned s = 0; s < FS_N; s++) if (!fs.ready[s]) assert(!fs_open_sector(s, ++fs.high, 0));
+    fault_test(recycle);
+    assert(!fs_publish(1, -1));
+    put(FS_SAMPLES, 1000);
+    assert(fs_at(fs.root[FS_SAMPLES])[98] == 5);
+    memset(data, 0, sizeof data);
+    for (unsigned i = 0; i < 12000; i++) {
+        if (fs_free() < 165) recycle();
+        wr32(data, i); put(0, 256);
+        if (!(i % 97)) assert(!fs_mount());
+    }
+    assert(!fs_mount() && fs_at(fs.root[1])[4] == FS_DELETE);
+    assert(!fs_read(0, collect, 0, -1) && rd32(result) == 11999);
+    unsigned lo = ~0u, hi = 0, sum = 0;
+    for (unsigned i = 0; i < FS_N; i++) {
+        unsigned e = fs.wear[i]; sum += e;
+        if (e < lo) lo = e;
+        if (e > hi) hi = e;
+    }
+    printf("G1FS: cuts, shared roots, raw banks, 12000 saves; wear %u..%u, total %u\n", lo, hi, sum);
+    assert(hi * FS_N * 2 <= 3 * sum);
+    return 0;
+}

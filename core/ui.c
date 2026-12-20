@@ -668,6 +668,8 @@ static APART void octave(int d)
     mark_dirty();
 }
 
+void h1_cancel_edit(void) { btn_held &= ~(1u << H1_BTN_EDIT); }
+
 SMALL void h1_button(int btn, int down)
 {
     if (btn < 0 || btn >= H1_NBTN)
@@ -697,7 +699,7 @@ SMALL void h1_button(int btn, int down)
         if (btn == H1_BTN_SAVE) {
             dirty = save_asked = 1;
             dirty_ms = now - 5000u;
-            toast("SAVED", 0, 0, 0, -1);
+            toast("SAVING", 0, 0, 0, -1);
         }
         if (btn == H1_BTN_EDIT) {
             if (seq.mode == SEQ_STEP && seq.write && page == PG_HOME)

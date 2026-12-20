@@ -40,7 +40,7 @@ static int g1_live(void)
 
 static int g1_request(const uint8_t *p, uint32_t n)
 {
-    static const uint8_t info[] = "G1 " APP_VERSION " H1@144e131 1 1048576 256 1 READ";
+    static const uint8_t info[] = "G1 " APP_VERSION " H1@144e131 1 1048576 256 2 READ";
     uint8_t sum[5], op;
     uint32_t token, index, i;
     if (n < 3 || p[0] != 0x7D || p[1] != 'g' || p[2] != '1')
@@ -62,9 +62,9 @@ static int g1_request(const uint8_t *p, uint32_t n)
     } else if (op == 'B') {
         if (g1.token) {
             g1_reply(p, g1.token == token && !g1.next ? 0 : 1, 0, 0);
-        } else if (ring.to >= 0 || ex.state || keys_was || btn_was ||
+        } else if (fs.tx.busy || fs.reclaim || ex.state || keys_was || btn_was ||
                    plat_ms()-g1_activity < 2000u || !h1_loop_quiet() ||
-                   h1_voices_active() || h1_loop_dirty() || h1_state_dirty() || ring_force) {
+                   h1_voices_active() || h1_loop_dirty() || h1_state_dirty()) {
             g1_reply(p, 1, 0, 0);
         } else {
             g1.usb = plat_usb_session();
