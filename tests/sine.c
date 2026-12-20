@@ -83,15 +83,16 @@ static void bench(const char *name, size_t bytes, f32 (*fn)(f32))
 int main(int argc, char **argv)
 {
     dsp_init();
-    assert(sizeof sin_tab == 513 * sizeof(f32));
+    assert(sizeof sin_tab == 513 * (G1_SINE_FP16 ? 2 : 4));
     for (int i = 0; i <= SIN_N; i++)
-        full[i] = sin_turns((f32)i / SIN_N);
+        full[i] = (f32)(SineSample)sin_turns((f32)i / SIN_N);
     for (int i = -1048576; i <= 1048576; i++) {
         f32 t = (f32)i / 524288;
         assert(bits(tsin(t)) == bits(reference(t)));
     }
     assert(bits(tsin(-0x1p-30f)) == bits(reference(-0x1p-30f)));
-    puts("sine: quarter-wave lookup matches original across four turns");
+    puts("sine: quarter-wave lookup matches full table at selected precision across four turns");
+    if (G1_SINE_FP16) return 0; /* compression experiments assume FP32 knots */
     if (argc != 2 || strcmp(argv[1], "--bench")) return 0;
     for (int b = 0; b <= BLOCKS; b++) anchor[b] = full[b * K];
     f32 error = 0;

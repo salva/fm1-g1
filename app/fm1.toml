@@ -5,7 +5,8 @@ usb_manufacturer = "G1"
 usb_product = "G1 FM-1"
 # the core is the DSP and the drawing: separate units at -O2
 o2 = ["../core/*.c"]
-o2_cflags = ["-DH1_DEVICE=1"]
+# Experimental: set G1_SINE_FP16=1 for half-size sine storage (lossy).
+o2_cflags = ["-DH1_DEVICE=1", "-DG1_SINE_FP16=0"]
 words = "words.tsv"
 # one SRAM budget for RAM code, .data/.bss and the pool (base/device/app_packed.ld): h1's pool is big (the
 # framebuffer and its copy, the echo, the reverb, the string lines) and its .data/.bss small

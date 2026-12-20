@@ -68,6 +68,16 @@ run of `build/sine-test --bench`, full and quarter lookups took 3.66 and
 linear predictions (exact) each used 1,220 bytes and took 9.16 and 10.88 ns.
 Both experiments stay in the host test. Check audio load on the FM-1 separately.
 
+For experimental half storage set `-DG1_SINE_FP16=1` in `app/fm1.toml`
+(`o2_cflags`) and rebuild. For standalone host tests pass the same flag
+to the C compiler. JieLi R3 uses `__fp16` with two native `ftof` conversions
+per lookup, followed by FP32 interpolation. The host uses `_Float16`.
+The 1,026-byte table saves 1,024 linked SRAM bytes after alignment, at a
+48-byte flash cost. Eight samples at the peak round to 1.0. In a 32-second
+host comparison (key 9 held 1.5 s then released 0.5 s on each instrument),
+the RMS difference was 76.54 dB below the FP32 signal, with a maximum
+absolute difference of 10 PCM16 counts. FP32 remains the reference default.
+
 ## The picture
 
 G1's animation profile uses two 240 × 240 packed 4-bit buffers. Each is 28,800 bytes:

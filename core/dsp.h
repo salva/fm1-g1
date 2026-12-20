@@ -4,7 +4,19 @@
 
 #define SIN_N 2048
 #define SIN_QUARTER (SIN_N / 4)
-extern f32 sin_tab[SIN_QUARTER + 1];
+#ifndef G1_SINE_FP16
+#define G1_SINE_FP16 0
+#endif
+#if G1_SINE_FP16
+#ifdef __PI32V2__
+typedef __fp16 SineSample;   /* JieLi R3 ftof; storage only */
+#else
+typedef _Float16 SineSample;
+#endif
+#else
+typedef f32 SineSample;
+#endif
+extern SineSample sin_tab[SIN_QUARTER + 1];
 void dsp_init(void);
 
 /* sin(2*pi*t) from the table, t in turns. Share the fold across instruments. */
