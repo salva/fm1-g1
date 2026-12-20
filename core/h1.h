@@ -58,13 +58,18 @@ void h1_two_cores(int (*run)(void (*fn)(uint32_t), uint32_t arg), int (*wait)(vo
 
 /* h1_framebuffer() and h1_panel(): packed 4-bit palette indices, rows top to bottom.
  * Byte y * H1_FB_STRIDE + x / 2 holds even x in the low nibble, odd x in the high.
- * h1_palette(): 16 RGB565 colours. Indices 0..3 are fixed system colours;
- * 4..15 are instrument ink at 1/12 through 12/12 intensity, with display brightness. */
+ * h1_palette(): 16 RGB565 colours, all scaled by display brightness. Indices 0..3
+ * are system colours; 4..15 are instrument ink at 1/12 through 12/12 intensity. */
 #define H1_FB_BPP 4
 #define H1_FB_STRIDE (H1_W / 2)
 #define H1_FB_BYTES (H1_FB_STRIDE * H1_H)
 #define H1_PALETTE_SIZE 16
 enum { H1_PAL_BLACK, H1_PAL_WHITE, H1_PAL_RED, H1_PAL_GREEN, H1_PAL_INK };
+/* offset is a linear pixel number (y * H1_W + x), not a byte offset. */
+static inline uint8_t h1_pixel(const uint8_t *packed, unsigned offset)
+{
+    return (uint8_t)((packed[offset >> 1] >> ((offset & 1u) * 4)) & 15u);
+}
 const uint8_t *h1_framebuffer(void);
 const uint16_t *h1_palette(void);
 

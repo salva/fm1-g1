@@ -1132,10 +1132,12 @@ static APART void build_palette(void)
     if (pal_key[0] == ink[0] && pal_key[1] == ink[1] && pal_key[2] == ink[2] && pal_key[3] == st.glo[3] && pal_key[4])
         return;
     pal_key[0] = ink[0]; pal_key[1] = ink[1]; pal_key[2] = ink[2]; pal_key[3] = st.glo[3]; pal_key[4] = 1;
-    pal[H1_PAL_BLACK] = 0x0000;
-    pal[H1_PAL_WHITE] = 0xffff;
-    pal[H1_PAL_RED] = 0xf800;
-    pal[H1_PAL_GREEN] = 0x07e0;
+    uint32_t level5 = (uint32_t)(31.0f * bright + 0.5f);
+    uint32_t level6 = (uint32_t)(63.0f * bright + 0.5f);
+    pal[H1_PAL_BLACK] = 0;
+    pal[H1_PAL_WHITE] = (uint16_t)((level5 << 11) | (level6 << 5) | level5);
+    pal[H1_PAL_RED] = (uint16_t)(level5 << 11);
+    pal[H1_PAL_GREEN] = (uint16_t)(level6 << 5);
     for (i = H1_PAL_INK; i < H1_PALETTE_SIZE; i++) {
         f32 x = (f32)(i - H1_PAL_INK + 1) * (1.0f / 12.0f);
         f32 v = lerpf(x, sqrtfx(x), 0.3f) * bright;          /* a little lift so thin strokes hold up */
