@@ -1150,6 +1150,9 @@ static APART void build_palette(void)
 }
 
 /* ---- drawing ---------------------------------------------------------------------------- */
+/* Once even the brightest stroke rounds to black, omit its backing too. */
+static int visible_ink(f32 a) { return g_quant((int)(a * 255.0f + 0.5f)) != 0; }
+
 static void draw_name(void)
 {
     const char *name = insts[st.inst]->name;
@@ -1162,6 +1165,8 @@ static void draw_name(void)
         size *= 204.0f / w;
     scale = 1.0f + 0.14f * (1.0f - ease_out(t / 0.14f));
     a = t < 0.6f ? 1.0f : 1.0f - smooth01((t - 0.6f) / 0.45f);
+    if (!visible_ink(a))
+        return;
     size *= scale;
     y = 120.0f - size * 0.5f;
     if (t < 0.075f) {                            /* the flash: a white band, the name cut out of it */
@@ -1192,7 +1197,7 @@ static void draw_hud(void)
     for (i = 0; i < 4; i++) {
         f32 a = st.hud ? 0.9f : 1.0f - smooth01((knob_touch[i] - 0.9f) / 0.5f);
         f32 x0 = 8.0f + (f32)i * 58.0f, w = 50.0f, v = vk[i];
-        if (a <= 0.01f)
+        if (!visible_ink(a))
             continue;
         g_mode(G_PAINT);
         g_rect(x0 - 4.0f, 0.0f, w + 8.0f, 30.0f, 0.0f);
@@ -1209,7 +1214,7 @@ static void draw_toast(void)
 {
     f32 a = 1.0f - smooth01((toast_t - 0.9f) / 0.35f), y = 206.0f, w;
     int i;
-    if (a <= 0.01f || !toast_s[0])
+    if (!visible_ink(a) || !toast_s[0])
         return;
     w = g_text_w(toast_s, 15.0f);
     g_mode(G_PAINT);
@@ -1229,9 +1234,12 @@ static void draw_toast(void)
 /* Everything drawn so far inside a disc, taken down to k (0..1): what is in front of it stands clear. */
 static void shade_disc(f32 cx, f32 cy, f32 r, f32 k)
 {
+    uint8_t shade[H1_PALETTE_SIZE];
     int k256 = (int)(sat(k) * 256.0f), y, x, y0 = imax(0, ifloor(cy - r)), y1 = imin(FB_H - 1, ifloor(cy + r) + 1);
     if (k256 >= 256)
         return;
+    for (x = 0; x < H1_PALETTE_SIZE; x++)
+        shade[x] = (uint8_t)g_quant((g_expand(x) * k256) >> 8);
     for (y = y0; y <= y1; y++) {
         f32 dy = (f32)y - cy, hw2 = r * r - dy * dy, hw;
         int xa, xb;
@@ -1241,7 +1249,7 @@ static void shade_disc(f32 cx, f32 cy, f32 r, f32 k)
         xa = imax(0, ifloor(cx - hw + 0.5f));
         xb = imin(FB_W - 1, ifloor(cx + hw + 0.5f));
         for (x = xa; x <= xb; x++)
-            g_set(x, y, (g_get(x, y) * k256) >> 8);
+            g_set_index(x, y, shade[g_index(x, y)]);
         if ((y & 15) == 0)
             G_POLL();
     }

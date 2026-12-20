@@ -35,8 +35,12 @@ void g_fade(int mul256)
         g_clear();
         return;
     }
-    for (i = 0; i < 16; i++)
+    for (i = 0; i < 16; i++) {
         fade[i] = (uint8_t)g_quant((g_expand(i) * mul256) >> 8);
+        /* Rounding must not leave the last shade stuck indefinitely. */
+        if (i >= 4 && fade[i] == i)
+            fade[i] = (uint8_t)(i == 4 ? 0 : i - 1);
+    }
     for (i = 0; i < FB_W * FB_H / 2; i++) {
         int pair = g_fb[i];
         g_fb[i] = (uint8_t)(fade[pair & 15] | (fade[pair >> 4] << 4));
@@ -75,6 +79,24 @@ static inline void put(int x, int y, int cov)
 
 static inline int cov_of(f32 c) { return c <= 0.0f ? 0 : (c >= 1.0f ? 256 : (int)(c * 256.0f)); }
 
+/* Fully covered, clipped pixels [p,end). A solid PAINT span needs no
+ * destination reads except for the two possible unpaired endpoints. */
+static void solid_span(int p, int end)
+{
+    if (gm == G_PAINT) {
+        int idx = g_quant(glevel);
+        if ((p & 1) && p < end)
+            g_set_index_at(p++, idx);
+        for (; p + 1 < end; p += 2)
+            g_fb[p / 2] = (uint8_t)(idx * 17);
+        if (p < end)
+            g_set_index_at(p, idx);
+    } else {
+        for (; p < end; p++)
+            ink(p, 256, gm, glevel);
+    }
+}
+
 /* a horizontal run from xa to xb (edges, in pixel units), rows weighted by cy (0..256) */
 static void hspan(int y, f32 xa, f32 xb, int cy)
 {
@@ -92,8 +114,11 @@ static void hspan(int y, f32 xa, f32 xb, int cy)
         return;
     }
     put(x0, y, (cov_of((f32)x0 + 0.5f - xa) * cy) >> 8);
-    for (x = x0 + 1; x < x1; x++)
-        put(x, y, cy);
+    if (cy == 256)
+        solid_span(y * FB_W + x0 + 1, y * FB_W + x1);
+    else
+        for (x = x0 + 1; x < x1; x++)
+            put(x, y, cy);
     put(x1, y, (cov_of(xb - ((f32)x1 - 0.5f)) * cy) >> 8);
 }
 
@@ -643,9 +668,7 @@ static void fill_poly(const f32 *xy, int n, f32 a, f32 ya, f32 b, f32 yb)
         for (x = a0; x <= a1; x++) {
             f32 d = 1e9f;
             if (x >= i0 && x <= i1) {            /* the inside of the row in one run */
-                int p = y * FB_W + x, end = y * FB_W + i1;
-                for (; p <= end; p++)
-                    ink(p, 256, gm, glevel);
+                solid_span(y * FB_W + x, y * FB_W + i1 + 1);
                 x = i1;
                 continue;
             }
