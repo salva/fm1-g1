@@ -77,29 +77,40 @@ Each buffer has its own palette. The dirty pass compares the new index through
 eight indices at once. A 16-bit change mask identifies recoloured entries; if only
 instrument ink changed, an identical word containing only system indices is clean.
 An unused palette change needs no transfer. Startup forces a complete repaint.
-Even when two different indices look identical, retain the new index in the snapshot.
-Only after all rows are compared is the new palette copied into the panel snapshot.
 
-The device finishes sending the queued frame with its saved palette before copying the new
-palette. It expands each packed byte to two big-endian RGB565 pixels for the LCD. Keeping
-the two DMA bands at 240 × 20 pixels also preserves G1FS boot scratch. Packing saves SRAM;
-it does not change the panel's 115,200-byte full-frame payload or the audio interrupt.
+### Frame ownership and LCD transfer
+
+1. Draw the complete frame into A. B holds the last submitted picture. Each physical
+   frame owns its palette and has a separate palette cache key.
+2. `h1_present_begin()` compares A and B. One bit per 8 × 8 tile gives 30 rows of
+   30 bits in 120 bytes, plus a four-byte cursor. A 16 × 16 grid would use 30 bytes
+   with aligned rows, but a one-pixel change would send 512 rather than 128 pixel bytes.
+3. Swap pointers even if the visible colours match: later palette changes may distinguish
+   the indices. A is now the immutable `h1_panel()` and `h1_panel_palette()` pair.
+   The comparison has consumed B completely; no packed pixels need copying.
+4. `h1_present_next()` takes horizontal runs, combining two rows when the entire run
+   continues below. A dry run on a local bitmap copy provides totals before iteration.
+   The simulator charges 200 bytes of setup per rectangle in addition to RGB565 pixels.
+5. `app/display.h` expands A into two alternating 240 × 20 RGB565 bands inside B.
+   Each rectangle is 8 or 16 lines tall. Conversion overlaps the preceding DMA.
+   Synchronize before launching another transfer and after the last one. On timeout
+   stop SPI, restore its configuration, cancel iteration and force a full repaint.
+6. Only now may drawing clear B. The next frame reverses the roles. Drawing and
+   transmission are sequential, so budget for **both** times. A full repaint uses
+   15 transfers and 115,200 pixel bytes (about 21 ms at 44 Mbit/s before setup).
+
+Before the first draw, G1FS borrows the draw target for up to 18,748 contiguous
+bytes of loop and SONG. `ui_init()` must preserve them while loading the state.
+`tests/display.c` models delayed DMA and a timeout at each full-screen transfer.
 
 `tests/panel.py` compares the simulated LCD after actual dirty transfers against the panel
 snapshot across all instruments. For visual comparisons use `python3 tests/panel.py
 app/build/host/g1_host app/build/scenes` on each build, with separate output directories.
 
-`h1_present` compares the frame with what the panel already shows, in tiles of 8 pixels, and
-reports rectangles of at most 20 rows, so the device sends only what moved. Two ink levels that
-come out as the same colour count as no change. It also returns the byte count, which the
-simulator turns into its screen-link meter.
-
-The device takes the same thing in pieces, because sending is as slow as drawing there (a full
-screen is 21 ms of SPI). `h1_present_begin` finds what changed, copies it to the panel's copy and
-queues the rectangles; `h1_present_next` hands them out; their pixels are read from `h1_panel()`,
-which the next frame's drawing does not touch. The drawing primitives call a hook
-(`h1_while_drawing`), and `app/app.c` sends a rectangle from it whenever the panel has finished
-the last one. A frame costs the longer of drawing and sending, not their sum.
+For comparisons with the old asynchronous host, insert `expect panel` before each
+`shot` in its script to finish its pending transfers. On a 32-second native run
+across 16 instruments the estimated traffic rose from 34,577 to 41,025 bytes/frame.
+Check FPS, input latency and sound on the FM-1 in both FAST and SAFE modes.
 
 KNOT VOID clears a path through the picture before it draws its cord. It marks the path in a
 1-bit mask (`g_bed_move`, `g_bed_to`) and clears the framebuffer under the mask once
@@ -274,18 +285,18 @@ treatments of it (slowed, small, shuffled): eight separate sampled kits would no
 
 ## RAM and flash on the device
 
-G1 0.2.0 dual-core release build from `5a57fc8`, with the animation palette and
-paired snapshots. Against the 8-bit build (`18014f4`) this saves 58,528 bytes
-of SRAM at a cost of 4,208 bytes of flash. After the 8,192-byte reserve the
-remaining application budget is 60,892 bytes.
+G1 0.2.0 dual-core release build with rotating frames (`a47d59d`). Against
+the fixed 4-bit build this saves 21,148 bytes of SRAM. Against the 8-bit build
+(`18014f4`) this saves 79,676 bytes at a cost of 4,224 bytes of flash.
+After the 8,192-byte reserve the remaining application budget is 82,040 bytes.
 
 | | Bytes | Of |
 |---|---|---|
-| App image | 570,912 | the 581,564-byte app slot, with 10,652 free |
+| App image | 570,928 | the 581,564-byte app slot, with 10,636 free |
 | RAM code | 5,764 | |
-| `.data` + `.bss` | 102,704 | |
-| Pool | 297,572 | |
-| SRAM including alignment | 406,052 | 475,136, with 69,084 free |
+| `.data` + `.bss` | 100,692 | |
+| Pool | 278,436 | |
+| SRAM including alignment | 384,904 | 475,136, with 90,232 free |
 
 `app/fm1.toml` sets `ram_layout = "packed"`: RAM code, `.data`/`.bss` and the pool share one
 budget. `app/app.h` cuts fm1-base's own canvas to a 48-row strip (23 KB, down from 69 KB), since G1 draws with
@@ -295,11 +306,10 @@ G1's packed pool:
 
 | Buffer | Bytes |
 |---|---|
-| Framebuffer and the copy of what the panel shows | 57,600 |
+| Two frames including palettes and shared DMA storage | 57,664 |
 | String delay lines (8 voices, 2 each) | 65,536 |
 | Echo | 65,536 |
 | Reverb | 48,024 |
-| Two RGB565 bands for the panel | 19,200 |
 | System canvas | 23,040 |
 | LAVA's field, INK's scroll history and KNOT's mask | 18,372 |
 | Announcements | 264 |

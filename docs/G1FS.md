@@ -20,8 +20,9 @@ sector fijo de publicación. La etiqueta de perfil no identifica una unidad.
 válido, incluyendo wrap de 32 bits. Usa los lectores de versiones H1 y vuelve
 a serializar en el formato vigente. El resultado `G1W1`, longitud del estado,
 longitud de bucle con SONG (ambas u32), estado, H1LP y H1SG, forma un único
-fichero. El montaje usa temporalmente los buffers de pantalla antes de activar
-el audio. La raíz de clave 0 confirma toda la conversión. Los datos huérfanos
+fichero. Antes del primer dibujo, el montaje toma prestados hasta 18 748 bytes
+del búfer de dibujo para el bucle y SONG. La carga del estado no debe borrarlos.
+La raíz de clave 0 confirma toda la conversión. Los datos huérfanos
 sin raíz no activan el formato. No existe conversión inversa automática. El
 legado se congela y consume espacio a propósito, como punto de retorno.
 

@@ -73,8 +73,8 @@ static inline void g_set_index(int x, int y, int idx)
 static inline int g_get(int x, int y) { return g_expand(g_index(x, y)); }
 static inline void g_set(int x, int y, int intensity) { g_set_index(x, y, g_quant(intensity)); }
 
-/* Called at the start of every primitive when set: the port's chance to do a little of something else
- * (send the last frame's pixels) while a frame is drawn. A long loop that draws nothing can call G_POLL() too. */
+/* Optional port callback while drawing. It must not present or access the
+ * transfer bands, which now alias the draw target. */
 extern void (*g_poll_fn)(void);
 #define G_POLL() do { if (g_poll_fn) g_poll_fn(); } while (0)
 
