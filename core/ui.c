@@ -1128,7 +1128,7 @@ SMALL void h1_control_set(int enc, int v)
 /* ---- palette ---------------------------------------------------------------------------- */
 static APART void build_palette(void)
 {
-    uint8_t *pal_key = palette_keys[g_draw - g_frames];
+    uint8_t *pal_key = palette_keys[g_draw == &g_frames[1]];
     uint16_t *pal = g_draw->palette;
     const uint8_t *ink = st.ink[st.inst];
     f32 bright = (f32)st.glo[3] * 0.01f;
@@ -1646,7 +1646,13 @@ static int take_rect(TileQueue *q, int *x, int *y, int *w, int *h)
     return 1;
 }
 
-void h1_present_invalidate(void) { force_full = 1; }
+void h1_present_invalidate(void)
+{
+    /* A failed transfer must not leave the old iterator blocking the next swap. */
+    queued.row = TILE_ROWS;
+    rects_left = 0;
+    force_full = 1;
+}
 
 void h1_present_begin(void)
 {

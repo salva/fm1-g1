@@ -70,6 +70,8 @@ static inline uint8_t h1_pixel(const uint8_t *packed, unsigned offset)
 {
     return (uint8_t)((packed[offset >> 1] >> ((offset & 1u) * 4)) & 15u);
 }
+/* The latest rendered frame, including after present_begin swaps its role.
+ * Do not cache either pointer across frames. */
 const uint8_t *h1_framebuffer(void);
 const uint16_t *h1_palette(void);
 
@@ -77,14 +79,14 @@ const uint16_t *h1_palette(void);
  * of 8 pixels) and returns the estimated RGB565 transfer cost including rectangle overhead. */
 typedef void (*h1_blit_fn)(int x, int y, int w, int h);
 uint32_t h1_present(h1_blit_fn blit);
-/* The same in pieces, for a panel that is slow to take its pixels (the FM-1's: a full screen is 21 ms):
- * begin() finds what changed and queues it, next() hands out one rectangle at a time, and the pixels
- * of a queued rectangle are read from h1_panel() with h1_panel_palette(). Both are frozen
- * until the next begin(), even while h1_frame changes h1_framebuffer() and h1_palette(). So the queue
- * can go out while the next frame is drawn: h1_while_drawing(fn) has fn called many times a frame from
- * inside the drawing, and fn sends a rectangle when the panel is ready for one. Empty the queue before
- * the next begin(). */
+/* begin() compares full frames, records dirty 8x8 tiles and exchanges roles.
+ * next() hands out pixel rectangles to read from h1_panel() + h1_panel_palette().
+ * The old pixels now back two RGB565 DMA bands. Finish all transfers, including
+ * the last DMA read, before h1_frame reclaims that storage for drawing. */
 void h1_present_begin(void);
+void h1_present_invalidate(void);                /* cancel iterator after DMA stops; next frame sends all tiles */
+uint16_t *h1_transfer_band(unsigned index);      /* 0 or 1, each holds 240 x 20 RGB565 pixels */
+uint8_t *h1_boot_scratch(void);                  /* H1_FB_BYTES, after h1_init and before first frame only */
 const uint16_t *h1_panel_palette(void);
 int h1_present_next(int *x, int *y, int *w, int *h);   /* 0: the queue is empty */
 int h1_present_left(void);                       /* rectangles still queued */

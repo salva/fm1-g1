@@ -78,11 +78,10 @@ static int project_input(uint32_t keys, uint32_t buttons)
                  confirm == (1u << B_REC) ? "REC DELETE?" : project_exists(project) ? "EDIT SAVE REC" : "EMPTY SAVE");
     return 1;
 }
-typedef char work_fits_band[H1_LOOP_MAX + H1_SONG_MAX <= sizeof band ? 1 : -1];
+typedef char work_fits_frame[H1_LOOP_MAX + H1_SONG_MAX <= H1_FB_BYTES ? 1 : -1];
 typedef char work_fits_fs[sizeof work_head + PLAT_STORE_MAX + H1_LOOP_MAX + H1_SONG_MAX <= FS_MAX ? 1 : -1];
 
-/* Before the first frame the LCD transfer bands are available as contiguous
- * scratch for the loop. Never alias them with a running display transfer. */
+/* Borrow the packed drawing surface only during work_boot, before rendering. */
 static int work_sink(unsigned at, const uint8_t *p, unsigned n)
 {
     uint32_t state, end;
@@ -91,7 +90,7 @@ static int work_sink(unsigned at, const uint8_t *p, unsigned n)
         memcpy(work_head, p, 12); at = 12; p += 12; n -= 12;
     }
     state = rd32(work_head + 4);
-    if (state > sizeof work_state || rd32(work_head + 8) > sizeof band) return -1;
+    if (state > sizeof work_state || rd32(work_head + 8) > H1_LOOP_MAX + H1_SONG_MAX) return -1;
     end = 12 + state;
     if (at < end) {
         unsigned take = n < end - at ? n : end - at;
@@ -100,7 +99,7 @@ static int work_sink(unsigned at, const uint8_t *p, unsigned n)
     }
     if (n) {
         if (at < end || at - end + n > rd32(work_head + 8)) return -1;
-        memcpy((uint8_t *)band + (at - end), p, n);
+        memcpy(h1_boot_scratch() + (at - end), p, n);
     }
     return 0;
 }
@@ -109,7 +108,7 @@ static int work_load(void)
     const uint8_t *r = fs_at(fs.root[FS_WORK]);
     if (rd32(r + 24) < 12 || fs_read(FS_WORK, work_sink, 0, -1) ||
         12 + rd32(work_head + 4) + rd32(work_head + 8) != rd32(r + 24)) return -1;
-    return h1_state_load(work_state, rd32(work_head + 4)) || h1_loop_load(band, rd32(work_head + 8));
+    return h1_state_load(work_state, rd32(work_head + 4)) || h1_loop_load(h1_boot_scratch(), rd32(work_head + 8));
 }
 static int work_begin(void)
 {

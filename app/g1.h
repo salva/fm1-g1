@@ -118,9 +118,7 @@ static int g1_hold(void)
 #ifndef PLAT_HOST
     h1_toast("G1 USB BACKUP");
     h1_frame(plat_ms());
-    send_rest();
-    queue_picture();
-    send_rest();
+    present_picture();
     while (g1_live()) {
         const uint8_t *p;
         uint32_t n;

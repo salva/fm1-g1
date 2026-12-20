@@ -1,6 +1,10 @@
 /* h1 - the public calls that are not the UI's or the engine's own: start-up and saved state. */
 #include "internal.h"
 
+/* Startup migration borrows the draw target. The first draw clears it and
+ * the first present is unconditional, even after a simulated warm reboot. */
+uint8_t *h1_boot_scratch(void) { return g_fb; }
+
 void knobs_default(int inst, int algo)
 {
     int a, k;

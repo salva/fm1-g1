@@ -3,95 +3,14 @@
 #include "app.h"
 #include "../core/h1.h"
 
-/* ---- the screen: packed indices through the previous frame's palette into RGB565 ------------ */
-#define BAND_ROWS 20                     /* the core never asks for a taller rectangle */
-static uint16_t band[2][240 * BAND_ROWS] PLAT_POOL;   /* two, so one can go out while the next is filled */
-static uint16_t pal_be[H1_PALETTE_SIZE]; /* the palette as the panel wants it: big-endian */
-static uint32_t band_i;
-
-static void queue_picture(void)
-{
-    const uint16_t *pal;
-    uint32_t i;
-    /* Called only after send_rest: a change of instrument must not recolor
-     * a queued rectangle belonging to the preceding frame. */
-    h1_present_begin();
-    pal = h1_panel_palette();
-    for (i = 0; i < H1_PALETTE_SIZE; i++)
-        pal_be[i] = (uint16_t)((pal[i] >> 8) | (pal[i] << 8));
-}
-
-/* The panel takes a full screen in 21 ms, as long as a frame takes to draw. So a frame goes out while
- * the next one is drawn: the core queues what changed (h1_present_begin) and calls send_some from inside
- * its drawing, many times a frame. Each call does one small thing: fills the free band from the next
- * queued rectangle, or hands a filled band to the panel if the panel has finished with the last one. */
-static int sq[4];                        /* the rectangle in the filled band: x, y, w, h */
-static uint8_t sq_full;
 static struct { uint32_t bytes, rects; } sent;
-
-#ifndef PLAT_HOST
-#include "hw/panel.h"
-#endif
-
-static int panel_idle(void)
-{
-#ifdef PLAT_HOST
-    return 1;
-#else
-    return !lcd_busy || hw_panel_done();     /* (fm1-base's device/lcd.c: no transfer running, or it is done) */
-#endif
-}
-
-static void band_fill(void)
-{
-    const uint8_t *src;
-    uint16_t *dst = band[band_i];
-    int i, j;
-    if (!h1_present_next(&sq[0], &sq[1], &sq[2], &sq[3]))
-        return;
-    /* Dirty rectangles start and end on 8-pixel tile boundaries. */
-    src = h1_panel() + sq[1] * H1_FB_STRIDE + sq[0] / 2;
-    for (j = 0; j < sq[3]; j++, src += H1_FB_STRIDE)
-        for (i = 0; i < sq[2] / 2; i++) {
-            unsigned pair = src[i];
-            *dst++ = pal_be[pair & 15u];
-            *dst++ = pal_be[pair >> 4];
-        }
-    sq_full = 1;
-}
-
-static void band_send(void)              /* (waits for the panel if it is still busy) */
-{
-    lcd_blit((uint32_t)sq[0], (uint32_t)sq[1], (uint32_t)sq[2], (uint32_t)sq[3], band[band_i]);
-    band_i ^= 1u;                        /* the other band is free: the transfer before this one is over */
-    sq_full = 0;
-}
-
-static void send_some(void)
-{
-    if (!sq_full)
-        band_fill();
-    else if (panel_idle())
-        band_send();
-}
-
-static void send_rest(void)
-{
-    for (;;) {
-        if (!sq_full)
-            band_fill();
-        if (!sq_full)
-            return;
-        band_send();
-    }
-}
 
 /* ---- how long things take ---------------------------------------------------------------------
  * Measured all the time (three clock reads a frame, two a block of sound). MIDI CC 119 from the
  * computer makes a listening screen reader say the numbers since the last time it was asked:
  *   PERF. FPS n. DRAW avg MAX max. SEND avg MAX max. AUDIO avg MAX max. KB n RECTS n. STACK main interrupt
- * DRAW and SEND are milliseconds a frame (the picture drawn, with most of the frame before it sent meanwhile;
- * then the rest of that frame sent and this one's changes found); KB and RECTS are what a frame sends;
+ * DRAW and SEND are milliseconds a frame (drawing, then comparison and transfer through final DMA sync);
+ * KB and RECTS are what a frame sends;
  * AUDIO is the share of each block's time the sound took, in percent; STACK is the bytes of the main
  * loop's and the interrupts' stacks that have never been used since the start. */
 #define US(t) ((t) / PLAT_TICKS_PER_US)
@@ -197,11 +116,10 @@ int app_host_cmd(const char *cmd, const char *a, const char *b, const char *c, c
     (void)c; (void)d;
     if (!strcmp(cmd, "expect") && fs_expect(a, b)) return 1;
     if (!strcmp(cmd, "expect") && !strcmp(a, "panel")) {
-        /* Drain the actual DMA path, then check every simulated LCD pixel,
+        /* Check every simulated LCD pixel after the completed transfer,
          * including clean regions that were not in the last dirty queue. */
         const uint8_t *packed = h1_panel();
         const uint16_t *palette = h1_panel_palette();
-        send_rest();
         for (unsigned i = 0; i < H1_W * H1_H; i++) {
             unsigned index = (packed[i / 2] >> ((i & 1u) * 4)) & 15u;
             unsigned pixel = palette[index];
@@ -316,7 +234,6 @@ static uint32_t ring_scan(int slot, uint32_t *at, uint32_t *len, uint32_t *seq)
 void app_init(void)
 {
     h1_init(44100);
-    h1_while_drawing(send_some);
     h1_midi_out(midi_send);
     h1_usb_host_fn(usb_host);
 #if TWO_CORES
@@ -440,6 +357,8 @@ static void scr_setup(void) {}
 static void scr_clock(void) {}
 #endif
 
+#include "display.h"
+
 void app_splash(void)
 {
     scr_setup();
@@ -452,6 +371,7 @@ void app_splash(void)
 void app_ui_init(void)
 {
     lcd_fill(0, 0, 240, 240, 0);
+    h1_present_invalidate();
     g1_activity = plat_ms();
     h1_toast(fs.blocked ? "G1FS READ ONLY" : APP_NAME " " APP_VERSION);
 }
@@ -468,10 +388,9 @@ void app_frame(void)
     ex_step();
     h1_master((int)(plat_master() * 1000u / 4096u));        /* shown while it turns; the gain is app_render's */
     t0 = plat_ticks24();
-    h1_frame(plat_ms());                                    /* (and most of the last frame goes out meanwhile) */
+    h1_frame(plat_ms());
     t1 = plat_ticks24();
-    send_rest();                                            /* what is left of the last frame */
-    queue_picture();                                        /* this frame, queued: it goes out during the next */
+    present_picture();
     t2 = plat_ticks24();
     sent.bytes += h1_present_bytes();
     sent.rects += (uint32_t)h1_present_rects();
