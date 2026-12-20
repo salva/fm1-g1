@@ -359,8 +359,9 @@ can be: send MIDI CC 119 to the FM-1 while a screen reader is listening (`base/t
 listen`) and it says `PERF. FPS n. DRAW avg MAX max. SEND avg MAX max. AUDIO avg MAX max. KB n RECTS n.
 STACK main interrupt`: the times in milliseconds a frame, the audio as a percentage of each block, the
 kilobytes and rectangles sent to the panel a frame, all since it was last asked, and the bytes of each
-stack never used since the start. A build with the second core (the default) adds `CORES 2 n` or `CORES 1 why`. If RAM gets tight again, the first things to shrink are the string lines and the reverb
-(16-bit samples halve both).
+stack never used since the start. A build with the second core (the default) adds `CORES 2 n` or `CORES 1 why`.
+The [signed 16-bit delay experiment](DELAY-STORAGE.md) found changes to string
+and reverb decays, so both feedback buffers remain FP32.
 
 ## What the FM-1 does not forgive
 

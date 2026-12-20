@@ -1,0 +1,180 @@
+diff --git a/core/delay.h b/core/delay.h
+new file mode 100644
+index 0000000..bd2be23
+--- /dev/null
++++ b/core/delay.h
+@@ -0,0 +1,50 @@
++#pragma once
++#ifndef INT_STRINGS
++#define INT_STRINGS 0
++#endif
++#ifndef INT_SPACE
++#define INT_SPACE 0
++#endif
++/* Scale indices: primary, secondary, comb, first and second all-pass. */
++#ifndef DELAY_SCALES
++#define DELAY_SCALES 1,1,1,1,1
++#endif
++static const f32 delay_scale[5] = { DELAY_SCALES };
++#if INT_STRINGS
++typedef int16_t StringSample;
++#else
++typedef f32 StringSample;
++#endif
++#if INT_SPACE
++typedef int16_t RoomSample;
++#else
++typedef f32 RoomSample;
++#endif
++
++static inline f32 delay_read(f32 x, int lane)
++{
++    if (!(lane < 2 ? INT_STRINGS : INT_SPACE)) return x;
++    switch (lane) {
++    case 0: return x * (1.0f / delay_scale[0]);
++    case 1: return x * (1.0f / delay_scale[1]);
++    case 2: return x * (1.0f / delay_scale[2]);
++    case 3: return x * (1.0f / delay_scale[3]);
++    default: return x * (1.0f / delay_scale[4]);
++    }
++}
++
++static inline f32 delay_store(f32 x, int lane)
++{
++#if DELAY_PROBE
++    extern void delay_probe(int, float, float);
++    delay_probe(lane, x, delay_scale[lane]);
++#endif
++    if (!(lane < 2 ? INT_STRINGS : INT_SPACE)) return x;
++    x *= delay_scale[lane];
++    if (x >= 32767.0f) return 32767.0f;
++    if (x <= -32767.0f) return -32767.0f;
++#if !DELAY_TRUNC
++    x += x < 0 ? -0.5f : 0.5f;
++#endif
++    return x;
++}
+diff --git a/core/fx.c b/core/fx.c
+index bccd826..9fbb8cb 100644
+--- a/core/fx.c
++++ b/core/fx.c
+@@ -18,4 +18,4 @@ static const uint16_t AP_LEN[NAP] = {556, 441};
+ #define REV_TOTAL ((1116 + 1188 + 1277 + 1356) * 2 + NCOMB * STEREO_SPREAD + (556 + 441) * 2 + NAP * STEREO_SPREAD)
+-static f32 rev_buf[REV_TOTAL] H1_POOL;
+-static f32 *comb_b[2][NCOMB], *ap_b[2][NAP];
++static RoomSample rev_buf[REV_TOTAL] H1_POOL;
++static RoomSample *comb_b[2][NCOMB], *ap_b[2][NAP];
+ static uint16_t comb_n[2][NCOMB], ap_n[2][NAP], comb_i[2][NCOMB], ap_i[2][NAP];
+@@ -29,3 +29,3 @@ void fx_init(f32 sr)
+ {
+-    f32 *p = rev_buf;
++    RoomSample *p = rev_buf;
+     int c, i;
+@@ -137,7 +137,7 @@ void fx_block(f32 *l, f32 *r, const InstParams *ip, f32 bpm)
+             for (i = 0; i < NCOMB; i++) {
+-                f32 *b = comb_b[c][i];
++                RoomSample *b = comb_b[c][i];
+                 uint16_t k = comb_i[c][i];
+-                f32 y = b[k];
++                f32 y = delay_read(b[k], 2);
+                 comb_f[c][i] = y * 0.68f + comb_f[c][i] * 0.32f;
+-                b[k] = in + comb_f[c][i] * room_s;
++                b[k] = delay_store(in + comb_f[c][i] * room_s, 2);
+                 if (++k >= comb_n[c][i]) k = 0;
+@@ -147,6 +147,6 @@ void fx_block(f32 *l, f32 *r, const InstParams *ip, f32 bpm)
+             for (i = 0; i < NAP; i++) {
+-                f32 *b = ap_b[c][i];
++                RoomSample *b = ap_b[c][i];
+                 uint16_t k = ap_i[c][i];
+-                f32 y = b[k];
+-                b[k] = acc + y * 0.5f;
++                f32 y = delay_read(b[k], 3 + i);
++                b[k] = delay_store(acc + y * 0.5f, 3 + i);
+                 acc = y - acc;
+diff --git a/core/inst_bard.c b/core/inst_bard.c
+index d321261..f3d8dc3 100644
+--- a/core/inst_bard.c
++++ b/core/inst_bard.c
+@@ -122,3 +122,3 @@ static void pluck_render(Voice *v, const Blk *b, f32 *out, int n, f32 pitch)
+     const SmpZone *z = smp_zone(a->bank, v->q[1], pitch);
+-    f32 *line = ks_line[v->idx][0], *line2 = ks_line[v->idx][1];
++    StringSample *line = ks_line[v->idx][0], *line2 = ks_line[v->idx][1];
+     f32 e[CTRL], tl = v->s[12], c = B.course * 0.9f, hiss = B.age * B.age * 0.004f, lev = a->level * B_PLUCK;
+@@ -141,3 +141,3 @@ static void pluck_render(Voice *v, const Blk *b, f32 *out, int n, f32 pitch)
+     for (i = 0; i < n; i++) {
+-        f32 fb = str_back(line, w, &s1, &v->s[0]), o, o2 = 0.0f;
++        f32 fb = str_back(line, w, &s1, &v->s[0], 0), o, o2 = 0.0f;
+         int old = kill != 0;
+@@ -148,7 +148,7 @@ static void pluck_render(Voice *v, const Blk *b, f32 *out, int n, f32 pitch)
+         o = e[i] + fb;
+-        line[w] = o;
++        line[w] = delay_store(o, 0);
+         w = (w + 1u) & STR_MASK;
+         if (two) {                               /* COURSE: the string beside it, plucked with it */
+-            o2 = e[i] * 0.85f + (old ? 0.0f : str_back(line2, w2, &s2, &v->s[2]));
+-            line2[w2] = o2;
++            o2 = e[i] * 0.85f + (old ? 0.0f : str_back(line2, w2, &s2, &v->s[2], 1));
++            line2[w2] = delay_store(o2, 1);
+             w2 = (w2 + 1u) & STR_MASK;
+diff --git a/core/inst_twang.c b/core/inst_twang.c
+index 45779e8..2138575 100644
+--- a/core/inst_twang.c
++++ b/core/inst_twang.c
+@@ -121,3 +121,3 @@ static void twang_render(Voice *v, const Blk *b, f32 *out, int n)
+     const SmpZone *z;
+-    f32 *line = ks_line[v->idx][0], *line2 = ks_line[v->idx][1];
++    StringSample *line = ks_line[v->idx][0], *line2 = ks_line[v->idx][1];
+     f32 e[CTRL], pitch = v->pitch + b->bend + a->transpose, thr = T.thr, tl = v->s[12], amp, lev = a->level * T_LEVEL;
+@@ -158,3 +158,3 @@ static void twang_render(Voice *v, const Blk *b, f32 *out, int n)
+     for (i = 0; i < n; i++) {
+-        f32 fb = str_back(line, w, &s1, &v->s[0]), o, y;
++        f32 fb = str_back(line, w, &s1, &v->s[0], 0), o, y;
+         int old = kill != 0;
+@@ -166,7 +166,7 @@ static void twang_render(Voice *v, const Blk *b, f32 *out, int n)
+         if (o > thr) o = thr + (o - thr) * 0.2f;                 /* the bridge: one-sided, so it rattles */
+-        line[w] = o;
+-        y = o - T.comb * line[(w - pk) & STR_MASK];              /* PICK: where along the string */
++        line[w] = delay_store(o, 0);
++        y = o - T.comb * delay_read(line[(w - pk) & STR_MASK], 0);
+         w = (w + 1u) & STR_MASK;
+         if (second) {
+-            f32 o2 = str_back(line2, w2, &s2, &v->s[2]);
++            f32 o2 = str_back(line2, w2, &s2, &v->s[2], 1);
+             if (second == 1) {
+@@ -177,3 +177,3 @@ static void twang_render(Voice *v, const Blk *b, f32 *out, int n)
+                 o2 += o * 0.012f;
+-            line2[w2] = o2;
++            line2[w2] = delay_store(o2, 1);
+             w2 = (w2 + 1u) & STR_MASK;
+diff --git a/core/internal.h b/core/internal.h
+index 3eecc90..7b7d886 100644
+--- a/core/internal.h
++++ b/core/internal.h
+@@ -364,3 +364,4 @@ int eng_seq_has(int inst);                       /* main loop: something recorde
+ extern Voice voices[NVOICE];
+-extern f32 ks_line[NVOICE][2][KS_LEN];
++#include "delay.h"
++extern StringSample ks_line[NVOICE][2][KS_LEN];
+ extern uint32_t eng_rng;
+diff --git a/core/str.h b/core/str.h
+index 4ac10ce..7c0ad9d 100644
+--- a/core/str.h
++++ b/core/str.h
+@@ -66,3 +66,3 @@ static inline void str_set(Str *s, f32 hz, f32 g, f32 t60, f32 sr)
+  * string's own (the lowpass and the slow average). */
+-static inline f32 str_back(const f32 *line, uint32_t w, const Str *s, f32 *mem)
++static inline f32 str_back(const StringSample *line, uint32_t w, const Str *s, f32 *mem, int lane)
+ {
+@@ -71,2 +71,3 @@ static inline f32 str_back(const f32 *line, uint32_t w, const Str *s, f32 *mem)
+           + s->h[2] * line[(i - 2u) & STR_MASK] + s->h[3] * line[(i - 3u) & STR_MASK];
++    y = delay_read(y, lane);
+     mem[1] += s->k * (y - mem[1]);
+diff --git a/core/synth.c b/core/synth.c
+index 8a852c7..2a8f76a 100644
+--- a/core/synth.c
++++ b/core/synth.c
+@@ -13,3 +13,3 @@ H1State st;
+ Voice voices[NVOICE];
+-f32 ks_line[NVOICE][2][KS_LEN] H1_POOL;
++StringSample ks_line[NVOICE][2][KS_LEN] H1_POOL;
+ uint32_t eng_rng = 0x2F6E2B1u;
