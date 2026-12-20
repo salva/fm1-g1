@@ -5,6 +5,12 @@ Firmware experimental 0.2.0. Deriva de [H1](https://github.com/jakehandy/h1)
 síntesis y secuenciador. Sus descargas e instrucciones de instalación son de
 H1, no de esta variante. El ejecutable permanece en XIP.
 
+El [perfil gráfico de animación](docs/ARCHITECTURE.md#the-picture) usa 4 bits
+por píxel: negro, blanco, rojo, verde y doce tonos del instrumento. En LOOP,
+el indicador parpadea en blanco al armar, se vuelve rojo al grabar y verde al
+reproducir. Cada fotograma conserva su paleta para actualizar solo las zonas
+cuyo color visible ha cambiado.
+
 ## Primer arranque
 
 Conservar antes un volcado completo verificado. El primer arranque busca

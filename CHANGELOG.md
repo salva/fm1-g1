@@ -5,6 +5,9 @@
 - Independent firmware repository based on H1 0.4.0 and G1 Companion 0.1.0.
 - First-boot import, compressed working copy, 32 project numbers and rotating NOR log.
 - Snapshot identity now reports map 2. See README.md before updating.
+- Packed 4-bit animation profile: twelve instrument shades, black, white,
+  red and green. Dirty updates compare both framebuffers with their own
+  palettes. Host ports must use `h1_pixel()` to unpack the new format.
 
 # Upstream H1 history
 

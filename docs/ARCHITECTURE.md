@@ -56,8 +56,37 @@ it is switched off. A misread inside a job's own data is not checked. The timing
 
 ## The picture
 
-Instruments draw into a 240 x 240 buffer of 8-bit ink levels: 0 is the bezel's black, 255 is
-full ink. A 256-entry palette turns ink into the instrument's colour when the frame is sent.
+G1's animation profile uses two 240 × 240 packed 4-bit buffers. Each is 28,800 bytes:
+120 bytes per row, even x in the low nibble. `h1_pixel(buffer, y * H1_W + x)` decodes
+either buffer. `h1_palette()` is a 16-entry RGB565 table. Its indices are:
+
+| Index | Role |
+|---|---|
+| 0 | Shared black |
+| 1 | White (armed loop blinks) |
+| 2 | Red (recording or overdubbing) |
+| 3 | Green (playing) |
+| 4–15 | Twelve increasing shades of the current instrument's ink |
+
+System colours follow screen brightness. The normal drawing API still takes continuous
+intensities: blend in intensity space and quantize on write. System indices are categorical,
+not the three faintest shades. Keep them out of intensity effects. Animation and ordinary
+UI drawing share black and the twelve ink shades. No per-pixel layer or third buffer is needed.
+Each buffer has its own palette. The dirty pass compares the new index through
+`h1_palette()` with the previous index through `h1_panel_palette()`. Matching words
+can be skipped only with matching palettes. An unused palette change needs no transfer.
+Even when two different indices look identical, retain the new index in the snapshot.
+Only after all rows are compared is the new palette copied into the panel snapshot.
+
+The device finishes sending the queued frame with its saved palette before copying the new
+palette. It expands each packed byte to two big-endian RGB565 pixels for the LCD. Keeping
+the two DMA bands at 240 × 20 pixels also preserves G1FS boot scratch. Packing saves SRAM;
+it does not change the panel's 115,200-byte full-frame payload or the audio interrupt.
+
+`tests/panel.py` compares the simulated LCD after actual dirty transfers against the panel
+snapshot across all instruments. For visual comparisons use `python3 tests/panel.py
+app/build/host/g1_host app/build/scenes` on each build, with separate output directories.
+
 `h1_present` compares the frame with what the panel already shows, in tiles of 8 pixels, and
 reports rectangles of at most 20 rows, so the device sends only what moved. Two ink levels that
 come out as the same colour count as no change. It also returns the byte count, which the
@@ -79,12 +108,12 @@ costs the FM-1 far more than it costs a desktop. `g_line` sets up a line in floa
 pixel's distance from it in integers, down each column and from column to column. In a path
 (`g_poly`, `g_arc`) a stroke's round start lies inside the stroke before it, so it is left out. The
 old way, a float distance at every pixel, is kept for a line too long, too far off the screen or too
-wide for the integers. `tests/lines.c` holds `g_line` to within one ink level of 255 of a float
-distance at every pixel, over random lines, paths and arcs.
+wide for the integers. `tests/lines.c` compares the quantized result with a floating-point
+reference over random lines, paths and arcs.
 
 Soft things (steam, candle glow, light shafts, rain, comet tails) are not lines. `g_glow` is a round
 falloff and `g_beam` a stroke whose width and ink both taper along it; both dither their faint ink on
-a 4x4 pattern so a gradient costs no float per pixel and no banding. In `G_PAINT` they darken what is
+a 4x4 pattern to reduce visible banding. In `G_PAINT` they darken what is
 under them. `g_fillv` fills a polygon with ink that changes down its rows (ghost cloth, candle wax),
 and `g_comet` builds a comet from beams, a glow and a few grains. A soft shape changes every pixel it
 covers, so it also costs bytes to the panel: keep the ones that move small.
@@ -243,32 +272,35 @@ treatments of it (slowed, small, shuffled): eight separate sampled kits would no
 
 ## RAM and flash on the device
 
-As the build prints them (CI's one-core build of what became v0.2.0; v0.1.0's image was 304,848 bytes,
-and the recordings are 162,048 of the difference):
+G1 0.2.0 dual-core release build `B6E46EC5`, with the animation palette and
+paired snapshots. Against the 8-bit build (`18014f4`) this saves 58,528 bytes
+of SRAM at a cost of 4,336 bytes of flash. After the 8,192-byte reserve the
+remaining application budget is 60,892 bytes.
 
 | | Bytes | Of |
 |---|---|---|
-| App image | 526,284 | the 581,564-byte app slot, with 55,280 free |
-| RAM code | 5,100 | |
-| `.data` + `.bss` | 55,944 | |
-| Pool | 355,172 | |
-| SRAM in all | 416,220 | 475,136, with 58,916 free (the build keeps 8,192 spare) |
+| App image | 571,040 | the 581,564-byte app slot, with 10,524 free |
+| RAM code | 5,764 | |
+| `.data` + `.bss` | 102,704 | |
+| Pool | 297,572 | |
+| SRAM including alignment | 406,052 | 475,136, with 69,084 free |
 
 `app/fm1.toml` sets `ram_layout = "packed"`: RAM code, `.data`/`.bss` and the pool share one
-budget. fm1-base's default map gives the pool a fixed 336 KB, which h1 overflows. `app/app.h`
-also cuts fm1-base's own canvas to a 48-row strip (23 KB, down from 69 KB), since h1 draws with
+budget. `app/app.h` cuts fm1-base's own canvas to a 48-row strip (23 KB, down from 69 KB), since G1 draws with
 its own framebuffer and the platform only needs the strip for its update and safe-mode text.
 
-What h1 puts in the pool, about 321 KB:
+G1's packed pool:
 
-| Buffer | KB |
+| Buffer | Bytes |
 |---|---|
-| Framebuffer and the copy of what the panel shows | 115 |
-| String delay lines (8 voices, 2 each) | 66 |
-| Echo | 64 |
-| Reverb | 48 |
-| Two RGB565 bands for the panel | 19 |
-| LAVA's field and INK's scroll history | 7 |
+| Framebuffer and the copy of what the panel shows | 57,600 |
+| String delay lines (8 voices, 2 each) | 65,536 |
+| Echo | 65,536 |
+| Reverb | 48,024 |
+| Two RGB565 bands for the panel | 19,200 |
+| System canvas | 23,040 |
+| LAVA's field, INK's scroll history and KNOT's mask | 18,372 |
+| Announcements | 264 |
 
 These are link-time numbers. Stack depth has not been measured on hardware. Frame and audio time
 can be: send MIDI CC 119 to the FM-1 while a screen reader is listening (`base/tools/fm1_remote.py

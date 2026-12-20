@@ -84,8 +84,9 @@ No genera código ejecutable. Estimación del ELF E60C0150, en bytes:
 | Dibujos en siete bancos | 2–3 por banco | 109 410 | 91 908 | 16 368 | 17 502 |
 
 No sumar alternativas. Faltan el coste del cargador, adaptadores, cambios
-del enlazado y auxiliares no capturados por los símbolos. Quedan 2 364 B
-de SRAM sobre el margen de 8 KiB. Investigar si la ventana puede compartir
-los 23 040 B del lienzo de sistema `cv_px` **solo** demostrando exclusión
-con las pantallas de diagnóstico, actualización, recuperación y su DMA.
+del enlazado y auxiliares no capturados por los símbolos. En esa compilación
+quedaban 2 364 B de SRAM sobre el margen de 8 KiB. Con el [perfil gráfico
+de 4 bits](ARCHITECTURE.md#the-picture) quedan 60 892 B sobre ese margen;
+la ventana de 16 KiB cabría sin compartir el lienzo de sistema `cv_px`.
+Repetir la simulación con el nuevo ELF antes de elegir bancos.
 Las bandas de pantalla de G1 sí están en uso mientras se dibuja.
