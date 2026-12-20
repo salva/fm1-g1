@@ -8,7 +8,7 @@
 void fx_init(f32 sr);
 void fx_block(f32 *l, f32 *r, const InstParams *ip, f32 bpm);
 
-SineSample sin_tab[SIN_QUARTER + 1];
+uint16_t sin_tab[SIN_QUARTER + 1];
 H1State st;
 Voice voices[NVOICE];
 f32 ks_line[NVOICE][2][KS_LEN] H1_POOL;
@@ -128,7 +128,8 @@ void dsp_init(void)
 {
     int i;
     for (i = 0; i <= SIN_QUARTER; i++)
-        sin_tab[i] = (SineSample)sin_turns((f32)i / (f32)SIN_N);
+        /* The polynomial slightly overshoots unity at the peak. */
+        sin_tab[i] = (uint16_t)(sat(sin_turns((f32)i / (f32)SIN_N)) * 65535.0f + 0.5f);
 }
 
 f32 tsin(f32 t)
@@ -143,7 +144,8 @@ f32 tsin(f32 t)
         j = SIN_QUARTER - j;
         step = -1;
     }
-    f32 y = lerpf((f32)sin_tab[j], (f32)sin_tab[j + step], x);
+    /* All uint16 values are exact in FP32. Normalize once after interpolation. */
+    f32 y = lerpf((f32)sin_tab[j], (f32)sin_tab[j + step], x) * (1.0f / 65535.0f);
     return (i & (SIN_N / 2)) ? 0.0f - y : y;
 }
 
