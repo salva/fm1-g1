@@ -55,7 +55,9 @@ static int work_idle(void)
  * not a polling loop. Recheck even after Control observed a quiet panel. */
 static void fs_erase_permission(void)
 {
-    while (!work_idle() || !erase_quiet()) {
+    /* Check queued commands first: an IRQ can consume a pending note
+     * between these checks, in which case the voice check must see it. */
+    while (!erase_quiet() || !work_idle()) {
         storage.waiting = 1;
         (void)g1_wait(UINT32_MAX);
         storage_gate();

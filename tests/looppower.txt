@@ -47,8 +47,8 @@ strum 0 15 30
 strum 0 15 30
 wait 300
 tap REC
-# Cut before the new root is durable.
-wait 350
+# Cut after a flash operation, before the new root is durable.
+wait_write
 expect fs_busy 1
 power
 wait 600
@@ -96,8 +96,9 @@ strum 0 15 30
 strum 0 15 30
 wait 300
 tap REC
-# (timed so the overdub lands while the take's save is under way)
-wait 240
+# Start the overdub while the previous take's save is under way.
+wait_write
+expect fs_busy 1
 tap REC
 key 17 down
 wait 200

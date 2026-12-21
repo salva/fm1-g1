@@ -35,6 +35,8 @@ jobs:
         run: tools/build_host.sh
       - name: The device app in fm1-base's host simulator
         run: sh tests/run_tests.sh
+      - name: FreeRTOS ownership, recovery and bare-metal equivalence
+        run: sh tests/run_rtos.sh
       # any saved state and any panel input, with the compiler's address and undefined-behaviour checkers on
       - name: The crash hunt (tests/fuzz.c)
         run: sh tests/run_fuzz.sh 8
@@ -73,6 +75,12 @@ jobs:
           echo "AC79_SDK=$HOME/fw-AC79_AIoT_SDK" >> "$GITHUB_ENV"
       - name: Build the firmware (a development build)
         run: ./build.sh
+      - name: Check both FreeRTOS variants and the resident boot sectors
+        run: |
+          ./build.sh --freertos
+          FM1B_CPU2=0 ./build.sh --freertos
+          cmp app/build/loader/ota.bin build/freertos/app/build/loader/ota.bin
+          cmp app/build/loader/ota.bin build/freertos-single/app/build/loader/ota.bin
       # for reading a crash record: its pc and rets are addresses in this table
       - name: Hashes, and where every function is
         run: |

@@ -3,11 +3,12 @@ import os
 from pathlib import Path
 import struct
 import subprocess
+import sys
 import tempfile
 import zlib
 
 START, END = 0xA3000, 0xC8000
-host = Path('app/build/host/g1_host').resolve()
+host = Path(sys.argv[1] if len(sys.argv) > 1 else 'app/build/host/g1_host').resolve()
 
 
 def boot(image, checks='expect fs_blocked 0\nexpect loop_size 28\n'):

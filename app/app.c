@@ -24,7 +24,30 @@ static uint8_t pf_ask;
 /* ---- the panel ------------------------------------------------------------------------------ */
 static uint32_t keys_was, btn_was;
 static uint32_t g1_activity;
+static uint32_t last_usb, stale_usb, input_ms;
+static int host_was;
+static float gain_now;
 static int g1_hold(void);
+static void comms_reset(void);
+#ifdef G1_FREERTOS
+static void service_restart(void);
+static int erase_quiet(void);
+#endif
+
+/* USB MIDI and TRS share the platform FIFO. Leaving it full also stops
+ * incoming backup SysEx. Drain only the packets present at this boundary. */
+static void discard_midi(void)
+{
+    uint32_t pkt, n = mi_w - mi_r;
+    if (n > MQ) n = MQ;
+    while (n-- && plat_midi_in(&pkt, 0)) {}
+    stale_usb = 0;
+}
+
+static int backup_quiet(void)
+{
+    return !h1_events_pending() && !plat_keys() && !plat_buttons();
+}
 
 /* MIDI in (USB and the TRS jack): read here, in the main loop, because the core's event queue has one
  * writer and the panel is it */
@@ -33,6 +56,10 @@ static void midi_drain(uint32_t budget)
     uint32_t pkt;
     int port;
     while (budget-- && plat_midi_in(&pkt, &port)) {
+        if (stale_usb) {
+            stale_usb--;
+            if (port == PORT_USB) continue;
+        }
         if (((pkt >> 8) & 0xFFu) < 0xF8u)
             g1_activity = plat_ms();
         if (((pkt >> 8) & 0xF0u) == 0xB0u && ((pkt >> 16) & 0xFFu) == 119u)
@@ -42,7 +69,14 @@ static void midi_drain(uint32_t budget)
     }
 }
 
-static void midi_in(void) { midi_drain(UINT32_MAX); }
+static void midi_in(void)
+{
+#ifdef G1_FREERTOS
+    midi_drain(8);       /* bound a Control turn even with continuous USB input */
+#else
+    midi_drain(UINT32_MAX);
+#endif
+}
 static void speak(void);
 
 /* USB host (fm1.toml usb_host): the core asks with OCT- and OCT+ held (h1_usb_host_fn), the platform switches
@@ -56,7 +90,6 @@ static void usb_tell(const char *s)             /* on the screen, and to the rea
 }
 static void usb_news(void)
 {
-    static int host_was;
     if (h1_usb_host() != host_was) {             /* (the core's own toast says it on the screen) */
         host_was = h1_usb_host();
         if (ann_on())
@@ -73,14 +106,23 @@ static void usb_news(void)
     case USBH_MSG_LOST: usb_tell("UNPLUGGED"); break;
     default: break;
     }
-    if (plat_usb_lost())
-        h1_midi(0xB0, 123, 0);
 }
 
 static int project_input(uint32_t keys, uint32_t buttons);
 static void input(void)
 {
     uint32_t keys = plat_keys(), btn = plat_buttons(), k;
+    uint32_t session = plat_usb_session();
+    if (plat_usb_lost() || (last_usb && last_usb != session)) {
+        stale_usb = mi_w - mi_r;
+        h1_panic();
+    }
+    last_usb = session;
+    uint32_t now = plat_ms();
+    if (now != input_ms) {
+        input_ms = now;
+        h1_control_tick(now);
+    }
     if (keys != keys_was || btn != btn_was)
         g1_activity = plat_ms();
     if (project_input(keys, btn)) {
@@ -114,10 +156,22 @@ static void input(void)
 #include <string.h>
 static void ring_dump(void);
 static int fs_expect(const char *a, const char *b);
+static void run_ms(uint32_t ms);
 static int host_bad_start;                                  /* the tests' "badstart": the next start is one */
 int app_host_cmd(const char *cmd, const char *a, const char *b, const char *c, const char *d)
 {
     (void)c; (void)d;
+    if (!strcmp(cmd, "wait_write")) {
+        /* Stop at the next actual flash operation. The two schedulers
+         * deliberately have different write rates. */
+        uint32_t before = data_writes;
+        for (unsigned i = 0; i < 2000 && before == data_writes; i++) run_ms(1);
+        if (before == data_writes) {
+            puts("FAIL no flash write in 2 s");
+            exit(1);
+        }
+        return 1;
+    }
     if (!strcmp(cmd, "expect") && fs_expect(a, b)) return 1;
     if (!strcmp(cmd, "expect") && !strcmp(a, "panel")) {
         /* Check every simulated LCD pixel after the completed transfer,
@@ -237,6 +291,12 @@ static uint32_t ring_scan(int slot, uint32_t *at, uint32_t *len, uint32_t *seq)
 
 void app_init(void)
 {
+    keys_was = btn_was = last_usb = pf_ask = 0;
+    input_ms = plat_ms() - 1u;
+    host_was = 0;
+    gain_now = 0;
+    discard_midi();
+    comms_reset();
     h1_init(44100);
     h1_midi_out(midi_send);
     h1_usb_host_fn(usb_host);
@@ -252,7 +312,6 @@ void app_init(void)
 
 void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
 {
-    static float gain_now;
     int held = h1_global_volume();                          /* (the knob may be the instrument's just now) */
     float p = (float)held * 0.001f;                         /* (held: a position, 0..1000, as h1_master was given it) */
     /* master_q12 is already fm1-base's square of the knob's position (APP_GAIN), so a held position is squared
@@ -292,7 +351,7 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
     pf_block_us = n * 1000000u / 44100u;
 }
 
-void app_panic(void) { h1_midi(0xB0, 123, 0); }
+void app_panic(void) { h1_panic(); }
 
 /* ---- the panel's setup (0.3.1) ----------------------------------------------------------------
  * fm1-base's lcd_init resets the ST7789V and sets it up (fm1.toml lcd_panel: M-VAVE's register values
@@ -361,7 +420,44 @@ static void scr_setup(void) {}
 static void scr_clock(void) {}
 #endif
 
+static void frame_stats(uint32_t draw, uint32_t send)
+{
+    sent.bytes += h1_present_bytes();
+    sent.rects += (uint32_t)h1_present_rects();
+    pf.frames++;
+    pf.draw += draw;
+    pf.send += send;
+    if (draw > pf.draw_max) pf.draw_max = draw;
+    if (send > pf.send_max) pf.send_max = send;
+}
+
+#ifdef G1_FREERTOS
+static void lcd_complete(void);
+static int export_copy(uint8_t *dst, uint32_t *n, uint8_t *meta)
+{
+    /* A render may edit layer metadata without changing loop generation.
+     * Retry once across that boundary, never mask the audio IRQ. */
+    for (unsigned attempt = 0; attempt < 2; attempt++) {
+        uint32_t before = pf_blocks;
+        __asm__ volatile ("" ::: "memory");
+        if (h1_export_copy(dst, n, meta)) return -1;
+        __asm__ volatile ("" ::: "memory");
+        if (before == pf_blocks) return 0;
+    }
+    return -1;
+}
+#endif
 #include "display.h"
+#if defined(G1_FREERTOS) && !defined(PLAT_HOST)
+/* The boot/OTA canvas is not an instrument framebuffer. During normal
+ * operation it belongs to Comms. Cancel export before entering any platform
+ * screen. A fatal fault owns the canvas permanently until reboot. */
+#if FM1B_BACKUP || FM1B_RES || FM1B_MSC || FM1B_MIRROR
+#error Additional platform screen owners require explicit takeover hooks
+#endif
+#define G1_EXPORT_CANVAS cv_px
+#endif
+#include "comms.h"
 
 #ifdef G1_FREERTOS
 void g1_stack_floor(uintptr_t low)
@@ -375,8 +471,7 @@ void g1_stack_floor(uintptr_t low)
 #endif
 }
 
-void g1_lcd_frame(void) { present_picture(); }
-void g1_midi_slice(void) { midi_drain(4); }
+#include "rtos/control.h"
 #endif
 
 void app_splash(void)
@@ -390,150 +485,62 @@ void app_splash(void)
 
 void app_ui_init(void)
 {
+#ifdef G1_FREERTOS
+    g1_lcd_fence();
+    control_reset();
+#endif
     lcd_fill(0, 0, 240, 240, 0);
     h1_present_invalidate();
     g1_activity = plat_ms();
     h1_toast(fs.blocked ? "G1FS READ ONLY" : APP_NAME " " APP_VERSION);
 }
 
-static void ex_step(void);
 void app_frame(void)
 {
-    uint32_t t0, t1, t2;
+    uint32_t t0, t1;
     if (g1_hold())
         return;
+#ifdef G1_FREERTOS
+    /* A delayed display never acquires the frame being drawn. */
+    if (g1_lcd_pending()) {
+        app_input_only();
+        return;
+    }
+#endif
     scr_clock();
     input();
+#ifndef G1_FREERTOS
     usb_news();
     ex_step();
+#endif
     h1_master((int)(plat_master() * 1000u / 4096u));        /* shown while it turns; the gain is app_render's */
     t0 = plat_ticks24();
     h1_frame(plat_ms());
     t1 = plat_ticks24();
 #ifdef G1_FREERTOS
-    g1_send_frame();
+    control_submit(t0, t1);
 #else
     present_picture();
+    frame_stats(US(t1 - t0), US(plat_ticks24() - t1));
 #endif
-    t2 = plat_ticks24();
-    sent.bytes += h1_present_bytes();
-    sent.rects += (uint32_t)h1_present_rects();
-    pf.frames++;
-    pf.draw += US(t1 - t0);
-    pf.send += US(t2 - t1);
-    if (US(t1 - t0) > pf.draw_max) pf.draw_max = US(t1 - t0);
-    if (US(t2 - t1) > pf.send_max) pf.send_max = US(t2 - t1);
+#ifdef G1_FREERTOS
+    control_feedback();
+#else
     plat_glow(1);
     plat_leds(h1_button_leds(), h1_key_leds());
     speak();
+#endif
     work_service();
 }
 
-void app_input_only(void) { if (!g1_hold()) input(); }
-
-/* ---- the loop out to a computer, for a .mid (0.3.1) --------------------------------------------
- * A page on the computer (jakehandy.com/h1/midi) asks over USB MIDI with F0 7D 68 31 4C F7 ("h1" "L") and
- * gets the loop as it is recorded, every note with its time, velocity, instrument and layer, and makes the
- * file there. So the FM-1 needs no file format of its own and no storage: a few hundred bytes of code.
- * Every frame is F0 7D 68 31, a letter, then 7-bit bytes (each 7 bytes as an eighth of their top bits and
- * the seven low ones) and F7:
- *   'H'  h1_loop_export's meta (H1_META_N bytes), then the blob's length (4 bytes, little-endian)
- *   'D'  the chunk's number (two 7-bit bytes, low first), then up to EX_CHUNK bytes of the blob
- *   'E'  the CRC-32 of the blob as sent (4 bytes), the end
- *   'X'  given up: the loop changed while it went (a take), or the computer stopped reading
- * One frame a main-loop frame, and only into room the ring has: the sound and the screen go on. */
-#define EX_CHUNK 196u                            /* 28 groups of 7: 224 bytes on the wire */
-static struct {
-    const uint8_t *p;
-    uint32_t n, at, gen, crc;
-    uint16_t chunk;
-    uint8_t meta[H1_META_N];
-    uint8_t state;                               /* 0 idle, 1 the header next, 2 data, 3 the end */
-} ex;
-static uint8_t ex_frame[8 + EX_CHUNK + EX_CHUNK / 7u + 2u];
-
-static uint32_t ex_pack(uint8_t *d, const uint8_t *s, uint32_t n)   /* 7 bytes -> 8 */
+void app_input_only(void)
 {
-    uint32_t o = 0, i, k;
-    for (i = 0; i < n; i += 7u) {
-        uint8_t hi = 0;
-        uint32_t m = n - i < 7u ? n - i : 7u;
-        for (k = 0; k < m; k++)
-            hi |= (uint8_t)((s[i + k] >> 7) << k);
-        d[o++] = hi;
-        for (k = 0; k < m; k++)
-            d[o++] = s[i + k] & 0x7Fu;
-    }
-    return o;
-}
-
-static void ex_send(uint8_t kind, const uint8_t *pre, uint32_t npre, const uint8_t *body, uint32_t nbody)
-{
-    uint32_t o = 0;
-    ex_frame[o++] = 0xF0; ex_frame[o++] = 0x7D; ex_frame[o++] = 0x68; ex_frame[o++] = 0x31; ex_frame[o++] = kind;
-    while (npre--)
-        ex_frame[o++] = *pre++;
-    o += ex_pack(ex_frame + o, body, nbody);
-    ex_frame[o++] = 0xF7;
-    if (plat_sysex_send(ex_frame, o) != 0 && kind != 'X') {
-        ex.state = 0;                            /* (nobody reading: given up) */
-        h1_toast("LOOP NOT SENT");
-    }
-}
-
-#include "g1.h"
-
-int app_sysex(const uint8_t *p, uint32_t n)
-{
-    if (g1_request(p, n))
-        return 1;
-    if (n < 4u || p[0] != 0x7Du || p[1] != 0x68u || p[2] != 0x31u || p[3] != 0x4Cu)
-        return 0;
-    ex.p = (const uint8_t *)h1_loop_export(&ex.n, ex.meta);
-    ex.gen = h1_loop_gen();
-    ex.at = 0;
-    ex.chunk = 0;
-    ex.crc = 0xFFFFFFFFu;
-    ex.state = 1;
-    h1_toast("SENDING LOOP");
-    return 1;
-}
-
-static void ex_step(void)
-{
-    uint8_t b[H1_META_N + 4];
-    uint32_t k;
-    if (!ex.state || plat_sysex_room() < sizeof ex_frame)
-        return;
-    if (h1_loop_gen() != ex.gen) {
-        ex.state = 0;
-        ex_send('X', 0, 0, 0, 0);
-        h1_toast("LOOP CHANGED");
-        return;
-    }
-    if (ex.state == 1) {
-        for (k = 0; k < H1_META_N; k++)
-            b[k] = ex.meta[k];
-        wr32(b + H1_META_N, ex.n);
-        ex.state = 2;
-        ex_send('H', 0, 0, b, sizeof b);
-    } else if (ex.state == 2) {
-        uint8_t no[2];
-        k = ex.n - ex.at < EX_CHUNK ? ex.n - ex.at : EX_CHUNK;
-        no[0] = (uint8_t)(ex.chunk & 0x7Fu);
-        no[1] = (uint8_t)(ex.chunk >> 7 & 0x7Fu);
-        ex.crc = crc32_run(ex.crc, ex.p + ex.at, k);
-        ex.at += k;
-        ex.chunk++;
-        if (ex.at >= ex.n)
-            ex.state = 3;
-        ex_send('D', no, 2, ex.p + ex.at - k, k);
-    } else {
-        wr32(b, ~ex.crc);
-        ex.state = 0;
-        ex_send('E', 0, 0, b, 4);
-        h1_toast("LOOP SENT");
-    }
+    if (g1_hold()) return;
+    input();
+#ifdef G1_FREERTOS
+    control_feedback();
+    work_service();
+#endif
 }
 
 /* ---- a screen reader (fm1-reader) ------------------------------------------------------------
@@ -563,7 +570,7 @@ static char *say_num(char *d, char *end, uint32_t v)
 
 static void say_perf(void)
 {
-    char t[180], *d, *end = t + sizeof t - 1;
+    char t[240], *d, *end = t + sizeof t - 1;
     uint32_t f, ms = plat_ms() - pf.since_ms, n = pf.frames ? pf.frames : 1u, nb, au, am;
     f = plat_lock();
     nb = pf_blocks; au = pf_audio; am = pf_audio_max;
@@ -595,8 +602,16 @@ static void say_perf(void)
         d = say_num(d, end, (uint32_t)plat_stack_left(PLAT_STK_IRQ));
     }
 #ifdef G1_FREERTOS
-    d = say_cat(d, end, ". LCD STACK ");
-    d = say_num(d, end, g1_lcd_stack_left());
+    d = say_cat(d, end, ". GAP US ");
+    d = say_num(d, end, control.max_gap);
+    control.max_gap = 0;
+    d = say_cat(d, end, ". OVERFLOWS ");
+    d = say_num(d, end, h1_overflows());
+    d = say_cat(d, end, ". LCD STORE COMMS IDLE STACK");
+    for (unsigned task = G1_LCD; task <= G1_IDLE; task++) {
+        d = say_cat(d, end, " ");
+        d = say_num(d, end, g1_stack_left(task));
+    }
 #endif
 #if TWO_CORES
     /* the cores making the sound, then: with two, how deep the second's stack has gone; with one, why

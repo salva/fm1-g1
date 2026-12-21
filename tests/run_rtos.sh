@@ -13,21 +13,33 @@ build/rtos-test
     -c app/rtos/scheduler.c -o build/rtos-switch.o
 "${CC:-cc}" "$@" -DG1_FREERTOS=1 build/rtos-switch.o core/*.c tests/display.c -lm -o build/rtos-display
 timeout 30 build/rtos-display
+"${CC:-cc}" "$@" -DPLAT_HOST app/rtos/scheduler.c tests/comms.c -o build/rtos-comms
+timeout 30 build/rtos-comms
+"${CC:-cc}" -std=c99 -O2 -DG1_FREERTOS tests/g1fs.c -o build/rtos-storage
+build/rtos-storage
+for test in control panic snapshots; do
+    "${CC:-cc}" -std=c99 -O2 -ffp-contract=off core/*.c "tests/$test.c" -lm -o "build/rtos-$test"
+    "build/rtos-$test"
+done
 ./build.sh --freertos --host
 out=build/freertos-host/app/build/host
 if [ "${FM1B_CPU2:-1}" = 0 ]; then
     out=build/freertos-host-single/app/build/host
 fi
+python3 tests/migrate.py "$out/g1_host"
+python3 tests/g1.py "$out/g1_host"
 for script in projects basic usbhost looppower export stems; do
     "$out/g1_host" "tests/$script.txt" "$out"
 done
 python3 tools/h1_loop_mid.py "$out/export.syx" "$out/export.mid" | grep 'h1 loop: 51 notes, 3 tracks'
 python3 tools/h1_stems.py "$out/stems.wav" --check
 ./build.sh --host
-mkdir -p "$out/bare" "$out/scheduled"
-python3 tests/panel.py app/build/host/g1_host "$out/bare"
+mkdir -p "$out/bare/panel" "$out/scheduled"
+python3 tests/panel.py app/build/host/g1_host "$out/bare/panel"
 python3 tests/panel.py "$out/g1_host" "$out/scheduled"
-diff -qr "$out/bare" "$out/scheduled"
+diff -qr "$out/bare/panel" "$out/scheduled"
 app/build/host/g1_host tests/stems.txt "$out/bare"
+app/build/host/g1_host tests/export.txt "$out/bare"
+cmp "$out/bare/export.syx" "$out/export.syx"
 cmp "$out/bare/stems.wav" "$out/stems.wav"
 cmp "$out/bare/stems_mute.wav" "$out/stems_mute.wav"
