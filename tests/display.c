@@ -315,6 +315,12 @@ int main(void)
         fail_at = inject ? 2 : 0;
         int recovery_before = recovered;
         const uint8_t *panel = h1_framebuffer();
+        /* Compare against what was submitted, even if a bad swap or poll
+         * were to change the live panel and the DMA source together. */
+        uint8_t submitted[H1_FB_BYTES];
+        uint16_t colors[H1_PALETTE_SIZE];
+        memcpy(submitted, panel, sizeof submitted);
+        memcpy(colors, h1_palette(), sizeof colors);
         g1_lcd_submit();
         g1_pass();
         if (!(k % 16)) h1_encoder(H1_ENC_PRESET, 1);
@@ -323,9 +329,11 @@ int main(void)
         assert(h1_framebuffer() != panel && h1_panel() == panel);
         g1_lcd_fence();
         assert(recovered == recovery_before + inject);
+        assert(!memcmp(submitted, panel, sizeof submitted));
+        assert(!memcmp(colors, h1_panel_palette(), sizeof colors));
         if (inject) continue;
         for (unsigned i = 0; i < H1_W * H1_H; i++) {
-            uint16_t v = h1_panel_palette()[h1_pixel(panel, i)];
+            uint16_t v = colors[h1_pixel(submitted, i)];
             assert(screen[i] == (uint16_t)((v << 8) | (v >> 8)));
         }
     }
