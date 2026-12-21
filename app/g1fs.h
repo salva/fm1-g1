@@ -470,6 +470,28 @@ static int fs_commit(unsigned key, unsigned size, unsigned crc, unsigned parts)
     return FS_OK;
 }
 #ifdef G1_FREERTOS
+/* Only on a failed worst-case admission: measure the immutable work image
+ * before spending any pages. A small edit or truncation can fit even when
+ * no sector is reclaimable. Never borrow the collector's reserve. */
+static int fs_work_fits(const uint8_t *old, const uint8_t *src, unsigned size)
+{
+    unsigned pages = 0, parts = 0, free = fs_free();
+    while (size) {
+        uint8_t d[11];
+        unsigned n = size > FS_CHUNK ? FS_CHUNK : size;
+        unsigned bytes = fs_encode(FS_WORK, src, n, d);
+        fs_checkpoint();
+        if (!old || parts >= old[32] || !fs_same(old + 88 + 11 * parts, d, bytes)) {
+            pages += d[10];
+            if (pages + 1 + FS_KEEP > free) return 0;
+        }
+        parts++;
+        src += n;
+        size -= n;
+    }
+    return free > FS_KEEP || (!pages && old && old[32] == parts);
+}
+
 /* The task stack is the continuation. Only the immutable request and codec
  * buffers survive a switch; there is no externally visible transaction. */
 static int fs_write(unsigned key, const uint8_t *src, unsigned size)
@@ -478,10 +500,11 @@ static int fs_write(unsigned key, const uint8_t *src, unsigned size)
     uint32_t crc = 0xFFFFFFFFu;
     const uint8_t *old;
     int status = fs_admit(key, size);
-    if (status != FS_OK) return status;
+    if (status != FS_OK && !(status == FS_SPACE && key == FS_WORK)) return status;
     if (size && !src) return FS_BAD;
     old = fs.root[key] ? fs_at(fs.root[key]) : 0;
     if (old && old[4] != FS_ROOT) old = 0;
+    if (status == FS_SPACE && !fs_work_fits(old, src, size)) return FS_SPACE;
     fs_record(fs.publication, FS_ROOT, key, 0, 0, 64);
     while (at < size) {
         uint8_t *d = fs.publication + 88 + 11 * parts;
@@ -573,7 +596,8 @@ static int fs_publish(unsigned dst, int src)
 #endif
     if (fs.blocked || fs.reclaim || dst > 32 || src > 32 || (src < 0 && !dst)) return FS_BAD;
     if (src >= 0 && (!fs.root[src] || fs_at(fs.root[src])[4] != FS_ROOT)) return FS_BAD;
-    if (fs_free() <= FS_KEEP + FS_WORK_PAGES) return FS_SPACE;
+    /* A tombstone can release live data when GC alone cannot make space. */
+    if (fs_free() <= FS_KEEP + (src < 0 ? 0 : FS_WORK_PAGES)) return FS_SPACE;
     if (fs_mark(-1)) return fs_fail();
     for (k = 0; k < FS_N; k++) n += fs_bits(fs.live[k]);
     if (src >= 0 && dst && n + FS_WORK_PAGES + 1 > FS_N * 10) return FS_SPACE;

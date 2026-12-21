@@ -4,6 +4,7 @@
 static struct {
     enum WorkOp op;
     unsigned slot, size, song_at, done, durable, waiting, stalled, reclaim, free;
+    unsigned paused, parked, retry, asked;
     uint32_t slots, scan;
     int status;
 } storage;
@@ -21,9 +22,28 @@ static void storage_refresh(void)
     storage.reclaim = fs.reclaim != 0;
 }
 
+/* Control sets the gate before fencing LCD. A wake is needed only if the
+ * worker actually reached the gate (not if idle or awaiting silence). */
+static void storage_pause(int on)
+{
+    storage.paused = on;
+    if (!on && storage.parked) g1_wake(G1_STORAGE);
+}
+
+static void storage_gate(void)
+{
+    while (storage.paused) {
+        storage.parked = 1;
+        (void)g1_wait(UINT32_MAX);
+        storage.parked = 0;
+    }
+}
+
 static void fs_checkpoint(void)
 {
-    if (storage.op) g1_pass(); /* Control stays ready; boot has no worker */
+    if (!storage.op) return; /* synchronous boot */
+    g1_pass();
+    storage_gate();
 }
 
 static int work_idle(void)
@@ -35,9 +55,10 @@ static int work_idle(void)
  * not a polling loop. Recheck even after Control observed a quiet panel. */
 static void fs_erase_permission(void)
 {
-    while (!work_idle()) {
+    while (!work_idle() || !erase_quiet()) {
         storage.waiting = 1;
         (void)g1_wait(UINT32_MAX);
+        storage_gate();
     }
     storage.waiting = 0;
 }
@@ -48,6 +69,7 @@ void g1_storage_task(void *arg)
     for (;;) {
         (void)g1_wait(UINT32_MAX);
         if (!storage.op || storage.done) continue;
+        storage_gate();
         int rc;
         switch (storage.op) {
         case WORK_SAVE:
@@ -90,9 +112,7 @@ static int work_capture(void)
     p = h1_state(&state);
     if (state > sizeof work_state) return 0;
     memcpy(work_state, p, state);
-    p = h1_loop(&loop);
-    if (loop > H1_LOOP_MAX) return 0;
-    memcpy(image + 12 + state, p, loop);
+    if (h1_loop_copy(image + 12 + state, &loop) || loop > H1_LOOP_MAX) return 0;
     storage.song_at = 12 + state + loop;
     p = h1_song(&song);
     if (song > H1_SONG_MAX) return 0;
@@ -106,24 +126,24 @@ static int work_capture(void)
     return 1;
 }
 
-/* A newer edit must stay dirty even if publication succeeded. h1_loop()
- * captured the engine's save token; h1_song() only serializes bytes. */
-static int work_ack(void)
+/* Compare without changing the save token captured by h1_loop_copy().
+ * If interrupted neither acknowledge nor infer that an edit happened. */
+static int work_compare(void)
 {
     uint32_t n, before = pf_blocks;
     const void *p;
+    int same;
     __asm__ volatile ("" ::: "memory");
     if (h1_taking() || h1_loop_gen() != work_gen) return 0;
     p = h1_state(&n);
-    if (n != rd32(work_head + 4) || memcmp(p, work_state, n)) return 0;
-    p = h1_song(&n);
-    if (n != storage.size - storage.song_at ||
-        memcmp(p, (const uint8_t *)&work_image + storage.song_at, n)) return 0;
+    same = n == rd32(work_head + 4) && !memcmp(p, work_state, n);
+    if (same) {
+        p = h1_song(&n);
+        same = n == storage.size - storage.song_at &&
+               !memcmp(p, (const uint8_t *)&work_image + storage.song_at, n);
+    }
     __asm__ volatile ("" ::: "memory");
-    if (before != pf_blocks) return 0;
-    h1_loop_saved();
-    h1_state_saved();
-    return 1;
+    return before == pf_blocks ? same : -1;
 }
 
 static void storage_post(enum WorkOp op, unsigned slot)
@@ -131,6 +151,10 @@ static void storage_post(enum WorkOp op, unsigned slot)
     storage.op = op;
     storage.slot = slot;
     storage.done = storage.durable = 0;
+    if (op == WORK_SAVE) {
+        storage.asked = h1_state_asked();
+        storage.retry = 0;
+    }
     g1_wake(G1_STORAGE);
 }
 
@@ -153,9 +177,10 @@ static void storage_complete(void)
         else if (rc != FS_SPACE) h1_toast("G1FS SAVE ERROR");
         return;
     }
-    if (storage.durable) {
-        int asked = h1_state_asked();
-        if (work_ack() && asked && op == WORK_SAVE) h1_toast("SAVED");
+    if (storage.durable && work_compare() == 1) {
+        if (h1_state_asked() && op == WORK_SAVE) h1_toast("SAVED");
+        h1_loop_saved();
+        h1_state_saved();
     }
     if (rc == FS_OK || storage.durable) {
         storage.stalled = 0;
@@ -178,12 +203,13 @@ static void storage_complete(void)
 static void work_service(void)
 {
     uint32_t now = plat_ms();
+    if (storage.paused) return;
     if (storage.done) { storage_complete(); return; }
     if (storage.op && !storage.waiting) return;
     if (now - storage.scan < 16u) return;
     storage.scan = now;
     if (storage.waiting) {
-        if (work_idle()) { storage.waiting = 0; g1_wake(G1_STORAGE); }
+        if (work_idle() && erase_quiet()) { storage.waiting = 0; g1_wake(G1_STORAGE); }
         return;
     }
     if (fs.blocked) {
@@ -200,12 +226,16 @@ static void work_service(void)
     }
     int idle = work_idle();
     if (storage.reclaim || (!storage.stalled && storage.free < FS_KEEP + FS_WORK_PAGES + 14)) {
-        if (idle) { storage_post(WORK_GC, 0); return; }
+        if (idle && erase_quiet()) { storage_post(WORK_GC, 0); return; }
         if (storage.reclaim) return;
     }
     if (h1_taking()) return;
-    /* A shorter take can fit even before the next successful collection. */
-    if (work_pending == 2 && h1_loop_gen() == work_gen) return;
+    /* A failed request retains its image. Retry once per SAVE or actual
+     * change, even if GC found no victim and loop generation did not move. */
+    if (work_pending == 2) {
+        if (!storage.retry && (!h1_state_asked() || storage.asked) && work_compare() != 0) return;
+        work_pending = 1;
+    }
     int loop = h1_loop_dirty();
     if (!loop && !h1_state_dirty()) { work_pending = 0; return; }
     if (!work_pending) { work_pending = 1; work_wait = now; }

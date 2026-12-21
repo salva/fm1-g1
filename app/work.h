@@ -57,6 +57,10 @@ static int project_input(uint32_t keys, uint32_t buttons)
     unsigned down = buttons & ~btn_was;
     int delta, status;
     if (!project && !wait_release) {
+#ifdef G1_FREERTOS
+        /* SAVE is a release action; save_asked stays set after FS_SPACE. */
+        if (btn_was & ~buttons & (1u << B_SAVE)) storage.retry = 1;
+#endif
         if (buttons != chord || !(down & (1u << B_SAVE)) || keys || keys_was || (btn_was & ~(1u << B_EDIT))) return 0;
         if (btn_was) h1_cancel_edit();
         wait_release = 1;
