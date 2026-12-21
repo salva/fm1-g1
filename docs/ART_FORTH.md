@@ -2,7 +2,7 @@
 
 `experiment/forth-animations` parte de `ad653ba`. **Mantener el dibujo
 nativo por defecto.** La variante `--freertos --forth` de los 16 instrumentos
-ahorra 55 480 B de flash en dos núcleos a cambio de 2048 B de SRAM.
+ahorra 55 388 B de flash en dos núcleos a cambio de 2048 B de SRAM.
 El límite de audio y la respuesta a los controles son requisitos distintos.
 
 ## Qué se ejecuta
@@ -31,18 +31,18 @@ No hay diccionario, intérprete de texto ni asignación dinámica en el FM-1.
 | ORBIT | 3460 | 89 | 24 | 10 / 3 |
 | KOI | 3937 | 129 | 28 | 8 / 1 |
 | HAUNT | 5309 | 121 | 56 | 17 / 2 |
-| TIDE | 3739 | 125 | 102 | 11 / 2 |
+| TIDE | 3743 | 126 | 102 | 11 / 2 |
 | PIP | 1331 | 37 | 0 | 10 / 0 |
 | BONK | 2568 | 64 | 20 | 9 / 1 |
 | URCHIN | 1182 | 32 | 12 | 8 / 1 |
 | TWANG | 2454 | 73 | 37 | 9 / 1 |
-| LAVA | 1004 | 32 | 0 | 7 / 0 |
+| LAVA | 1021 | 33 | 0 | 7 / 0 |
 | KNOT | 1302 | 42 | 38 | 11 / 0 |
 | INK | 1318 | 38 | 16 | 9 / 0 |
 | BARD | 6155 | 167 | 120 | 10 / 2 |
-| TURBO | 4895 | 129 | 72 | 10 / 1 |
+| TURBO | 4782 | 125 | 28 | 10 / 1 |
 | TILT | 4666 | 88 | 8 | 9 / 1 |
-| PLUNK | 3120 | 69 | 48 | 10 / 0 |
+| PLUNK | 3069 | 68 | 48 | 10 / 0 |
 
 `art_run` usa una zona estática de 1264 B exclusiva de Control. No es
 reentrante. La física de TILT, el mosaico, las primitivas, el sondeo de
@@ -75,6 +75,40 @@ profundidades, no tipos, índices dinámicos ni terminación. Las direcciones
 son reales y los bucles tienen los límites del original. No cargar programas
 externos. Al cambiar una rutina hay que regenerar, revisar conversiones,
 orden de evaluación y vidas de locales, y repetir la comparación.
+
+## Qué trazos merece la pena sustituir
+
+Se miden fotogramas terminados en la frase de 4,992 s descrita abajo.
+Cada fila compara el Forth previo con el cambio indicado; no son medidas
+físicas. Las diferencias de uno o dos fotogramas no demuestran una mejora.
+
+| Cambio | Muestras o tramos anteriores → nuevos | Fotogramas |
+|---|---|---:|
+| LAVA, MOLTEN | 41×41 → 37×37 muestras del campo | 182 → 199 |
+| TIDE | 44 → 37 controles en las siete olas cercanas | 115 → 117 |
+| TWANG | 23 → 12 puntos sin zumbido en una cuerda activa | 290 → 298 |
+| ORBIT | 12 segmentos → 2 cúbicas por semielipse | 241 → 247 |
+| PLUNK | 10 segmentos → 2 cúbicas en la junta | 78 → 77 |
+| TURBO | 15 segmentos → 1 cúbica por borde de carretera | 96 → 94 |
+
+`ff1246c` conserva la resolución de ACID y las demás variantes de LAVA,
+las olas cortas y el remolino de TIDE y los dientes de TWANG junto al
+puente. Al comparar con el original sólo se excluye del estado la rejilla
+temporal de LAVA, no las gotas. A igual geometría se compara toda la unión.
+
+`8369d13` reutiliza dos cuartos de círculo en ORBIT y PLUNK y transforma
+la parábola `(3t, 3t²)` en ambos bordes de TURBO. La máscara conserva su
+fórmula. El rasterizador sigue convirtiendo las cúbicas en líneas según
+su curvatura. La imagen dual baja de 511 216 a 510 936 B, con 393 696 B de
+SRAM estática. Los tres cambios dieron menos de un 1 % de píxeles distintos
+por dibujo frente al C original en la prueba larga.
+
+Conservar los segmentos cuando definen dientes o facetas (BONK, KOI),
+cuando varía la tinta o el cruce en cada paso (HAUNT, KNOT) y cuando
+las muestras representan directamente el sonido o la silueta (INK,
+URCHIN). En TILT los óvalos reutilizan una tabla y se rellenan con ocho
+vértices: la ruta de curvas sólo admite trazos. Las oscilaciones de BARD
+y la niebla de COZY dependen de la fase; no son motivos rígidos.
 
 ## Uniones de LAVA y TIDE (`0a76426`)
 

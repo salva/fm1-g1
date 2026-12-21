@@ -27,7 +27,8 @@ def panel(original, scheduled):
 
     # panel.py uses the factory ink at full brightness (ui.c build_palette).
     # Recover actual indices even when some ink levels are absent in the PNG.
-    name = original.stem.upper()
+    # panel.py returns HOME on the last instrument (PLUNK).
+    name = {"HOME": "PLUNK", "turbo-tape": "TURBO"}.get(original.stem, original.stem.upper())
     palette = (0, 0xffff, 0xf800, 0x07e0) + {
         "BARD": (0x20e2, 0x3983, 0x4a05, 0x6286, 0x7307, 0x8368, 0x9be9, 0xac6a, 0xbccb, 0xcd4c, 0xddad, 0xee2e),
         "LAVA": (0x2063, 0x3885, 0x50c7, 0x68e8, 0x792a, 0x894b, 0xa16d, 0xb1af, 0xc1d0, 0xd9f2, 0xea33, 0xfa54),
