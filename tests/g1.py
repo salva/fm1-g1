@@ -46,6 +46,9 @@ with tempfile.TemporaryDirectory() as tmp:
     send("B")
     send("B")
     send("B", token=99, status=1)
+    # USB clocks and TRS notes share the incoming FIFO. Drain them without
+    # playing them, keeping the backup alive across more than one device FIFO.
+    lines.extend(["clock 96 1", "midi TRS 90 3c 64", "clock 96 1"])
     lines.append("sysex f0 7d 68 31 4c f7")  # exclusive: neither send nor defer export
     send("I")
     send("R", 2, 3)
@@ -53,11 +56,12 @@ with tempfile.TemporaryDirectory() as tmp:
     send("R", token=99, status=2)
     send("R", 4096, 3)
     send("A")
-    lines.append("wait 100")
+    lines.extend(["peakreset", "wait 100", "expect peak_db_max -55"])
     send("B")
     send("R", 0)
     lines.extend(["usb unplug", "usb plug"])
     send("R", 1, status=2)
+    lines.append("wait 16")  # let audio consume the disconnect panic before BEGIN
     send("B")
     lines.append("wait 5200")
     send("R", status=2)

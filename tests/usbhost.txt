@@ -34,9 +34,23 @@ wait 300
 # unplugged: told, and nothing left sounding
 usbh midi 90 40 64
 wait 100
+# More pending notes than fit in one Control pass. None may outlive USB.
+usbh midi 90 41 64
+usbh midi 90 42 64
+usbh midi 90 43 64
+usbh midi 90 44 64
+usbh midi 90 45 64
+usbh midi 90 46 64
+usbh midi 90 47 64
+usbh midi 90 48 64
+usbh midi 90 49 64
 usbh unplug
 wait 400
 said UNPLUGGED
+wait 2600
+peakreset
+wait 300
+expect peak_db_max -55
 # held again: back to the computer
 press OCT-
 press OCT+
@@ -45,4 +59,15 @@ release OCT+
 release OCT-
 wait 300
 said USB COMPUTER
+expect usbh 0
+# Simulated power loss must reset both the UI and the platform USB role.
+press OCT-
+press OCT+
+wait 1300
+release OCT+
+release OCT-
+wait 100
+expect usbh >0
+power
+wait 300
 expect usbh 0
