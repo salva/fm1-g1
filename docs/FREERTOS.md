@@ -163,6 +163,24 @@ python3 tools/bench_freertos.py "$emu" --forth --max-input-us 8000
 python3 tools/bench_input.py "$emu" build/freertos-forth/app/build/g1-0.2.0.fwsc flash.bin BARD
 ```
 
+El ensayo USB de 16 instrumentos (misma flash, frase de 4,992 s y
+arranque independiente por instrumento) dio 37,125 FPS de media. Las 16
+lecturas cumplieron el límite de 8000 µs entre entradas; el máximo fue
+5944 µs en PLUNK/HALL. Sin desbordamientos ni pérdidas TRS registradas.
+Comparación con el paquete Forth de `55618ab` en el mismo emulador:
+
+| Preset | FPS antes → después | Máximo entre pasadas de Control (µs) | Entrada actual (µs) |
+|---|---:|---:|---:|
+| HAUNT/DEEP | 26 → 24 | 63303 → 5567 | 5564 |
+| KNOT/PURE | 36 → 35 | 38749 → 5158 | 4926 |
+| LAVA/HOOVER | 41 → 40 | 28377 → 4005 | 3918 |
+
+En un ensayo aparte de ocho notas USB sostenidas en HAUNT/SEANCE, CC 119
+indicó 5397 µs entre entradas y un máximo del 61 % del plazo de audio.
+Usar `--shot` para inyectar `FM1_USB_SEND`: en esta versión `--bench`
+puede enumerar el dispositivo sin enviar la frase. Verificar siempre el
+preset y las dos respuestas PERF.
+
 ### Referencias previas
 
 Medidas históricas anteriores a las bandas independientes y a Art Forth:
