@@ -1,4 +1,4 @@
-# FreeRTOS 10.6.2 en G1: primera etapa cooperativa
+# FreeRTOS 10.6.2 en G1: cuatro servicios cooperativos
 
 La rama `experiment/freertos-10.6.2` parte de `3fd649e`. La variante es
 opcional. Para comparar, la compilación normal sigue sin planificador.
@@ -31,41 +31,77 @@ los vectores del BSP, TIMER5 y ALNK0. CPU1 sigue dedicada al DSP. Ninguna
 interrupción ni CPU1 llama al núcleo FreeRTOS.
 
 1. El arranque, la recuperación y la selección del modo seguro siguen en
-   fm1-base. En `app_boot`, Control (prioridad 2) adopta la pila en uso.
+   fm1-base. En `app_boot`, Control adopta la pila en uso.
    La inicialización no escribe en ella. Se prohíben las opciones de
    FreeRTOS que la pintarían. En **esta versión** `xPortStartScheduler`
    puede volver al bucle original con el planificador activo. Revisar esta
    propiedad antes de actualizar el núcleo.
-2. Los tres TCB son estáticos. LCD (prioridad 1) tiene 4096 bytes y la
-   tarea inactiva 1024. No hay heap. El BSP amplía el límite inferior de
+2. Los cinco TCB son estáticos. Control, LCD, Storage y Comms comparten
+   prioridad 1; Idle tiene prioridad 0. Dar prioridad superior a Control
+   impediría que una cesión voluntaria dejase avanzar a los demás. Pilas
+   adicionales: LCD 4096 B, Storage 6144 B, Comms 4096 B e Idle 2048 B.
+   No hay heap. El BSP amplía el límite inferior de
    pila; no aísla tareas. Hay centinelas, controles de rango al cambiar y
-   medida de pila LCD sin usar por CC 119. El SP guardado pertenece al
+   medida de pila sin usar por CC 119 con lector activo. El SP guardado pertenece al
    puerto, no al TCB. El cambio síncrono `base/ble/shim/ctx.S` conserva
    `rets,r15-r4` en una llamada C. **No sirve para preempción**.
 3. Las secciones críticas sólo aplazan el cambio hasta la última salida;
-   no enmascaran audio. `app_loop` recupera hasta 32 ticks de 1 ms por
-   pasada de Control. Usar sólo notificaciones de espera indefinida:
-   si Control se bloquea, el reloj del núcleo no avanza. Llegar a idle
-   indicaría un fallo del protocolo; se deja actuar al watchdog.
-4. Control conserva entradas, MIDI, dibujo completo, USB, OTA, G1FS y
-   watchdog. Tras dibujar, pide a LCD que compare las paletas, rote los
-   buffers y haga la transferencia. Si cambia el milisegundo tras enviar
-   una banda, LCD notifica a Control y espera. Control atiende como máximo
-   cuatro paquetes MIDI y devuelve la ejecución. Sólo Control escribe en
-   la cola musical. Ningún dibujo nuevo empieza hasta recibir DONE, tras
-   sincronizar la última DMA o recuperar el SPI. El modo de copia de
-   seguridad mantiene su presentación directa.
+   no enmascaran audio. `g1_pass` e Idle recuperan hasta 32 ticks de 1 ms
+   de TIMER5 por paso. Una espera finita cuenta desde la llamada, incluso
+   si quedan ticks pendientes. Las notificaciones se agrupan: manda el
+   estado del buzón, no el número de avisos. En Linux, Idle puede avanzar
+   ticks del núcleo, pero sólo Control hace avanzar la simulación de E/S.
+
+## Propiedad y puntos de cesión
+
+* **Control** ejecuta el bucle de plataforma y alimenta el watchdog.
+  Atiende hasta ocho paquetes MIDI por pasada y es el único productor de
+  eventos musicales. Evalúa pulsaciones mantenidas antes de soltar botones
+  aunque LCD siga ocupado. Una desconexión descarta los paquetes USB
+  anteriores, sin perder los de TRS. El pánico tiene una marca independiente
+  del canal y del espacio en la cola. CC 119 informa del intervalo máximo
+  entre pasadas y del número de desbordamientos.
+* **LCD** recibe una imagen completa. Compara los colores reales, rota las
+  dos superficies y usa la retirada para la doble DMA. Cede tras la primera
+  banda, al cambiar el milisegundo o tras cuatro bandas. Ambas superficies
+  quedan reservadas hasta la última sincronización o la recuperación SPI.
+  Mientras tanto continúa la entrada y se omite el siguiente dibujo si
+  hace falta. Linux espera la entrega para que las capturas sean deterministas.
+* **Storage** es el único dueño de G1FS después del montaje. Control copia
+  estado, LOOP y SONG sin modificar la grabación. Si audio interviene, se
+  descarta la captura. El escritor secuencial conserva la continuación en
+  su pila y publica la raíz al final. Control sólo confirma el guardado si
+  los datos aún coinciden. GC puede suspenderse con la intención de borrado
+  persistida; antes de borrar vuelve a comprobar 250 ms sin actividad,
+  panel, FIFO, eventos, transporte, voces y silencio. Un nuevo SAVE o una
+  edición permite reintentar después de falta de espacio.
+* **Comms** procesa el SysEx prestado por Control antes de liberar la trama.
+  Exporta una copia privada de LOOP en el lienzo de sistema `cv_px` durante
+  el funcionamiento normal. Esto evita reservar otros 16396 B. Envía H/D/E
+  con al menos 6 ms entre paquetes y atiende peticiones durante la espera.
+  La desconexión o 5 s sin progreso liberan el enlace. El backup exclusivo
+  drena MIDI sin tocar notas, atiende una petición por vuelta y admite
+  retransmisión. El host verifica las 4096 páginas y el CRC.
+
+`tools/rtos-platform.patch` se aplica únicamente a la copia de compilación.
+Antes de OTA o UBOOT se pausa Storage entre operaciones, se cancela Comms
+y se espera a LCD. Si OTA vuelve sin instalar, `app_ui_init` invalida la
+pantalla y reanuda Storage. La ruta fatal se queda con el lienzo hasta el
+reinicio. Los sectores 0–3 (`[0,0x4000)`) del paquete RTOS deben coincidir
+con `7047d7a` antes de publicar el resultado local. CI también compara el
+cargador RAM `loader/ota.bin` con la compilación normal.
 
 ## Coste y pruebas
 
 | Variante 0.2.0 | Imagen (B) | SRAM usada (B) | Libre tras reserva de 8192 B |
 |---|---:|---:|---:|
-| Sin RTOS, doble núcleo | 560512 | 355836 | 111108 |
-| FreeRTOS, doble núcleo | 563192 | 361464 | 105480 |
-| FreeRTOS, un núcleo | 560852 | 357896 | 109048 |
+| Sin RTOS, doble núcleo | 561568 | 355884 | 111060 |
+| FreeRTOS, doble núcleo | 566164 | 391648 | 75296 |
+| FreeRTOS, un núcleo | 564016 | 388080 | 78864 |
 
-Quedan 18372 bytes en el espacio ejecutable de 581564 bytes con dos
-núcleos. No se toca la reserva de expansión de 64 KiB ni G1FS.
+Con dos núcleos, el coste frente a la variante normal es 4596 B de imagen
+y 35764 B de SRAM. Quedan 15400 B en el espacio ejecutable de 581564 B.
+No se toca la reserva de expansión de 64 KiB ni G1FS.
 
 `tests/run_rtos.sh` comprueba cambios de tarea, reloj y desbordamiento,
 reinicios simulados, DMA con punteros vivos y fallos SPI, proyectos, USB,
@@ -78,16 +114,34 @@ Prueba adicional con `fm1-live` de fm1-emu v0.6.0, desde un directorio
 distinto por variante:
 
 ```sh
-FM1_STRICT=1 FM1_BENCH_KEYS='2300:C4@100,3100:C4^' \
-  FM1_BENCH_WAV=audio.raw FM1_BENCH_PANEL=panel.ppm \
-  fm1-live --fwsc /ruta/al/g1-0.2.0.fwsc --bench 3400
+FM1_STRICT=1 FM1_BENCH_KEYS='1900:mB07701,2100:REC,2200:REC^,2300:C4@100,2500:E4@95,2600:G4@90,2800:C4^,2900:E4^,3000:G4^,3500:REC,3600:REC^,3920:m904070,4200:m804000,4650:e0:+3,5300:C4@100,5700:C4^' \
+  FM1_BENCH_WAV=audio.raw FM1_BENCH_PANEL=panel.ppm FM1_DUMPRAM=ram.bin \
+  fm1-live --fwsc /ruta/al/g1-0.2.0.fwsc --bench 6800
 ```
 
-Las tres imágenes produjeron audio (126976 cuadros reales según el
-emulador), con cero mitades sin rellenar a tiempo. El audio de estas
-ejecuciones temporizadas no es idéntico muestra por muestra.
+Las tres imágenes produjeron 276992 cuadros reales según el emulador,
+sin mitades de audio tardías, desbordamientos de eventos ni timeouts LCD.
+El emulador contó 19 operaciones de flash con RTOS y 29 sin él. Los
+máximos de `app_render` fueron 2606 µs (RTOS doble), 2959 µs (RTOS simple)
+y 2662 µs (normal) frente a 5805 µs por bloque. Este ensayo no inyecta USB.
 
-## Antes de ampliar el planificador
+El máximo entre pasadas de Control, sin incluir el borrado inicial de
+pantalla, fue 68717 µs con dos núcleos y 73495 µs con uno. En el doble,
+el máximo de dibujo fue 33017 µs. **Sigue pendiente la latencia de entrada**:
+no confundir un plazo de audio cumplido con respuesta inmediata al panel.
+Los contadores se leen en `ram.bin` mediante los símbolos del ELF de cada
+variante (`readelf -sW`, dirección menos `0x1c00000`). En ambos casos
+quedaron intactos 3684 B de pila LCD, 5692 B de Storage, 3672 B de Comms
+y 1988 B de Idle; la prueba no cubre el uso máximo de estas pilas.
+
+SHA-256 idénticos en los tres paquetes de prueba:
+
+* SPL, 16384 B a partir de `0x400 + 20` en el paquete:
+  `f36f2ab8cd6f3ff14e4b4453a15909ff24132fbc9d76f81e70d42e532c0a99be`.
+* `loader/ota.bin`:
+  `4314438cd9cbdeed3f2565a5baaedada6060728f03f1b653acb62ba855eacfb5`.
+
+## Pendiente en hardware
 
 Validar en hardware arranques, recuperación REC, OTA, fallo de CPU1,
 registros y pila con interrupciones anidadas. Medir máximos de audio,
@@ -95,6 +149,6 @@ latencia MIDI, rendimiento LCD y fallos USB con ocho voces, diez canales
 USB y guardados. Comparar también con una llamada directa a MIDI entre
 bandas: aún no se ha demostrado una ventaja de latencia por usar tareas.
 El cambio cooperativo no interrumpe dibujos largos ni el borrado de flash.
-Antes de introducir esperas temporizadas, cambiar el origen de ticks;
-antes de preempción, diseñar y verificar otro puerto y la sincronización
-de recursos compartidos.
+Medir por separado la pausa física de programación de página y la de
+borrado de sector. Una variante con preempción requeriría otro puerto y
+sincronización explícita de los recursos compartidos.
