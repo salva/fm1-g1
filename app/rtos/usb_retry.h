@@ -14,7 +14,7 @@ static void control_usb_retry(uint32_t now)
     if (resetting) {
         if (now - usb_retry_ms < 26u) return; /* at least 25 full ms */
         resetting = 0;
-        usb_finish_reset();
+        usb_finish_reset(1);
     } else if (now - usb_retry_ms >= 1000u) {
         usb.retries++;
         usb.timeouts = 0;

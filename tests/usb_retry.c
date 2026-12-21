@@ -8,7 +8,7 @@ static uint32_t usb_retry_ms, now;
 static unsigned resets, attaches;
 static uint32_t plat_ms(void) { return now; }
 static void fm1_usb_reset(void) { resets++; }
-static void usb_finish_reset(void) { attaches++; }
+static void usb_finish_reset(int retry) { assert(retry); attaches++; }
 #include "../app/rtos/usb_retry.h"
 
 static void step(uint32_t t)

@@ -112,6 +112,9 @@ static int control_clock;
 static f32 tsec;
 static Vis vis;
 static int art_pending, drawing;
+#ifdef G1_SLICES
+static unsigned selection;
+#endif
 static f32 vk[4], vkv[4];
 static uint32_t vrng = 0x9E3779B9u;
 
@@ -262,6 +265,9 @@ static int accel(int enc, int d)
 
 static APART void set_instrument(int i)
 {
+#ifdef G1_SLICES
+    ++selection;
+#endif
     int hint = seq.mode == SEQ_LOOP && (seq.loop_state == LOOP_PLAY || seq.loop_state == LOOP_IDLE);
     st.inst = (uint8_t)i;
     eng_post(EV_INST, i);
@@ -1592,6 +1598,11 @@ void ui_frame(uint32_t now_ms, void (*dedicated_step)(void))
     g_dim(1.0f);
     g_origin(0.0f, 0.0f);
     if (page == PG_HOME) {
+#ifdef G1_SLICES
+        int algo = vis.algo;
+        int still = opt[OPT_ANIM];
+        unsigned generation = selection;
+#endif
         /* the art sits back while the name is up, then comes forward */
         g_dim(name_t < 0.55f ? 0.3f : 0.3f + 0.7f * smooth01((name_t - 0.55f) / 0.4f));
         if (opt[OPT_ANIM])                       /* SETUP ANIM OFF: no picture, the name and the algorithm still */
@@ -1607,28 +1618,42 @@ void ui_frame(uint32_t now_ms, void (*dedicated_step)(void))
             }
 #ifdef G1_SLICES
             art_cancelled = 0;
-            if (art_checkpoint) {
-                int algo = vis.algo;
+            if (art_checkpoint)
                 sliced_art(insts[st.inst]);
-                /* Never overlay new controls on old art, clear a pending
-                 * instrument reset or consume its first-frame indication. */
-                if (art_pending || page != PG_HOME || opt[OPT_ANIM] || algo != st.ip[st.inst].algo) {
-                    frame_ready = 0;
-                    g_poll_fn = saved_poll;
-                    drawing = 0;
-                    return;
-                }
-            } else
+            else
 #endif
                 insts[st.inst]->draw(&vis);
         }
         g_dim(1.0f);
         g_mode(G_MAX);
         g_origin(0.0f, 0.0f);
+#ifdef G1_SLICES
+        if (art_checkpoint) art_checkpoint();
+#endif
         draw_hud();
         draw_seq_mark();
         draw_toast();
+#ifdef G1_SLICES
+        /* Text uses an immutable instrument string and a local time.
+         * Never suspend inside draw_toast: its buffer belongs to input. */
+        if (art_checkpoint) {
+            art_checkpoint();
+            g_poll_fn = slice_poll;
+        }
+#endif
         draw_name();
+#ifdef G1_SLICES
+        if (art_checkpoint) {
+            g_poll_fn = art_step;
+            /* Don't publish mixed selections or clear the fresh bit of
+             * a new instrument, even after a round trip to the old one. */
+            if (generation != selection || page != PG_HOME ||
+                still != opt[OPT_ANIM] || algo != st.ip[st.inst].algo) {
+                frame_ready = 0;
+                goto finish;
+            }
+        }
+#endif
     } else {
         draw_page();
         draw_seq_mark();
@@ -1640,6 +1665,9 @@ void ui_frame(uint32_t now_ms, void (*dedicated_step)(void))
     vis.fresh = 0;
     vis.enter += dt;
     frame_ready = 1;
+#ifdef G1_SLICES
+finish:
+#endif
     g_poll_fn = saved_poll;
     drawing = 0;
 }

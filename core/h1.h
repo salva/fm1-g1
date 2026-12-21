@@ -93,7 +93,7 @@ uint32_t h1_present(h1_blit_fn blit);
  * Fence the transfer before the next begin(). */
 void h1_frame_dedicated(uint32_t now_ms, void (*step)(void));
 #if defined(G1_SLICES) || defined(G1_FREERTOS)
-/* Single cooperative foreground. Only the instrument body may suspend;
+/* Single cooperative foreground. Only render-safe sections may suspend;
  * Control can process input, never load/reset or start another frame.
  * Returns zero if a selection change invalidated the picture. */
 int h1_frame_sliced(uint32_t now_ms, void (*step)(void), void (*checkpoint)(void));

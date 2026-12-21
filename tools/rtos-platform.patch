@@ -1,20 +1,27 @@
 diff --git a/bsp/chip/usb.c b/bsp/chip/usb.c
 --- a/bsp/chip/usb.c
 +++ b/bsp/chip/usb.c
-@@ -2480,11 +2480,8 @@
+@@ -2480,16 +2480,15 @@
  #endif
  }
 
 -static void usb_start(void)                             /* boot, or main-loop retry while usb.up == 0 */
-+static void usb_finish_reset(void)
++static void usb_finish_reset(int retry)
  {
 -    usb.timeouts = 0;
 -    fm1_usb_reset();                                    /* reset whatever the ROM left */
 -    fm1_delay_ms(25);
      fm1_usb_attach(ep0buf);
      sie_wr(S_POWER, 0x60);
++    /* A disconnected SIE can time out on every write. Retry from reset. */
++    if (retry && usb.timeouts) return;
      sie_wr(S_INTRUSBE, 0x07);                           /* suspend, resume, reset (polled) */
-@@ -2496,6 +2493,14 @@
+     sie_wr(S_INTRTX1E, 0x01);
+     sie_wr(S_INTRTX2E, 0);
+     sie_wr(S_INTRRX1E, 0);
+     sie_wr(S_INTRRX2E, 0);
+     fm1_usb_ep_enable(0x1Fu);
+@@ -2496,6 +2495,14 @@
      usb.up = usb.timeouts < 3u;                         /* a dead SIE leaves USB off */
  }
 
@@ -23,7 +30,7 @@ diff --git a/bsp/chip/usb.c b/bsp/chip/usb.c
 +    usb.timeouts = 0;
 +    fm1_usb_reset();
 +    fm1_delay_ms(25);
-+    usb_finish_reset();
++    usb_finish_reset(0);
 +}
 +
  /* Powered on without a cable, the SIE does not answer and usb_start leaves
