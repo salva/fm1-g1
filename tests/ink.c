@@ -54,6 +54,35 @@ static void check_spans(void)
     }
 }
 
+/* The horizontal word writer and vertical nibble writer must agree,
+ * including partial coverage over white and the two UI colours. */
+static void check_axes(void)
+{
+    uint8_t rows[8][FB_W];
+    for (int mode = G_MAX; mode <= G_PAINT; mode++) {
+        g_mode(mode);
+        for (int k = 0; k < 16; k++) {
+            f32 n = 3 + k / 16.0f, a = k / 15.0f;
+            f32 left = k & 1 ? -5.25f : 7.375f, right = k & 2 ? 243.0f : 228.75f;
+            for (int y = 0; y < 8; y++)
+                for (int x = 0; x < FB_W; x++)
+                    g_set_index(x, y, (x + y) & 15);
+            g_line(left, n, right, n, 3.25f, a);
+            for (int y = 0; y < 8; y++)
+                for (int x = 0; x < FB_W; x++) {
+                    rows[y][x] = g_index(x, y);
+                }
+            for (int y = 0; y < 8; y++)
+                for (int x = 0; x < FB_W; x++)
+                    g_set_index(y, x, (x + y) & 15);
+            g_line(n, right, n, left, 3.25f, a);
+            for (int y = 0; y < 8; y++)
+                for (int x = 0; x < FB_W; x++)
+                    assert(rows[y][x] == g_index(y, x));
+        }
+    }
+}
+
 static void check_soft(void)
 {
     /* A 3/8 beam dithers between steps 4 and 5 over steps 4 and 9.
@@ -106,6 +135,7 @@ int main(void)
     for (i = 0; i < FB_W; i++)
         assert(g_index(i, 239) == 0);
     check_spans();
+    check_axes();
     check_bed();
     check_soft();
     return 0;

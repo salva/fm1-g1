@@ -101,10 +101,10 @@ static inline int cov_of(f32 c) { return c <= 0.0f ? 0 : (c >= 1.0f ? 256 : (int
 
 /* Fully covered, clipped pixels [p,end). Eight pixels per aligned word.
  * On black, MAX and ADD give exactly the same result as PAINT. */
-static void solid_span(int p, int end)
+static void solid_span(int p, int end, int lev)
 {
     uint8_t *fb = g_fb;
-    int mode = gm, lev = glevel, idx = g_quant(lev);
+    int mode = gm, idx = shade_index[lev];
     uint32_t fill = (uint32_t)idx * 0x11111111u;
     if (mode != G_PAINT && !lev)
         return;
@@ -145,10 +145,49 @@ static void solid_span(int p, int end)
         ink(fb, p, 256, mode, lev);
 }
 
+/* Coverage is constant along this clipped row or column. MAX and ADD
+ * scale the source only. Partial PAINT also weights the destination. */
+static void axis_run(int p, int count, int stride, int cov)
+{
+    uint8_t *fb = g_fb;
+    int lev = glevel, mode = gm;
+    if (count <= 0 || cov <= 0)
+        return;
+    if (cov < 256) {
+        if (mode == G_PAINT) {
+            for (; count; count--, p += stride)
+                ink(fb, p, cov, mode, lev);
+            return;
+        }
+        lev = (lev * cov) >> 8;
+    }
+    if (stride == 1) {
+        solid_span(p, p + count, lev);
+        return;
+    }
+    /* Each row starts on the same nibble. Preserve its neighbour. */
+    int shift = (p & 1) << 2, mask = 15 << shift;
+    int value = shade_index[lev] << shift;
+    if (mode != G_PAINT && !lev)
+        return;
+    for (int i = p >> 1; count; count--, i += FB_W / 2) {
+        int pair = fb[i];
+        if (mode != G_PAINT) {
+            int old = intensity[(pair & mask) >> shift];
+            if (mode == G_ADD) {
+                if (old == 255) continue;
+                value = shade_index[imin(255, old + lev)] << shift;
+            } else if (old >= lev)
+                continue;
+        }
+        fb[i] = (uint8_t)((pair & ~mask) | value);
+    }
+}
+
 /* a horizontal run from xa to xb (edges, in pixel units), rows weighted by cy (0..256) */
 static void hspan(int y, f32 xa, f32 xb, int cy)
 {
-    int x0, x1, x;
+    int x0, x1;
     if ((unsigned)y >= FB_H || xb <= xa || cy <= 0)
         return;
     if (xa < -0.5f) xa = -0.5f;
@@ -162,11 +201,7 @@ static void hspan(int y, f32 xa, f32 xb, int cy)
         return;
     }
     put(x0, y, (cov_of((f32)x0 + 0.5f - xa) * cy) >> 8);
-    if (cy == 256)
-        solid_span(y * FB_W + x0 + 1, y * FB_W + x1);
-    else
-        for (x = x0 + 1; x < x1; x++)
-            put(x, y, cy);
+    axis_run(y * FB_W + x0 + 1, x1 - x0 - 1, 1, cy);
     put(x1, y, (cov_of(xb - ((f32)x1 - 0.5f)) * cy) >> 8);
 }
 
@@ -226,7 +261,7 @@ void g_disc(f32 cx, f32 cy, f32 r, f32 a)
                 int last = xb;
                 while (last > x && ((f32)last - cx) * ((f32)last - cx) + dy2 > ri2)
                     last--;
-                solid_span(y * FB_W + x, y * FB_W + last + 1);
+                solid_span(y * FB_W + x, y * FB_W + last + 1, glevel);
                 x = last;
             } else if (d2 < ro2)
                 put(x, y, cov_of(ro - sqrtfx(d2)));
@@ -314,7 +349,7 @@ void g_ellipse(f32 cx, f32 cy, f32 rx, f32 ry, f32 w, f32 a)
                 int last = x1;
                 while (last > x && ((f32)last - cx) * ((f32)last - cx) * irx2 + dy * dy * iry2 >= 0.5f)
                     last--;
-                solid_span(y * FB_W + x, y * FB_W + last + 1);
+                solid_span(y * FB_W + x, y * FB_W + last + 1, glevel);
                 x = last;
                 continue;
             }
@@ -380,10 +415,21 @@ static void line_scan(f32 m0, f32 n0, f32 m1, f32 n1, f32 um, f32 un, f32 len, f
             int32_t s = S - (na - nr) * UM20, t = T + (na - nr) * UN16, tb = t + (nb - na) * UN16;
             int p = m * mstride + na * nstride;
             if ((uint32_t)t <= (uint32_t)LEN && (uint32_t)tb <= (uint32_t)LEN) {
-                for (n = na; n <= nb; n++, p += nstride, s -= UM20) {   /* all of it beside the line */
-                    int c = (R20 - (s < 0 ? -s : s)) >> 12;
-                    if (c > 0)
-                        ink(fb, p, c, mode, lev);
+                /* With no minor-axis motion S and nr stay fixed. Batch
+                 * only points whose original fixed-point T is on the
+                 * segment; leave both round caps to the normal path. */
+                if (n0 == n1) {
+                    int extra = imin(mb - m, (LEN - t) / UM16);
+                    for (n = na; n <= nb; n++, p += nstride, s -= UM20)
+                        axis_run(p, extra + 1, mstride, (R20 - (s < 0 ? -s : s)) >> 12);
+                    m += extra;
+                    T += extra * UM16;
+                } else {
+                    for (n = na; n <= nb; n++, p += nstride, s -= UM20) {
+                        int c = (R20 - (s < 0 ? -s : s)) >> 12;
+                        if (c > 0)
+                            ink(fb, p, c, mode, lev);
+                    }
                 }
             } else {
                 for (n = na; n <= nb; n++, p += nstride, s -= UM20, t += UN16) {
@@ -726,7 +772,7 @@ static void fill_poly(const f32 *xy, int n, f32 a, f32 ya, f32 b, f32 yb)
         for (x = a0; x <= a1; x++) {
             f32 d = 1e9f;
             if (x >= i0 && x <= i1) {            /* the inside of the row in one run */
-                solid_span(y * FB_W + x, y * FB_W + i1 + 1);
+                solid_span(y * FB_W + x, y * FB_W + i1 + 1, glevel);
                 x = i1;
                 continue;
             }
@@ -871,7 +917,7 @@ void g_comet(f32 x, f32 y, f32 r, f32 dx, f32 dy, f32 len, f32 curl, f32 a, f32 
 
 void g_vspan(int x, f32 y0, f32 y1, f32 a)
 {
-    int ya, yb, y;
+    int ya, yb;
     if (!(x & 15))
         G_POLL();                                /* (a picture made of columns: now and then) */
     x += (int)gox;
@@ -891,8 +937,7 @@ void g_vspan(int x, f32 y0, f32 y1, f32 a)
         return;
     }
     put(x, ya, cov_of((f32)ya + 0.5f - y0));
-    for (y = ya + 1; y < yb; y++)
-        put(x, y, 256);
+    axis_run(ya * FB_W + x + FB_W, yb - ya - 1, FB_W, 256);
     put(x, yb, cov_of(y1 - ((f32)yb - 0.5f)));
 }
 

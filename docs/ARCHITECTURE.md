@@ -90,7 +90,13 @@ Fully covered runs in rectangles, polygons, discs and filled ellipses use
 `solid_span`. PAINT overwrites eight aligned pixels per word. MAX and ADD
 can do the same on black. For nonempty pairs MAX compares ink indices,
 preserving white; ADD blends in intensity space before rounding. Antialiased
-edges and unpaired endpoints still use the scalar blend. `tests/ink.c`
+edges with varying coverage and unpaired endpoints still use the scalar blend.
+Horizontal and vertical strokes reuse the fixed-point scan's coverage
+along each straight run. Horizontal runs use the packed span writer;
+vertical runs keep one nibble mask and step by the row stride. Partial
+PAINT still weights the destination. The original projection test decides
+which pixels belong to the rounded caps, including at clipped endpoints.
+`tests/ink.c`
 checks alignment, system colours and all 256 source levels.
 
 Each buffer has its own palette. The dirty pass compares the new index through
