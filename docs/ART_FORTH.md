@@ -123,6 +123,41 @@ Cada ejecución produjo 276 992 fotogramas de audio, sin perder recargas,
 desbordar eventos ni agotar esperas LCD. Falta medir la pila máxima de
 Control y la respuesta a los controles en hardware.
 
+### Cadencia por instrumento
+
+Dos núcleos, emulador estricto, una ejecución por versión e instrumento.
+Selección con `e6` a los 1700 ms desde COZY. Se resta `pf.0` a los 3408 ms
+del valor a los 8400 ms, verificando `cur_i` y la coincidencia del prefijo
+LCD de ambas duraciones de cada versión. Desde 3408 ms, una nota MIDI cada
+312 ms, duración 266 ms, velocidades cíclicas 106/84/94/80:
+60 64 67 72 71 67 64 62 65 69 72 76 74 71 67 60.
+Se muestrea el LCD cada 16 ms; un cambio parcial durante DMA no cuenta
+como fotograma adicional. La cadencia depende de la escena y del guion.
+
+| Instrumento | FPS original | FPS VM | Cambio según recuento |
+|---|---:|---:|---:|
+| COZY | 27,4 | 24,8 | −9,5 % |
+| ORBIT | 44,5 | 48,3 | +8,6 % |
+| KOI | 14,6 | 14,0 | −4,1 % |
+| HAUNT | 21,2 | 20,8 | −1,9 % |
+| TIDE | 22,0 | 23,6 | +7,3 % |
+| PIP | 54,7 | 54,5 | −0,4 % |
+| BONK | 22,2 | 19,6 | −11,7 % |
+| URCHIN | 21,4 | 24,6 | +15,0 % |
+| TWANG | 58,1 | 58,1 | 0 % |
+| LAVA | 37,7 | 38,3 | +1,6 % |
+| KNOT | 27,6 | 21,4 | −22,5 % |
+| INK | 56,5 | 56,1 | −0,7 % |
+| BARD | 23,4 | 22,4 | −4,3 % |
+| TURBO | 22,0 | 19,2 | −12,7 % |
+| TILT | 21,8 | 22,8 | +4,6 % |
+| PLUNK | 14,8 | 15,6 | +5,4 % |
+
+En total 2447 → 2418 fotogramas (−1,2 %). KNOT, TURBO y BONK pierden
+más del 10 %; el total oculta esas pérdidas. Priorizar el bucle de puntos
+de KNOT antes de promover la variante. No hubo desbordamientos de eventos
+ni esperas LCD agotadas en las capturas.
+
 ## Referencia histórica: prototipo de tres instrumentos (`a496e86`)
 
 Imágenes de versión 0.2.0, mismo SDK y compilador PI32v2. Las diferencias
