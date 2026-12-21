@@ -145,6 +145,29 @@ static void interrupt_art(void)
     render_fence();
     g1_lcd_fence();
     assert(render_available() && !pending);
+    /* A settings page can lose its parameter bindings between columns. */
+    h1_button(H1_BTN_FX, 1);
+    h1_button(H1_BTN_FX, 0);
+    assert(h1_page());
+    render_request();
+    g1_pass();
+    assert(picture.state == DRAWING);
+    h1_encoder(H1_ENC_PRESET, 1);
+    h1_encoder(H1_ENC_PRESET, -1);
+    while (picture.state == DRAWING) g1_pass();
+    assert(picture.state == FREE && !h1_page());
+    h1_button(H1_BTN_SEQ, 1);
+    h1_button(H1_BTN_SEQ, 0);
+    assert(h1_page() == PG_SEQ);
+    render_request();
+    g1_pass();
+    g1_pass(); /* first column already painted */
+    assert(picture.state == DRAWING);
+    int mode = st.seq[0];
+    h1_encoder(H1_ENC_K1, mode == SEQ_STEP ? -1 : 1);
+    assert(st.seq[0] != mode);
+    while (picture.state == DRAWING) g1_pass();
+    assert(picture.state == FREE);
     tick_poll = 0;
 }
 

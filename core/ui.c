@@ -114,6 +114,13 @@ static Vis vis;
 static int art_pending, drawing;
 #ifdef G1_SLICES
 static unsigned selection;
+static void (*art_checkpoint)(void);
+static void (*art_step)(void);
+static void slice_poll(void)
+{
+    art_step();  /* finish the entire band transaction before switching */
+    art_checkpoint();
+}
 #endif
 static f32 vk[4], vkv[4];
 static uint32_t vrng = 0x9E3779B9u;
@@ -290,6 +297,9 @@ static APART void set_instrument(int i)
 static APART void open_page(int pg)
 {
     int i;
+#ifdef G1_SLICES
+    ++selection;
+#endif
     if (page == pg)
         pg = PG_HOME;
     page = pg;
@@ -309,6 +319,9 @@ static APART void set_seq_mode(int m)
     st.seq[0] = (uint8_t)m;
     eng_post(EV_SEQ_MODE, 0);
     if (page == PG_SEQ) {                        /* the last column is a different setting now */
+#ifdef G1_SLICES
+        ++selection;
+#endif
         const ParamDef *p = page_param(PG_SEQ, 3);
         col_v[0] = (f32)m;
         col_v[3] = (f32)(*page_value(PG_SEQ, 3) - p->min) / (f32)(p->max - p->min);
@@ -1226,19 +1239,25 @@ static void draw_hud(void)
 static void draw_toast(void)
 {
     f32 a = 1.0f - smooth01((toast_t - 0.9f) / 0.35f), y = 206.0f, w;
-    int i;
+    int i, pips = toast_pips, count = NALGOS(st.inst);
     if (!visible_ink(a) || !toast_s[0])
         return;
-    w = g_text_w(toast_s, 15.0f);
+#ifdef G1_SLICES
+    char text[sizeof toast_s];
+    for (i = 0; i < (int)sizeof text; ++i) text[i] = toast_s[i];
+#else
+    const char *text = toast_s;
+#endif
+    w = g_text_w(text, 15.0f);
     g_mode(G_PAINT);
-    g_rect(120.0f - w * 0.5f - 10.0f, y - 8.0f, w + 20.0f, toast_pips >= 0 ? 42.0f : 31.0f, 0.0f);
+    g_rect(120.0f - w * 0.5f - 10.0f, y - 8.0f, w + 20.0f, pips >= 0 ? 42.0f : 31.0f, 0.0f);
     g_mode(G_MAX);
     g_dim(a);
-    g_text(120.0f, y, toast_s, 15.0f, 2.0f, 1.0f, 1);
-    if (toast_pips >= 0)
-        for (i = 0; i < NALGOS(st.inst); i++) {
-            f32 x = 120.0f + ((f32)i - 0.5f * (f32)(NALGOS(st.inst) - 1)) * 11.0f;
-            if (i == toast_pips) g_disc(x, y + 26.0f, 3.2f, 1.0f);
+    g_text(120.0f, y, text, 15.0f, 2.0f, 1.0f, 1);
+    if (pips >= 0)
+        for (i = 0; i < count; i++) {
+            f32 x = 120.0f + ((f32)i - 0.5f * (f32)(count - 1)) * 11.0f;
+            if (i == pips) g_disc(x, y + 26.0f, 3.2f, 1.0f);
             else g_disc(x, y + 26.0f, 1.4f, 0.55f);
         }
     g_dim(1.0f);
@@ -1300,6 +1319,7 @@ static void draw_volume(f32 dt)
     if (lw > 86.0f)
         lsz *= 86.0f / lw;
 
+    int pickup = ring_kind == RING_GLOBAL && glob_held >= 0 ? vol_seen : -1;
     shade_disc(cx, cy, r + 17.0f, 1.0f - 0.86f * a * sat(ring_up / 0.09f));
     g_mode(G_MAX);
     g_dim(a);
@@ -1307,8 +1327,8 @@ static void draw_volume(f32 dt)
     if (x > 0.002f)
         g_arc(cx, cy, r, t0, te, 8.0f, 1.0f);
     g_disc(cx + r * cos_turns(te), cy + r * sin_turns(te), 6.5f, 1.0f);        /* where the volume stands */
-    if (ring_kind == RING_GLOBAL && glob_held >= 0) {                          /* and the knob, until it picks it up */
-        f32 tk = t0 + sweep * (f32)vol_seen * 0.001f, rk = r + 11.0f;      /* (outside the ring: seen on either side) */
+    if (pickup >= 0) {                           /* and the knob, until it picks it up */
+        f32 tk = t0 + sweep * (f32)pickup * 0.001f, rk = r + 11.0f;
         g_disc(cx + rk * cos_turns(tk), cy + rk * sin_turns(tk), 3.0f, 0.9f);
     }
     g_text(cx, cy - 20.0f, num, nsz, nw, 1.0f, 1);
@@ -1437,6 +1457,12 @@ static void draw_page(void)
     for (i = 1; i < PG_BUTTONS; i++)             /* the panel's two rows of six: a square where a button has a page */
         rsquare(165.0f + (f32)PAGE_AT[i][0] * 11.0f, 12.0f + (f32)PAGE_AT[i][1] * 11.0f, 8.0f, i == page ? 1.0f : 0.3f);
     for (i = 0; i < 4; i++) {
+#ifdef G1_SLICES
+        if (art_checkpoint) {
+            art_checkpoint();
+            if (&pages[page] != pd) return;
+        }
+#endif
         const ParamDef *p = page_param(page, i);
         f32 cx = 30.0f + (f32)i * 60.0f;
         f32 lift = (1.0f - ease_out((page_t - (f32)i * 0.035f) / 0.24f)) * 26.0f;
@@ -1499,13 +1525,6 @@ void h1_control_tick(uint32_t now_ms)
 
 #ifdef G1_SLICES
 int art_cancelled;
-static void (*art_checkpoint)(void);
-static void (*art_step)(void);
-static void slice_poll(void)
-{
-    art_step();  /* finish the entire band transaction before switching */
-    art_checkpoint();
-}
 
 static void sliced_art(const InstDef *inst)
 {
@@ -1597,12 +1616,11 @@ void ui_frame(uint32_t now_ms, void (*dedicated_step)(void))
     g_mode(G_MAX);
     g_dim(1.0f);
     g_origin(0.0f, 0.0f);
-    if (page == PG_HOME) {
 #ifdef G1_SLICES
-        int algo = vis.algo;
-        int still = opt[OPT_ANIM];
-        unsigned generation = selection;
+    int original = page, algo = vis.algo, still = opt[OPT_ANIM];
+    unsigned generation = selection;
 #endif
+    if (page == PG_HOME) {
         /* the art sits back while the name is up, then comes forward */
         g_dim(name_t < 0.55f ? 0.3f : 0.3f + 0.7f * smooth01((name_t - 0.55f) / 0.4f));
         if (opt[OPT_ANIM])                       /* SETUP ANIM OFF: no picture, the name and the algorithm still */
@@ -1628,31 +1646,20 @@ void ui_frame(uint32_t now_ms, void (*dedicated_step)(void))
         g_mode(G_MAX);
         g_origin(0.0f, 0.0f);
 #ifdef G1_SLICES
-        if (art_checkpoint) art_checkpoint();
+        if (art_checkpoint) g_poll_fn = slice_poll;
 #endif
         draw_hud();
-        draw_seq_mark();
-        draw_toast();
 #ifdef G1_SLICES
-        /* Text uses an immutable instrument string and a local time.
-         * Never suspend inside draw_toast: its buffer belongs to input. */
-        if (art_checkpoint) {
-            art_checkpoint();
-            g_poll_fn = slice_poll;
-        }
+        if (art_checkpoint) g_poll_fn = art_step;
 #endif
+        draw_seq_mark();
+#ifdef G1_SLICES
+        if (art_checkpoint) g_poll_fn = slice_poll;
+#endif
+        draw_toast();
         draw_name();
 #ifdef G1_SLICES
-        if (art_checkpoint) {
-            g_poll_fn = art_step;
-            /* Don't publish mixed selections or clear the fresh bit of
-             * a new instrument, even after a round trip to the old one. */
-            if (generation != selection || page != PG_HOME ||
-                still != opt[OPT_ANIM] || algo != st.ip[st.inst].algo) {
-                frame_ready = 0;
-                goto finish;
-            }
-        }
+        if (art_checkpoint) g_poll_fn = art_step;
 #endif
     } else {
         draw_page();
@@ -1661,13 +1668,23 @@ void ui_frame(uint32_t now_ms, void (*dedicated_step)(void))
     }
     if (layview_on())
         draw_layview();
-    draw_volume(dt);
-    vis.fresh = 0;
-    vis.enter += dt;
-    frame_ready = 1;
 #ifdef G1_SLICES
-finish:
+    if (art_checkpoint) g_poll_fn = slice_poll;
 #endif
+    draw_volume(dt);
+#ifdef G1_SLICES
+    /* Don't publish mixed selections or clear the fresh bit of a new
+     * instrument, even after a round trip to the old one. */
+    if (generation != selection || page != original || still != opt[OPT_ANIM] ||
+        algo != st.ip[st.inst].algo)
+        frame_ready = 0;
+    else
+#endif
+    {
+        vis.fresh = 0;
+        vis.enter += dt;
+        frame_ready = 1;
+    }
     g_poll_fn = saved_poll;
     drawing = 0;
 }
