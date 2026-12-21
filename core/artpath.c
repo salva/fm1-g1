@@ -3,6 +3,15 @@
 #if G1_ART_PATHS
 ArtPathScratch art_scratch;
 
+/* Two quarter circles. 58/105 approximates 4/3*tan(pi/8) in signed bytes. */
+SMALL void art_half_ellipse(f32 cx, f32 cy, f32 rx, f32 ry, f32 width, f32 ink)
+{
+    static const int8_t arc[] = {2,0, 105,0,
+        3, 105,58, 58,105, 0,105,
+        3, -58,105, -105,58, -105,0};
+    art_path(arc, cx, cy, rx/105, 0, 0, ry/105, width, ink);
+}
+
 /* Short spans only. Cubic controls (a + 2*knot)/3 and (b + 2*knot)/3
  * give a uniform quadratic B-spline span between edge midpoints.
  * Sample at half time; omit that vertex on nearly straight spans. */

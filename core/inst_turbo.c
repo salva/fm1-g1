@@ -11,6 +11,7 @@
  */
 #include "internal.h"
 #include "dsp.h"
+#include "artpath.h"
 
 /* ---- sound ------------------------------------------------------------------------------ */
 static struct {
@@ -295,6 +296,17 @@ static SMALL void road_mask(void)
     for (i = (int)HZ + 1; i < 240; i++)
         g_rect(road_cx((f32)i) - road_hw((f32)i), (f32)i, 2.0f * road_hw((f32)i), 1.0f, 0.0f);
     g_mode(G_MAX);
+#if G1_ART_PATHS
+    /* Local cubic (3t,3t²). The centre is quadratic in y, the half-width
+     * linear, so one affine copy per edge follows the mask exactly before
+     * flattening. Keep the two endpoints of the original sampled path. */
+    static const int8_t edge[] = {1,0, 0,0, 3, 1,0, 2,1, 3,3};
+    f32 y = HZ + 1, dy = 240 - y, s = dy / DEP;
+    f32 bend = curve * 78 * s * s;
+    f32 x = road_cx(y), dx = road_cx(240) - x - bend;
+    for (i = -1; i <= 1; i += 2)
+        art_path(edge, x + i*road_hw(y), y, (dx + i*dy*0.8f)/3, dy/3, bend/3, 0, 1.6f, 1);
+#endif
 }
 
 static SMALL void shift_row(int y, int sh)
@@ -431,6 +443,7 @@ static SMALL void turbo_draw(const Vis *vis)
     }
     /* the road: cut out of the grid, then its edges, rumble strips and lanes put back */
     road_mask();
+#if !G1_ART_PATHS
     {
         f32 xl[2 * 16], xr[2 * 16];
         for (i = 0; i < 16; i++) {
@@ -442,6 +455,7 @@ static SMALL void turbo_draw(const Vis *vis)
         g_poly(xl, 16, 0, 1.6f, 1.0f);
         g_poly(xr, 16, 0, 1.6f, 1.0f);
     }
+#endif
     lanes = 1 + (int)(chorus * 2.99f);
     for (k = 0; k < 8; k++) {
         f32 z0 = 0.9f + ((f32)k - fractf(dist * 0.5f)) * 2.0f + 2.0f, z1 = z0 - 0.75f, y0, y1, q[8];

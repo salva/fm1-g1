@@ -12,6 +12,7 @@ typedef union { ArtPoint points[64]; f32 xy[128]; } ArtPathScratch;
 extern ArtPathScratch art_scratch;
 void art_join(ArtPoint a, ArtPoint knot, ArtPoint b, f32 width, f32 ink);
 void art_spline(const f32 *xy, int n, f32 width, f32 ink);
+void art_half_ellipse(f32 cx, f32 cy, f32 rx, f32 ry, f32 width, f32 ink);
 /* Trusted artwork: segment count, closed, start pair, then 1 + endpoint or
  * 3 + two controls and endpoint. Absolute pairs (a,b) map to origin + a*u + b*v.
  * Width zero fills a convex line path (3..8 points); strokes allow 64 flattened points. */

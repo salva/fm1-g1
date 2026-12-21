@@ -42,5 +42,6 @@ SMALL void art_builtin(unsigned id, ArtCell *s)
     case 37: g_bed_move(s[0].f, s[1].f); break;
     case 38: g_bed_to(s[0].f, s[1].f); break;
     case 39: g_bed_clear(); break;
+    case 40: art_half_ellipse(s[0].f, s[1].f, s[2].f, s[3].f, s[4].f, s[5].f); break;
     }
 }

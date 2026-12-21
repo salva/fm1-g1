@@ -30,7 +30,7 @@ WORDS = {'cozy': ('weather', 'glass', 'pot'),
          'twang': ('layout',)}
 COMMON = set('absf clampf minf maxf lerpf sin_turns cos_turns sat smooth01 fractf '
              'rng_f rng_s rng_next spring spring_z ifloor iclamp eng_post '
-             'sqrtfx rsqrtf exp2fx ease_out'.split())
+             'sqrtfx rsqrtf exp2fx ease_out art_half_ellipse'.split())
 
 
 def children(n):

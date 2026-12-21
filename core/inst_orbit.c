@@ -10,6 +10,7 @@
  */
 #include "internal.h"
 #include "dsp.h"
+#include "artpath.h"
 
 /* ---- sound ------------------------------------------------------------------------------ */
 static struct {
@@ -218,6 +219,9 @@ static APART void spawn(int kind, f32 ang, uint32_t *rng)
     fly[best].seed = rng_f(rng);
 }
 
+#if G1_ART_PATHS
+#define half_ellipse art_half_ellipse
+#else
 static void half_ellipse(f32 cx, f32 cy, f32 rx, f32 ry, f32 w, f32 a)
 {
     f32 xy[2 * 13];
@@ -229,6 +233,7 @@ static void half_ellipse(f32 cx, f32 cy, f32 rx, f32 ry, f32 w, f32 a)
     }
     g_poly(xy, 13, 0, w, a);
 }
+#endif
 
 /* Both comets use this frame's time; keep the native call to nine cells. */
 static SMALL void comet(f32 x, f32 y, f32 r, f32 dx, f32 dy, f32 len, f32 bend, f32 a, f32 seed)

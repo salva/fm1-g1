@@ -45,6 +45,12 @@ int main(void)
     assert(calls == 3 && points[0] == 14 && points[1] == 5);
     assert(points[2*count-2] == 26 && points[2*count-1] == 7);
     calls = 0;
+    art_half_ellipse(120, 80, 120, 30, 2, 1);
+    assert(calls == 1 && count > 3 && !closed);
+    assert(points[0] == 240 && points[1] == 80);
+    assert(points[count-1] == 120 && points[count] == 110);
+    assert(absf(points[2*count-2]) < 0.0001f && points[2*count-1] == 80);
+    calls = 0;
     const int8_t tri[] = {2,1, -2,3, 1,4,0, 1,0,-1};
     const int8_t arch[] = {1,0, 0,0, 3,0,16, 16,16, 16,0};
     int8_t lines[4 + 64*3] = {63,0, 0,0};

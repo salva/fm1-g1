@@ -17,6 +17,7 @@
  */
 #include "internal.h"
 #include "dsp.h"
+#include "artpath.h"
 #include "plunk_data.h"
 
 /* ---- sound ------------------------------------------------------------------------------ */
@@ -358,12 +359,17 @@ static SMALL void plunk_draw(const Vis *vis)
         else
             g_fillv(xy, 8, cy, 0.6f + 0.3f * flash, BASE, 0.12f);
     }
-    for (i = 0; i <= 10; i++) {                  /* the seam where its two halves were joined */
+    /* the seam where its two halves were joined */
+#if G1_ART_PATHS
+    art_half_ellipse(CX, cy + depth * 0.55f, rx * 0.985f, ry, 1.0f, 0.3f);
+#else
+    for (i = 0; i <= 10; i++) {
         f32 an = (f32)i * 0.05f;
         xy[2 * i] = CX + cos_turns(an) * rx * 0.985f;
         xy[2 * i + 1] = cy + depth * 0.55f + sin_turns(an) * ry;
     }
     g_poly(xy, 11, 0, 1.0f, 0.3f);
+#endif
     g_mode(G_PAINT);
     g_ellipse(CX, cy, rx, ry, 0.0f, 0.0f);
     g_mode(G_MAX);

@@ -45,8 +45,11 @@ mkdir -p "$out/bare/panel" "$out/scheduled"
 python3 tests/panel.py app/build/host/g1_host "$out/bare/panel"
 python3 tests/panel.py "$out/g1_host" "$out/scheduled"
 if [ "${G1_FORTH:-0}" = 1 ]; then
-    diff -qr -x bard.png -x lava.png -x tide.png -x twang.png "$out/bare/panel" "$out/scheduled"
-    for inst in bard lava tide twang; do
+    curved="bard lava tide twang orbit plunk turbo"
+    set --
+    for inst in $curved; do set -- "$@" -x "$inst.png"; done
+    diff -qr "$@" "$out/bare/panel" "$out/scheduled"
+    for inst in $curved; do
         python3 tests/artdiff.py "$out/bare/panel/$inst.png" "$out/scheduled/$inst.png"
     done
 else
