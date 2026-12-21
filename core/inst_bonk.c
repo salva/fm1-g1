@@ -287,24 +287,22 @@ static APART void shape(int type, f32 x, f32 y, f32 s, f32 r, f32 fill, f32 a, f
         g_poly(xy, 3, 1, w, a);
         break;
     case CLAP:
-        for (i = -1; i <= 1; i++) {
-            f32 v = (f32)i * 0.62f;
-            xy[0] = PX(-1, v - 0.17f); xy[1] = PY(-1, v - 0.17f);
-            xy[2] = PX(1, v - 0.17f); xy[3] = PY(1, v - 0.17f);
-            xy[4] = PX(1, v + 0.17f); xy[5] = PY(1, v + 0.17f);
-            xy[6] = PX(-1, v + 0.17f); xy[7] = PY(-1, v + 0.17f);
+    case TOML:
+    case COW: {                                  /* three bars, one square, or a narrower top */
+        int bars = type == CLAP;
+        f32 u = type == COW ? 0.55f : 1.0f, h = bars ? 0.17f : 1.0f;
+        if (bars) w *= 0.8f;
+        for (i = -bars; i <= bars; i++) {
+            f32 v = (f32)i * 0.62f, top = v - h, bottom = v + h;
+            xy[0] = PX(-u, top); xy[1] = PY(-u, top);
+            xy[2] = PX(u, top); xy[3] = PY(u, top);
+            xy[4] = PX(1, bottom); xy[5] = PY(1, bottom);
+            xy[6] = PX(-1, bottom); xy[7] = PY(-1, bottom);
             if (fill > 0.02f) g_fill(xy, 4, fill);
-            g_poly(xy, 4, 1, w * 0.8f, a);
+            g_poly(xy, 4, 1, w, a);
         }
         break;
-    case TOML:
-        xy[0] = PX(-1, -1); xy[1] = PY(-1, -1);
-        xy[2] = PX(1, -1); xy[3] = PY(1, -1);
-        xy[4] = PX(1, 1); xy[5] = PY(1, 1);
-        xy[6] = PX(-1, 1); xy[7] = PY(-1, 1);
-        if (fill > 0.02f) g_fill(xy, 4, fill);
-        g_poly(xy, 4, 1, w, a);
-        break;
+    }
     case TOMM:
         g_ring(x, y, s, w, a);
         g_disc(x, y, s * (0.34f + 0.5f * fill), maxf(a * 0.9f, fill));
@@ -326,14 +324,6 @@ static APART void shape(int type, f32 x, f32 y, f32 s, f32 r, f32 fill, f32 a, f
         }
         g_poly(xy, 7, 0, w, a);
         break;
-    case COW:
-        xy[0] = PX(-0.55f, -1); xy[1] = PY(-0.55f, -1);
-        xy[2] = PX(0.55f, -1); xy[3] = PY(0.55f, -1);
-        xy[4] = PX(1, 1); xy[5] = PY(1, 1);
-        xy[6] = PX(-1, 1); xy[7] = PY(-1, 1);
-        if (fill > 0.02f) g_fill(xy, 4, fill);
-        g_poly(xy, 4, 1, w, a);
-        break;
     case OHAT:
         g_arc(x, y, s, r + 0.02f, r + 0.6f + 0.3f * fill, w * 0.7f + 2.0f * fill, a);
         g_disc(x + s * cos_turns(r + 0.02f), y + s * sin_turns(r + 0.02f), 3.5f + 3.0f * fill, a);
@@ -349,22 +339,43 @@ static APART void shape(int type, f32 x, f32 y, f32 s, f32 r, f32 fill, f32 a, f
 #undef PY
 }
 
+static SMALL void grain(f32 dirt)
+{
+    int i;
+    uint32_t s = grain_seed;
+    int n = (int)(dirt * dirt * 150.0f);
+    g_mode(G_PAINT);
+    for (i = 0; i < n; i++) {
+        f32 gx = rng_f(&s) * 240.0f, gy = rng_f(&s) * 240.0f;
+        g_disc(gx, gy, 0.8f + rng_f(&s) * 2.0f * dirt, 0.0f);
+    }
+    g_mode(G_MAX);
+    for (i = 0; i < n / 2; i++) {            /* and leaves specks where there was none */
+        f32 gx = rng_f(&s) * 240.0f, gy = rng_f(&s) * 240.0f;
+        g_disc(gx, gy, 0.5f + rng_f(&s) * 0.9f, 0.25f + 0.4f * rng_f(&s));
+    }
+}
+
+#if G1_FORTH
+#include "forth/bonk.inc"
+#else
 static SMALL void bonk_draw(const Vis *vis)
 {
     Shape *sh = g_art.bonk;
     f32 dt = vis->dt, t = vis->t, tune = vis->k[0], decay = vis->k[1], punch = vis->k[2], dirt = vis->k[3];
     f32 scale = 1.28f - 0.56f * tune, glow_k = 1.0f / (0.12f + 0.9f * decay * decay), ring_k = 1.0f / (0.3f + 0.9f * decay);
-    f32 lw = 1.6f + 1.8f * punch;
+    f32 lw = 1.6f + 1.8f * punch, gh = decay * 3.0f, breath = 0.025f * (1.0f - vis->beat) * (1.0f - vis->beat);
     int i, j, algo = vis->algo;
 
     if (vis->fresh) {
         for (i = 0; i < NDRUM; i++) {
+            Shape *s = &sh[i];
             f32 o[4];
             layout(algo, i, t, o);
-            sh[i].x = o[0]; sh[i].y = o[1]; sh[i].sz = o[2]; sh[i].rot = o[3];
-            sh[i].vx = sh[i].vy = sh[i].vs = sh[i].vr = 0.0f;
-            sh[i].e = sh[i].pop = sh[i].popv = sh[i].fall = sh[i].fallv = 0.0f;
-            sh[i].ring = 1.0f;
+            s->x = o[0]; s->y = o[1]; s->sz = o[2]; s->rot = o[3];
+            s->vx = s->vy = s->vs = s->vr = 0.0f;
+            s->e = s->pop = s->popv = s->fall = s->fallv = 0.0f;
+            s->ring = 1.0f;
         }
         for (i = 0; i < NVOICE; i++)
             seen_serial[i] = vis->v[i].serial;
@@ -389,10 +400,10 @@ static SMALL void bonk_draw(const Vis *vis)
     }
 
     for (j = 0; j < NDRUM; j++) {
-        Shape *s;
-        f32 o[4], bob, x, y, sz, a;
         i = ORDER[j];
-        s = &sh[i];
+        Shape *s = &sh[i];
+        f32 o[4], bob, x, y, sz, a, angle, spread = i == OHAT ? 0.3f : 1.0f;
+        int nested = i == OHAT || algo == 5;
         layout(algo, i, t, o);
         spring(&s->x, &s->vx, o[0], 9.0f, dt);
         spring(&s->y, &s->vy, o[1], 9.0f, dt);
@@ -413,29 +424,30 @@ static SMALL void bonk_draw(const Vis *vis)
         bob = sin_turns(t * (0.11f + 0.013f * (f32)i) + (f32)i * 0.31f);
         if (i == OHAT && algo == 0)
             s->rot = o[3] + t * 0.012f;          /* the long arc keeps turning */
+        angle = s->rot + bob * 0.006f;
         x = s->x + jit[i][0] * dirt * 2.2f + (algo == 6 ? s->pop * 26.0f : 0.0f);
         y = s->y + bob * 2.2f + jit[i][1] * dirt * 2.2f + s->fall - (algo == 6 ? s->pop * 22.0f : 0.0f);
-        sz = s->sz * (i == OHAT || algo == 5 ? 0.75f + 0.25f * scale : scale) * (1.0f + s->pop * (i == OHAT || algo == 5 ? 0.25f : 0.8f));
-        sz *= 1.0f + 0.025f * (1.0f - vis->beat) * (1.0f - vis->beat) * (j & 1 ? 1.0f : -1.0f);      /* a breath on the beat */
+        sz = s->sz * (nested ? 0.75f + 0.25f * scale : scale) * (1.0f + s->pop * (nested ? 0.25f : 0.8f));
+        sz *= 1.0f + breath * (j & 1 ? 1.0f : -1.0f);
         a = 0.62f + 0.38f * sat(s->e * 3.0f);
         if (sz < 1.0f)
             sz = 1.0f;
         if (s->ring < 1.0f) {                    /* the ring: the shape's own outline, going out */
             f32 rr = ease_out(s->ring), ra = (1.0f - s->ring) * 0.7f;
-            shape(i, x, y, sz * (1.0f + rr * (0.5f + 1.0f * decay) * (i == OHAT ? 0.3f : 1.0f)), s->rot + bob * 0.006f, 0.0f, ra, 1.3f);
+            shape(i, x, y, sz * (1.0f + rr * (0.5f + 1.0f * decay) * spread), angle, 0.0f, ra, 1.3f);
             if (algo == 6)                       /* ZAP: and a streak behind it */
                 g_line(x - 60.0f * (1.0f - s->ring), y + 52.0f * (1.0f - s->ring), x - 14.0f, y + 12.0f, 1.5f, ra);
         }
         {                                        /* DECAY: every shape trails outlines of itself, more the longer it rings */
-            f32 gh = decay * 3.0f;
+            f32 intensity = 0.7f + 0.6f * sat(s->e * 2.0f), gap = 0.16f + 0.05f * s->e;
             int g;
             for (g = 1; g <= 3; g++) {
-                f32 ga = sat(gh - (f32)(g - 1)) * (0.42f - 0.09f * (f32)g) * (0.7f + 0.6f * sat(s->e * 2.0f));
+                f32 ga = sat(gh - (f32)(g - 1)) * (0.42f - 0.09f * (f32)g) * intensity;
                 if (ga > 0.02f)
-                    shape(i, x, y, sz * (1.0f + (0.16f + 0.05f * s->e) * (f32)g * (i == OHAT ? 0.3f : 1.0f)), s->rot + bob * 0.006f, 0.0f, ga, 1.0f);
+                    shape(i, x, y, sz * (1.0f + gap * (f32)g * spread), angle, 0.0f, ga, 1.0f);
             }
         }
-        shape(i, x, y, sz, s->rot + bob * 0.006f + (i == RIM || i == CRASH ? s->pop * 0.2f : 0.0f), s->e, a, lw);
+        shape(i, x, y, sz, angle + (i == RIM || i == CRASH ? s->pop * 0.2f : 0.0f), s->e, a, lw);
     }
     if (algo == 7)
         g_line(0.0f, 229.0f, 240.0f, 229.0f, 1.5f, 0.45f);
@@ -444,22 +456,11 @@ static SMALL void bonk_draw(const Vis *vis)
         g_line(158.0f, 14.0f, 158.0f, 232.0f, 1.2f, 0.3f);
     }
 
-    if (dirt > 0.02f) {                          /* DIRT: grain eats holes in the print */
-        uint32_t s = grain_seed;
-        int n = (int)(dirt * dirt * 150.0f);
-        g_mode(G_PAINT);
-        for (i = 0; i < n; i++) {
-            f32 gx = rng_f(&s) * 240.0f, gy = rng_f(&s) * 240.0f;
-            g_disc(gx, gy, 0.8f + rng_f(&s) * 2.0f * dirt, 0.0f);
-        }
-        g_mode(G_MAX);
-        for (i = 0; i < n / 2; i++) {            /* and leaves specks where there was none */
-            f32 gx = rng_f(&s) * 240.0f, gy = rng_f(&s) * 240.0f;
-            g_disc(gx, gy, 0.5f + rng_f(&s) * 0.9f, 0.25f + 0.4f * rng_f(&s));
-        }
-    }
+    if (dirt > 0.02f)                            /* DIRT: grain eats holes in the print */
+        grain(dirt);
 }
 
+#endif
 const InstDef inst_bonk = {
     "BONK",
     {255, 255, 255},

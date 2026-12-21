@@ -191,22 +191,57 @@ static APART void eyes(int count, f32 sc, const Vis *vis)
         g_disc(ex, ey, r + 4.0f, 0.0f);
         g_ellipse(ex, ey, r, r * shut, 0.0f, 1.0f);
         if (shut > 0.5f) {
-            f32 pr = r * (0.46f + 0.2f * lev);
-            g_disc(ex + lx * (r - pr - 1.0f), ey + ly * (r - pr - 1.0f), pr, 0.0f);
-            g_disc(ex + lx * (r - pr - 1.0f) - pr * 0.35f, ey + ly * (r - pr - 1.0f) - pr * 0.35f, pr * 0.28f, 1.0f);
+            f32 pr = r * (0.46f + 0.2f * lev), px = ex + lx * (r - pr - 1.0f), py = ey + ly * (r - pr - 1.0f);
+            g_disc(px, py, pr, 0.0f);
+            g_disc(px - pr * 0.35f, py - pr * 0.35f, pr * 0.28f, 1.0f);
         }
         g_mode(G_MAX);
     }
 }
 
-static SMALL void urchin_draw(const Vis *vis)
+static SMALL void radii(const Vis *vis, f32 mt)
 {
     f32 *rad = g_art.urchin.rad;
+    f32 x = vis->k[0] * 4.999f, mlo, mfr, I, A, R0, fz = vis->k[2] * vis->k[2];
+    int i, j;
+    mlo = (f32)((int)x + 1);
+    mfr = smooth01(x - (f32)(int)x);
+    I = 0.07f + vis->k[1] * (0.22f + 0.3f * lev);
+    A = 7.0f + 17.0f * vis->k[1] + 20.0f * lev;
+    R0 = (58.0f + 3.0f * sin_turns(vis->t * 0.31f)) * (1.0f + 0.16f * kick);
+    for (i = 0; i < UN; i++) {
+        f32 th = (f32)i / (f32)UN, p = spine(vis->algo, th, mlo, mfr, I, vis->t), r;
+        if (mt < 1.0f)
+            p = lerpf(spine(vis->algo_prev, th, mlo, mfr, I, vis->t), p, mt);
+        r = R0 + A * p;
+        if (fz > 0.001f)
+            r += fz * (5.0f + 9.0f * lev) * sin_turns(31.0f * th + vis->t * 3.3f) * sin_turns(17.0f * th - vis->t * 2.1f)
+                 + fz * 3.0f * sin_turns(53.0f * th + vis->t * 7.0f);
+        rad[i] = r;
+    }
+    /* the pitch spines stay put on the screen while the body turns under them */
+    for (j = 0; j < 12; j++)
+        if (bump[j] > 0.01f) {
+            f32 cf = fractf((f32)j / 12.0f - 0.25f - rot + 2.0f) * (f32)UN;
+            int c = (int)cf;
+            for (i = -8; i <= 9; i++) {
+                f32 u = 1.0f - absf((f32)(c + i) - cf) / 8.0f;
+                if (u > 0.0f)
+                    rad[((c + i) % UN + UN) % UN] += bump[j] * 34.0f * u * u * u;
+            }
+        }
+}
+
+#if G1_FORTH
+#include "forth/urchin.inc"
+#else
+static SMALL void urchin_draw(const Vis *vis)
+{
     f32 (*cs_tab)[2] = g_art.urchin.cs_tab;
     UrchinEcho *echo = g_art.urchin.echo;
-    f32 dt = vis->dt, x = vis->k[0] * 4.999f, mlo, mfr, I, A, R0, fz = vis->k[2] * vis->k[2], tail = vis->k[3], mt;
-    f32 lvl = 0.0f, tx = 0.0f, ty = 0.0f;
-    int i, j, nest;
+    f32 dt = vis->dt, tail = vis->k[3], mt;
+    f32 lvl = 0.0f, tx, ty;
+    int i, j, nest, hit;
 
     if (vis->fresh) {
         for (i = 0; i < UN; i++) {
@@ -238,8 +273,9 @@ static SMALL void urchin_draw(const Vis *vis)
     lev += (minf(1.0f, vis->level * 3.0f) - lev) * minf(1.0f, dt * 14.0f);
     since += dt;
 
-    if (vis->notes != seen) {                    /* a new note: pop, spin a little, send an echo out */
-        int pc = ((int)(vis->last_pitch + 0.5f) % 12 + 12) % 12, best = 0;
+    hit = vis->notes != seen;
+    if (hit) {                                   /* a new note: pop, spin a little, send an echo out */
+        int best = 0;
         seen = vis->notes;
         since = 0.0f;
         kickv += 2.6f;
@@ -251,15 +287,18 @@ static SMALL void urchin_draw(const Vis *vis)
         echo[best].s = 1.0f;
         echo[best].life = 1.0f;
         echo[best].rot = 0.0f;
-        tx = cos_turns((f32)pc / 12.0f - 0.25f);
-        ty = sin_turns((f32)pc / 12.0f - 0.25f);
-        lookv[0] += tx * 20.0f;
-        lookv[1] += ty * 20.0f;
     }
     if (since < 1.6f) {
         int pc = ((int)(vis->last_pitch + 0.5f) % 12 + 12) % 12;
-        tx = 0.9f * cos_turns((f32)pc / 12.0f - 0.25f);
-        ty = 0.9f * sin_turns((f32)pc / 12.0f - 0.25f);
+        f32 angle = (f32)pc / 12.0f - 0.25f;
+        tx = cos_turns(angle);
+        ty = sin_turns(angle);
+        if (hit) {
+            lookv[0] += tx * 20.0f;
+            lookv[1] += ty * 20.0f;
+        }
+        tx *= 0.9f;
+        ty *= 0.9f;
     } else {
         tx = 0.45f * sin_turns(vis->t * 0.11f);
         ty = 0.3f * sin_turns(vis->t * 0.17f + 0.2f);
@@ -275,45 +314,21 @@ static SMALL void urchin_draw(const Vis *vis)
         blink = 1.4f + 3.0f * rng_f(vis->rng);
 
     /* the outline */
-    mlo = (f32)((int)x + 1);
-    mfr = smooth01(x - (f32)(int)x);
-    I = 0.07f + vis->k[1] * (0.22f + 0.3f * lev);
-    A = 7.0f + 17.0f * vis->k[1] + 20.0f * lev;
-    R0 = (58.0f + 3.0f * sin_turns(vis->t * 0.31f)) * (1.0f + 0.16f * kick);
     mt = smooth01(vis->algo_t);
-    for (i = 0; i < UN; i++) {
-        f32 th = (f32)i / (f32)UN, p = spine(vis->algo, th, mlo, mfr, I, vis->t), r;
-        if (mt < 1.0f)
-            p = lerpf(spine(vis->algo_prev, th, mlo, mfr, I, vis->t), p, mt);
-        r = R0 + A * p;
-        if (fz > 0.001f)
-            r += fz * (5.0f + 9.0f * lev) * sin_turns(31.0f * th + vis->t * 3.3f) * sin_turns(17.0f * th - vis->t * 2.1f)
-                 + fz * 3.0f * sin_turns(53.0f * th + vis->t * 7.0f);
-        rad[i] = r;
-    }
-    /* the pitch spines stay put on the screen while the body turns under them */
-    for (j = 0; j < 12; j++)
-        if (bump[j] > 0.01f) {
-            f32 cf = fractf((f32)j / 12.0f - 0.25f - rot + 2.0f) * (f32)UN;
-            int c = (int)cf;
-            for (i = -8; i <= 9; i++) {
-                f32 u = 1.0f - absf((f32)(c + i) - cf) / 8.0f;
-                if (u > 0.0f)
-                    rad[((c + i) % UN + UN) % UN] += bump[j] * 34.0f * u * u * u;
-            }
-        }
+    radii(vis, mt);
 
     /* echoes travelling out to the bezel and past it */
     for (i = 0; i < NECHO; i++) {
-        if (echo[i].life <= 0.0f)
+        UrchinEcho *e = &echo[i];
+        if (e->life <= 0.0f)
             continue;
-        echo[i].s += dt * (0.55f + 0.5f * echo[i].s);
-        echo[i].rot += dt * 0.03f;
-        echo[i].life -= dt / (0.3f + 2.4f * tail);
-        if (echo[i].s > 3.2f)
-            echo[i].life = 0.0f;
-        if (echo[i].life > 0.0f)
-            outline(echo[i].s, rot - echo[i].rot, 1, 2.0f, 0.75f * echo[i].life * sqrtfx(echo[i].life));
+        e->s += dt * (0.55f + 0.5f * e->s);
+        e->rot += dt * 0.03f;
+        e->life -= dt / (0.3f + 2.4f * tail);
+        if (e->s > 3.2f)
+            e->life = 0.0f;
+        if (e->life > 0.0f)
+            outline(e->s, rot - e->rot, 1, 2.0f, 0.75f * e->life * sqrtfx(e->life));
     }
     /* TAIL: copies nested inside, each a little behind the last */
     nest = (int)(tail * 4.0f) + 1;
@@ -330,6 +345,7 @@ static SMALL void urchin_draw(const Vis *vis)
         eyes(EYES[vis->algo], ease_out(2.0f * mt - 1.0f) * (1.0f + 0.1f * kick), vis);
 }
 
+#endif
 const InstDef inst_urchin = {
     "URCHIN",
     {255, 96, 64},
