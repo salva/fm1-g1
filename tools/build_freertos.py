@@ -10,7 +10,11 @@ import sys
 if {'--web', '--rfm1'}.intersection(sys.argv):
     sys.exit('Use the portable build for web/RFM1; the test port needs Linux ucontext.')
 
-name = 'freertos-host' if '--host' in sys.argv else 'freertos'
+forth = '--forth' in sys.argv
+build_args = [arg for arg in sys.argv[1:] if arg != '--forth']
+name = 'freertos-forth' if forth else 'freertos'
+if '--host' in sys.argv:
+    name += '-host'
 if os.environ.get('FM1B_CPU2') == '0':
     name += '-single'
 published = Path('build') / name
@@ -26,6 +30,19 @@ for source in ('app', 'core', 'base'):
     if dst.exists():
         shutil.rmtree(dst)
     shutil.copytree(source, dst, ignore=shutil.ignore_patterns('build', 'node_modules', '.git', '__pycache__'))
+
+if forth:
+    core = target / 'core'
+    define = '#define G1_FORTH 1\n'
+    internal = core / 'internal.h'
+    internal.write_text(define + internal.read_text())
+    # Standalone sources and any early #if G1_FORTH need the flag before
+    # their first directive, even if they include internal.h later.
+    for source in core.glob('*.c'):
+        text = source.read_text()
+        first = next((line.strip() for line in text.splitlines() if line.lstrip().startswith('#')), '')
+        if first != '#include "internal.h"':
+            source.write_text(define + text)
 
 # Only the staged FM-1 loop needs these hooks. Keep the patch checked against
 # the pinned platform so a platform upgrade cannot quietly bypass a fence.
@@ -47,7 +64,7 @@ config.write_text(text.replace(original, '''o2 = ["../core/*.c", "rtos/kernel/ta
 include = ["rtos", "rtos/kernel/include"]
 device_include = ["rtos/freestanding"]
 asm = ["../base/ble/shim/ctx.S"]'''))
-result = subprocess.run([sys.executable, str(base / 'tools/build.py'), str(app), *sys.argv[1:]])
+result = subprocess.run([sys.executable, str(base / 'tools/build.py'), str(app), *build_args])
 if result.returncode:
     sys.exit(result.returncode)
 
