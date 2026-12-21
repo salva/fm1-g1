@@ -35,6 +35,15 @@ int main(void)
     assert(count == 3 && points[2] == 3 && points[3] == 2);
     art_join((ArtPoint){0,0}, (ArtPoint){1,0}, (ArtPoint){6,0}, 1, 1);
     assert(count == 2 && points[2] == 6);
+    const f32 string[] = {2,3, 10,7, 18,3, 26,7};
+    calls = 0;
+    art_spline(string, 1, 1, 1);
+    assert(!calls);
+    art_spline(string, 2, 1, 1);
+    assert(calls == 1 && count == 2 && !memcmp(points, string, 4*sizeof(f32)));
+    art_spline(string, 4, 1, 1);
+    assert(calls == 3 && points[0] == 14 && points[1] == 5);
+    assert(points[2*count-2] == 26 && points[2*count-1] == 7);
     calls = 0;
     const int8_t tri[] = {2,1, -2,3, 1,4,0, 1,0,-1};
     const int8_t arch[] = {1,0, 0,0, 3,0,16, 16,16, 16,0};

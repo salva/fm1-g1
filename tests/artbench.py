@@ -85,8 +85,9 @@ def compare(exes, expected, selection, allow_art=False, captures=None):
     counts = {}
     worst = {}
     print(f"Comparing {exes[0].name} vs {exes[1].name}", flush=True)
-    with subprocess.Popen([exes[0], "trace", *selection], stdout=subprocess.PIPE) as ref, \
-         subprocess.Popen([exes[1], "trace", *selection], stdout=subprocess.PIPE) as test:
+    mode = "original-art" if allow_art else "trace"
+    with subprocess.Popen([exes[0], mode, *selection], stdout=subprocess.PIPE) as ref, \
+         subprocess.Popen([exes[1], mode, *selection], stdout=subprocess.PIPE) as test:
         streams = ref.stdout, test.stdout
         while True:
             a, b = (s.readline(256) for s in streams)
@@ -127,8 +128,9 @@ def compare(exes, expected, selection, allow_art=False, captures=None):
     for (_, metric), (value, where) in worst.items():
         print(f"Worst {metric}: {value:.4%} ({where})")
     scope = " (artwork bounded as above)" if worst else ""
+    state = "g_art except LAVA field scratch" if allow_art and ("LAVA", 0) in expected else "full g_art"
     print(f"PASS: {len(expected)} starts × {next(iter(expected.values()))} frames; "
-          f"packed pixels and visible RGB565 exact{scope}; all palettes, RNG, full g_art and EV_CUE exact")
+          f"packed pixels and visible RGB565 exact{scope}; all palettes, RNG, {state} and EV_CUE exact")
 
 
 def measure(exe, expected, selection):

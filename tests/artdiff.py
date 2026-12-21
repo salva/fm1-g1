@@ -4,7 +4,8 @@ import sys
 
 
 # QUAKE can cover the whole screen with closely spaced contour lines.
-LIMITS = {"BARD": (0.006, 0.0015), "LAVA": (0.15, 0.03), "TIDE": (0.10, 0.03)}
+LIMITS = {"BARD": (0.006, 0.0015), "LAVA": (0.15, 0.03), "TIDE": (0.10, 0.03),
+          "TWANG": (0.04, 0.01)}
 
 
 def art_error(name, where, changed, error, count):
@@ -30,6 +31,7 @@ def panel(original, scheduled):
         "BARD": (0x20e2, 0x3983, 0x4a05, 0x6286, 0x7307, 0x8368, 0x9be9, 0xac6a, 0xbccb, 0xcd4c, 0xddad, 0xee2e),
         "LAVA": (0x2063, 0x3885, 0x50c7, 0x68e8, 0x792a, 0x894b, 0xa16d, 0xb1af, 0xc1d0, 0xd9f2, 0xea33, 0xfa54),
         "TIDE": (0x1104, 0x21a7, 0x2a2a, 0x32ad, 0x432f, 0x4bb1, 0x5434, 0x5cb6, 0x6538, 0x6dbb, 0x763d, 0x869f),
+        "TWANG": (0x20e1, 0x3982, 0x5202, 0x6a83, 0x7b04, 0x8b64, 0xa3e5, 0xb445, 0xc4c6, 0xdd46, 0xeda7, 0xfe07),
     }[name]
     index = {rgb565(c): i for i, c in enumerate(palette)}
     with Image.open(original) as a, Image.open(scheduled) as b:

@@ -277,31 +277,35 @@ static void sky(int algo, f32 a, const Vis *vis, f32 mx, f32 my, f32 H)
     }
 }
 
-static SMALL void wave_stroke(const f32 *xy, int n, f32 w, f32 a)
+/* Retain the full grid for the whirlpool and short distant waves.
+ * The row coordinate is constant, so knob motion cannot flip density. */
+static inline int wave_count(f32 u, f32 ab)
 {
 #if G1_ART_PATHS
-    ArtPoint prev = {xy[0], xy[1]};
-    for (int i = 1; i < n-1; i++) {
-        ArtPoint knot = {xy[2*i], xy[2*i+1]};
-        ArtPoint next = {xy[2*i+2], xy[2*i+3]};
-        if (i < n-2) {
-            next.x = (knot.x + next.x)*0.5f;
-            next.y = (knot.y + next.y)*0.5f;
-        }
-        art_join(prev, knot, next, w, a);
-        prev = next;
-    }
+    if (ab <= 0.0f && u >= 0.25f) return 37;
+#else
+    (void)u; (void)ab;
+#endif
+    return NPT;
+}
+
+static inline void wave_stroke(const f32 *xy, int n, f32 w, f32 a)
+{
+#if G1_ART_PATHS
+    art_spline(xy, n, w, a);
 #else
     g_poly(xy, n, 0, w, a);
 #endif
 }
 
-static SMALL void wave_path(f32 *xy, f32 u, f32 y0, f32 amp, f32 dir, f32 surge, f32 drift, f32 ab)
+static SMALL int wave_path(f32 *xy, f32 u, f32 y0, f32 amp, f32 dir, f32 surge, f32 drift, f32 ab)
 {
     int i, j;
     f32 wl = 1.0f / (46.0f + 70.0f * u), heave = 5.0f * surge * u * sin_turns(sea_ph[0] * 0.5f + u * 0.2f);
-    for (j = 0; j < NPT; j++) {
-        f32 x = -9.0f + (f32)j * 6.0f, y;
+    int count = wave_count(u, ab);
+    f32 step = 258.0f / (f32)(count - 1);
+    for (j = 0; j < count; j++) {
+        f32 x = -9.0f + (f32)j * step, y;
         y = amp * (sin_turns(x * wl + dir * sea_ph[0] + u * 1.7f) + 0.5f * sin_turns(x * wl * 1.9f - dir * sea_ph[1] + u * 0.6f));
         if (drift > 0.01f)
             y += amp * drift * (0.45f * sin_turns(x * wl * 2.7f + sea_ph[2] * 3.0f + u * 2.0f) + 0.3f * sin_turns(x * wl * 4.1f - sea_ph[1] * 4.0f + u));
@@ -319,7 +323,7 @@ static SMALL void wave_path(f32 *xy, f32 u, f32 y0, f32 amp, f32 dir, f32 surge,
     if (ab > 0.0f && y0 > hole_ey - 70.0f) { /* ABYSS: the line is bent round the hole, with a point more between two where the bend is tight */
         f32 *wxy = g_art.tide.wxy;
         int n = 0;
-        for (j = 0; j < NPT; j++) {
+        for (j = 0; j < count; j++) {
             f32 nx = (xy[2 * j] - 120.0f) * (1.0f / 112.0f), ny = (xy[2 * j + 1] - hole_ey) * (1.0f / 60.0f);
             if (j && nx * nx + ny * ny < 0.5f) {
                 wxy[2 * n] = 0.5f * (xy[2 * j] + xy[2 * j - 2]);
@@ -334,16 +338,17 @@ static SMALL void wave_path(f32 *xy, f32 u, f32 y0, f32 amp, f32 dir, f32 surge,
         }
         wave_stroke(wxy, n, 1.3f + 2.0f * u, 0.3f + 0.7f * u);
     } else
-        wave_stroke(xy, NPT, 1.3f + 2.0f * u, 0.3f + 0.7f * u);
+        wave_stroke(xy, count, 1.3f + 2.0f * u, 0.3f + 0.7f * u);
+    return count;
 }
 
-static SMALL void glints(const f32 *xy, int k, f32 u, f32 dir, f32 t, f32 cx, f32 half, f32 gl)
+static SMALL void glints(const f32 *xy, int k, f32 u, f32 dir, f32 t, f32 cx, f32 half, f32 gl, int count)
 {
     f32 px = 0.0f, py = 0.0f, pa = 0.0f, x;
     f32 r1 = 0.022f + 0.003f * (f32)k, r2 = 0.057f - 0.002f * (f32)k, lw2 = 2.9f + 3.3f * u;
     for (x = cx - half; x <= cx + half + 0.5f; x += 2.5f) {
-        f32 fx = (x + 9.0f) * (1.0f / 6.0f), d = (x - cx) / half, yy, m, ga;
-        int j0 = iclamp((int)fx, 0, NPT - 2);
+        f32 fx = (x + 9.0f) * ((f32)(count-1) / 258.0f), d = (x - cx) / half, yy, m, ga;
+        int j0 = iclamp((int)fx, 0, count - 2);
         yy = lerpf(xy[2 * j0 + 1], xy[2 * j0 + 3], sat(fx - (f32)j0));
         m = sin_turns(x * r1 + t * 0.21f * dir + (f32)k * 0.37f) + sin_turns(x * r2 - t * 0.34f * dir + (f32)k * 0.61f);
         m = smooth01(m * 0.9f + 0.25f);
@@ -438,14 +443,14 @@ static void tide_draw(const Vis *vis)
     for (k = 0; k < NLINE; k++) {
         f32 u = (f32)k / (f32)(NLINE - 1), y0 = H + 5.0f + u * sqrtfx(u) * (236.0f - H), amp = (1.0f + 7.0f * u) * big, xy[2 * NPT];
         f32 dir = (k & 1) ? 1.0f : -1.0f;
-        wave_path(xy, u, y0, amp, dir, surge, drift, ab);
+        int count = wave_path(xy, u, y0, amp, dir, surge, drift, ab);
         /* the light on the water: under the moon the swell itself lights up. The lit stretch of
          * each wave is broken into glints by two slow ripples crossing, so the path shivers
          * instead of blinking, and it widens towards you. */
         if (vis->algo != 3 && vis->algo != 4 && vis->algo != 6 && vis->algo != 7 && my < H - 4.0f) {
             f32 half = (4.0f + 34.0f * u * (0.55f + 0.45f * u)) * (0.6f + 0.8f * glow), gl = (0.35f + 0.65f * glow) * mt;
             f32 cx = mx + 4.0f * u * sin_turns(t * 0.13f + (f32)k * 0.29f);
-            glints(xy, k, u, dir, t, cx, half, gl);
+            glints(xy, k, u, dir, t, cx, half, gl, count);
             if (k == 0)                          /* where the path meets the horizon it is one bright seam */
                 g_line(mx - 3.0f - 5.0f * glow, H + 2.0f, mx + 3.0f + 5.0f * glow, H + 2.0f, 1.4f, gl * 0.9f);
         }

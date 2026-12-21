@@ -20,6 +20,27 @@ SMALL void art_join(ArtPoint a, ArtPoint knot, ArtPoint b, f32 width, f32 ink)
     }
 }
 
+/* Open chain with fixed endpoints (wave edges and string anchors). */
+SMALL void art_spline(const f32 *xy, int n, f32 w, f32 a)
+{
+    if (n < 2) return;
+    if (n == 2) {
+        g_line(xy[0], xy[1], xy[2], xy[3], w, a);
+        return;
+    }
+    ArtPoint prev = {xy[0], xy[1]};
+    for (int i = 1; i < n-1; i++) {
+        ArtPoint knot = {xy[2*i], xy[2*i+1]};
+        ArtPoint next = {xy[2*i+2], xy[2*i+3]};
+        if (i < n-2) {
+            next.x = (knot.x + next.x)*0.5f;
+            next.y = (knot.y + next.y)*0.5f;
+        }
+        art_join(prev, knot, next, w, a);
+        prev = next;
+    }
+}
+
 SMALL void art_path(const int8_t *path, f32 x, f32 y, f32 ux, f32 uy, f32 vx, f32 vy, f32 width, f32 ink)
 {
     /* Main-loop scratch. Cubics share endpoints: each pending right half costs three pairs. */

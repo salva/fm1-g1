@@ -131,7 +131,7 @@ static void emit(const void *p, size_t n)
     if (fwrite(p, 1, n, stdout) != n) exit(1);
 }
 
-static int trace(const InstDef *in, int a, int f)
+static int trace(const InstDef *in, int a, int f, int original_art)
 {
     const uint8_t *pixels = h1_panel();
     const uint16_t *pal = h1_panel_palette();
@@ -151,6 +151,11 @@ static int trace(const InstDef *in, int a, int f)
      * active type's padding, never the live workspace or its history. */
     Art art;
     memcpy(&art, &g_art, sizeof art);
+    /* Different sampling grids cannot share a field image. Compare the
+     * full scratch grid in the same-geometry native vs VM pass, and the
+     * blobs and all other state in both passes. */
+    if (original_art && in == &inst_lava)
+        memset(art.lava.field, 0, sizeof art.lava.field);
 #define PAD(array, type, last, end) do { \
     size_t begin = offsetof(type, last) + sizeof(array[0].last); \
     for (int i = 0; i < ART_COUNT(array); i++) \
@@ -185,7 +190,9 @@ static int instrument_cue(const InstDef *in)
 
 int main(int argc, char **argv)
 {
-    if ((argc != 2 && argc != 3) || (strcmp(argv[1], "time") && strcmp(argv[1], "trace"))) return 2;
+    if (argc != 2 && argc != 3) return 2;
+    int original_art = !strcmp(argv[1], "original-art");
+    if (!original_art && strcmp(argv[1], "time") && strcmp(argv[1], "trace")) return 2;
     int timing = !strcmp(argv[1], "time");
     h1_init(44100);
     for (int i = 0; i < NINST; i++) {
@@ -235,7 +242,7 @@ int main(int argc, char **argv)
                 v.enter += v.dt;
                 h1_present(blit);
                 if (g_previous != frame || h1_present_left()) return 2;
-                if (!timing) visible += trace(in, a, f);
+                if (!timing) visible += trace(in, a, f, original_art);
             }
             if (!timing && !visible) {
                 fprintf(stderr, "%s start=%d: entire score blank\n", in->name, a);

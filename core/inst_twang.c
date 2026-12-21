@@ -11,6 +11,7 @@
 #include "dsp.h"
 #include "smp.h"
 #include "str.h"
+#include "artpath.h"
 
 /* ---- sound ------------------------------------------------------------------------------
  * Seven of the eight are the string of str.h, fed with the first moments of a recorded pluck (smp.h): the
@@ -246,19 +247,43 @@ static SMALL void string_path(const Vis *vis, int i, const f32 *c, f32 nx, f32 n
     f32 x0 = e[0], y0 = e[1], amp = g_art.twang[i].amp, xy[2 * (NSEG + 1)];
     f32 dx = e[2] - x0, dy = e[3] - y0;
     f32 buzz = vis->k[3], zz = buzz * 9.0f, bzone = 0.16f + 0.4f * buzz;
-    int j, n;
-    for (j = 0; j <= NSEG; j++) {
+    int j, n, count = 0, stride = 1;
+#if G1_ART_PATHS
+    /* Keep every tooth of the bridge rattle. The rest of the string
+     * needs only alternate samples, or just its anchor when still. */
+    int bridge = zz > 0.05f ? imin((int)(bzone * NSEG) + 1, NSEG) : 0;
+    f32 phase[5];
+    if (amp > 0.01f)
+        for (n = 0; n < 5; n++)
+            phase[n] = cos_turns((f32)(n + 1) * motion[i].ph);
+#endif
+    for (j = 0; j <= NSEG; j += stride) {
         f32 u = (f32)j / (f32)NSEG, d = 0.0f;
         if (amp > 0.01f)
             for (n = 0; n < 5; n++)
+#if G1_ART_PATHS
+                d += c[n] * sin_turns((f32)(n + 1) * u * 0.5f) * phase[n];
+#else
                 d += c[n] * sin_turns((f32)(n + 1) * u * 0.5f) * cos_turns((f32)(n + 1) * motion[i].ph);
+#endif
         d *= A;
         if (u < bzone && zz > 0.05f)         /* BUZZ: the bridge end rattles, further along the harder it buzzes */
             d += ((j & 1) ? zz : -zz) * (1.0f - u / bzone) * (0.55f + 1.6f * amp + 0.45f * sin_turns(vis->t * 9.0f + (f32)i * 0.3f));
-        xy[2 * j] = x0 + dx * u * live + nx * d;
-        xy[2 * j + 1] = y0 + dy * u * live + ny * d;
+        xy[2 * count] = x0 + dx * u * live + nx * d;
+        xy[2 * count + 1] = y0 + dy * u * live + ny * d;
+        count++;
+#if G1_ART_PATHS
+        if (j >= bridge && j < NSEG)
+            stride = amp <= 0.01f ? NSEG - j : imin(2, NSEG - j);
+#endif
     }
-    g_poly(xy, NSEG + 1, 0, (vis->algo == 6 ? wline * 1.5f : wline), 0.5f + 0.5f * sat(amp * 4.0f));
+    f32 w = vis->algo == 6 ? wline * 1.5f : wline, ink = 0.5f + 0.5f * sat(amp * 4.0f);
+#if G1_ART_PATHS
+    if (bridge) g_poly(xy, bridge+1, 0, w, ink);
+    art_spline(xy + 2*bridge, count-bridge, w, ink);
+#else
+    g_poly(xy, count, 0, w, ink);
+#endif
 }
 
 #if G1_FORTH

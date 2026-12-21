@@ -114,8 +114,7 @@ static void lava_render(Voice *v, const Blk *b, f32 *out, int n)
 }
 
 /* ---- picture ---------------------------------------------------------------------------- */
-#define CELL 6
-#define GN (240 / CELL + 1)
+#define GN 41
 #define NRES 4
 #define NBLOB (NVOICE + NRES + 1)
 _Static_assert(ART_COUNT(g_art.lava.field) == GN * GN && ART_COUNT(g_art.lava.bl) == NBLOB, "lava workspace");
@@ -143,10 +142,10 @@ static inline f32 nearness(int algo, f32 dx, f32 dy, f32 ir)
 
 /* how far along a cell's edge, in pixels, the level is crossed, from the corner worth a to the one worth b
  * (an edge it does not cross, with both corners the same, is never drawn: any number will do, but a real one) */
-static f32 cross(f32 a, f32 b)
+static f32 cross(f32 a, f32 b, f32 cell)
 {
     f32 d = a - b;
-    return d != 0.0f ? (f32)CELL * a / d : 0.0f;
+    return d != 0.0f ? cell * a / d : 0.0f;
 }
 
 #if G1_ART_PATHS
@@ -155,14 +154,14 @@ static f32 cross(f32 a, f32 b)
  * in the previous cell. Keep a snapshot for two-segment saddle cells. */
 _Static_assert(GN <= 64, "contour scratch");
 static SMALL void contour_span(int p, int q, const f32 *x, const f32 *y,
-                               const ArtPoint *incoming, int i, int j, f32 w, f32 a)
+                               const ArtPoint *incoming, int i, int j, int cells, f32 w, f32 a)
 {
     ArtPoint mid = {(x[p]+x[q])*0.5f, (y[p]+y[q])*0.5f};
     for (int k = 0; k < 2; k++) {
         int edge = k ? q : p;
         ArtPoint at = {x[edge], y[edge]};
-        if ((edge == 0 && !j) || (edge == 1 && i == GN-2) ||
-            (edge == 2 && j == GN-2) || (edge == 3 && !i))
+        if ((edge == 0 && !j) || (edge == 1 && i == cells-1) ||
+            (edge == 2 && j == cells-1) || (edge == 3 && !i))
             g_line(at.x, at.y, mid.x, mid.y, w, a);
         else if (edge == 0 || edge == 3)
             art_join(incoming[edge == 3], at, mid, w, a);
@@ -172,26 +171,27 @@ static SMALL void contour_span(int p, int q, const f32 *x, const f32 *y,
 }
 #endif
 
-static void contour(f32 level, f32 w, f32 a)
+static void contour(f32 level, f32 w, f32 a, int cells)
 {
     f32 *field = g_art.lava.field;
+    f32 cell = 240.0f / (f32)cells;
     int i, j;
-    for (j = 0; j < GN - 1; j++) {
+    for (j = 0; j < cells; j++) {
         const f32 *r0 = &field[j * GN], *r1 = r0 + GN;
-        for (i = 0; i < GN - 1; i++) {
+        for (i = 0; i < cells; i++) {
             f32 fa = r0[i] - level, fb = r0[i + 1] - level, fc = r1[i + 1] - level, fd = r1[i] - level;
             int m = (fa > 0.0f) | ((fb > 0.0f) << 1) | ((fc > 0.0f) << 2) | ((fd > 0.0f) << 3);
-            f32 x0 = (f32)(i * CELL), y0 = (f32)(j * CELL), ex[4], ey[4];
+            f32 x0 = (f32)i * cell, y0 = (f32)j * cell, ex[4], ey[4];
             if (m == 0 || m == 15)
                 continue;
             /* where the line crosses each edge: top, right, bottom, left */
-            if ((fa > 0) != (fb > 0)) { ex[0] = x0 + cross(fa, fb); ey[0] = y0; }
-            if ((fb > 0) != (fc > 0)) { ex[1] = x0 + (f32)CELL; ey[1] = y0 + cross(fb, fc); }
-            if ((fd > 0) != (fc > 0)) { ex[2] = x0 + cross(fd, fc); ey[2] = y0 + (f32)CELL; }
-            if ((fa > 0) != (fd > 0)) { ex[3] = x0; ey[3] = y0 + cross(fa, fd); }
+            if ((fa > 0) != (fb > 0)) { ex[0] = x0 + cross(fa, fb, cell); ey[0] = y0; }
+            if ((fb > 0) != (fc > 0)) { ex[1] = x0 + cell; ey[1] = y0 + cross(fb, fc, cell); }
+            if ((fd > 0) != (fc > 0)) { ex[2] = x0 + cross(fd, fc, cell); ey[2] = y0 + cell; }
+            if ((fa > 0) != (fd > 0)) { ex[3] = x0; ey[3] = y0 + cross(fa, fd, cell); }
 #if G1_ART_PATHS
             ArtPoint incoming[2] = {art_scratch.points[i], art_scratch.points[GN-1]};
-#define SEG(p, q) contour_span(p, q, ex, ey, incoming, i, j, w, a)
+#define SEG(p, q) contour_span(p, q, ex, ey, incoming, i, j, cells, w, a)
 #else
 #define SEG(p, q) g_line(ex[p], ey[p], ex[q], ey[q], w, a)
 #endif
@@ -210,7 +210,7 @@ static void contour(f32 level, f32 w, f32 a)
     }
 }
 
-static SMALL void lava_field(int algo, f32 pool, f32 strata, f32 swirl, f32 heat)
+static SMALL void lava_field(int algo, f32 pool, f32 strata, f32 swirl, f32 heat, int cells)
 {
     f32 *field = g_art.lava.field;
     const LavaBlob *bl = g_art.lava.bl;
@@ -224,11 +224,12 @@ static SMALL void lava_field(int algo, f32 pool, f32 strata, f32 swirl, f32 heat
         }
 
     /* the field */
-    for (j = 0; j < GN; j++) {
-        f32 y = (f32)(j * CELL), py = pool * smooth01((y - 196.0f) * (1.0f / 40.0f)), shear = (lean_s - 0.0f) * (y - 150.0f) * 0.55f;
+    f32 cell = 240.0f / (f32)cells;
+    for (j = 0; j <= cells; j++) {
+        f32 y = (f32)j * cell, py = pool * smooth01((y - 196.0f) * (1.0f / 40.0f)), shear = (lean_s - 0.0f) * (y - 150.0f) * 0.55f;
         f32 *row = &field[j * GN];
-        for (i = 0; i < GN; i++) {
-            f32 x = (f32)(i * CELL) - shear, yy = y, fsum = py;
+        for (i = 0; i <= cells; i++) {
+            f32 x = (f32)i * cell - shear, yy = y, fsum = py;
             if (swirl > 0.0f) {                  /* HOOVER: the lamp drawn down a drain, more the nearer the middle */
                 f32 cx = x - 120.0f, cy = y - 126.0f, an = swirl * 46.0f / (sqrtfx(cx * cx + cy * cy) + 26.0f);
                 f32 c = tsin(an + 0.25f), sn = tsin(an);
@@ -323,7 +324,13 @@ static void lava_draw(const Vis *vis)
         pool = 0.0f;
     }
 
-    lava_field(algo, pool, strata, swirl, heat);
+    /* MOLTEN tolerates a wider grid; keep ACID's thin drips intact.
+     * Switch at the existing dimmed algorithm transition, never on a knob. */
+    int cells = GN - 1;
+#if G1_ART_PATHS
+    if (algo == 0) cells = 36;
+#endif
+    lava_field(algo, pool, strata, swirl, heat, cells);
 
     /* FOLD many contour lines, each higher one brighter */
     for (i = 0; i < 8; i++) {
@@ -334,9 +341,9 @@ static void lava_draw(const Vis *vis)
             level = 0.6f + (f32)i * (6.0f / nlev) * 0.86f;
         else
             level = 0.5f * exp2fx((f32)i * 0.52f);
-        contour(level, 1.3f + 0.9f * u, (0.62f + 0.38f * u) * a * dim);
+        contour(level, 1.3f + 0.9f * u, (0.62f + 0.38f * u) * a * dim, cells);
         if (strata > 0.0f && nlev < 8.0f)        /* (the layers fill the screen however few there are) */
-            contour(level + 3.0f / nlev, 1.2f, 0.4f * a * dim);
+            contour(level + 3.0f / nlev, 1.2f, 0.4f * a * dim, cells);
     }
     /* an ember at the heart of every note */
     for (i = 0; i < NVOICE; i++)
