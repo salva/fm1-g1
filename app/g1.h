@@ -70,7 +70,7 @@ static int g1_request(const uint8_t *p, uint32_t n)
     } else if (op == 'B') {
         if (g1.token) {
             g1_reply(p, g1.token == token && !g1.next ? 0 : 1, 0, 0);
-        } else if (work_busy() || ex.usb || keys_was || btn_was ||
+        } else if (work_busy() || ex.usb || keys_was || btn_was || !backup_quiet() ||
                    plat_ms()-g1_activity < 2000u || !h1_loop_quiet() ||
                    h1_voices_active() || h1_loop_dirty() || h1_state_dirty()) {
             g1_reply(p, 1, 0, 0);
@@ -133,6 +133,7 @@ static int comms_exclusive(void)
         (void)app_sysex(p, n);
         ota_frame_done();
     }
+    discard_midi(); /* entered with a token, even if dispatch just ended it */
     if (!g1_live())
         h1_toast("G1");
     return 1;
@@ -143,6 +144,8 @@ static int comms_exclusive(void)
  * The simulator supplies subsequent requests between calls. */
 static int g1_hold(void)
 {
+    if (g1.token)
+        discard_midi(); /* first pass on device; each held simulator pass */
     if (!g1_live())
         return 0;
 #ifndef PLAT_HOST

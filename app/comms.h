@@ -8,16 +8,37 @@
  *   'D'  the chunk's number (two 7-bit bytes, low first), then up to EX_CHUNK bytes of the blob
  *   'E'  the CRC-32 of the blob as sent (4 bytes), the end
  *   'X'  given up: the loop changed while it went (a take)
- * One packet per worker slice (per display frame on bare builds), never wait on the USB ring. */
+ * The USB ring has priority over notes: leave gaps between packets for musical traffic. */
 #define EX_CHUNK 196u                            /* 28 groups of 7: 224 bytes on the wire */
+#define EX_GAP_MS 6u
 static struct { uint32_t usb, progress; } ex;     /* zero session: no export owns the link */
 struct LoopExport {
     const uint8_t *p;
-    uint32_t n, at, gen, crc;
+    uint32_t n, at, crc;
+#ifndef G1_FREERTOS
+    uint32_t gen;
+#endif
     uint16_t chunk;
     uint8_t header[H1_META_N + 4];
 };
 static uint8_t ex_frame[8 + EX_CHUNK + EX_CHUNK / 7u + 2u];
+
+#ifdef G1_FREERTOS
+/* Only one export at a time; the snapshot outlives every wait on the worker
+ * stack. Latest status wins until Control next services the display. */
+static uint8_t ex_snapshot[H1_LOOP_MAX] __attribute__((aligned(4)));
+static const char *comms_notice;
+static void ex_toast(const char *text) { comms_notice = text; }
+static void comms_feedback(void)
+{
+    if (comms_notice) {
+        h1_toast(comms_notice);
+        comms_notice = 0;
+    }
+}
+#else
+static void ex_toast(const char *text) { h1_toast(text); }
+#endif
 
 static uint32_t ex_pack(uint8_t *d, const uint8_t *s, uint32_t n)   /* 7 bytes -> 8 */
 {
@@ -44,7 +65,7 @@ static int ex_send(uint8_t kind, const uint8_t *pre, uint32_t npre, const uint8_
     ex_frame[o++] = 0xF7;
     if (plat_usb_session() != ex.usb || plat_sysex_send(ex_frame, o) != 0) {
         ex.usb = 0;
-        h1_toast("LOOP NOT SENT");
+        ex_toast("LOOP NOT SENT");
         return 0;
     }
     ex.progress = plat_ms();
@@ -57,7 +78,7 @@ static void ex_expire(void)
 {
     if (ex.usb && (plat_usb_session() != ex.usb || plat_ms() - ex.progress > 5000u)) {
         ex.usb = 0;
-        h1_toast("LOOP NOT SENT");
+        ex_toast("LOOP NOT SENT");
     }
 }
 
@@ -74,33 +95,45 @@ static enum CommResult comm_dispatch(const uint8_t *p, uint32_t n)
     if (!ex.usb)
         return COMM_HANDLED;
     ex.progress = plat_ms();
-    h1_toast("SENDING LOOP");
+    ex_toast("SENDING LOOP");
     return COMM_EXPORT;
 }
 
-static void ex_begin(struct LoopExport *loop)
+static int ex_begin(struct LoopExport *loop)
 {
+#ifdef G1_FREERTOS
+    if (export_copy(ex_snapshot, &loop->n, loop->header) || loop->n > sizeof ex_snapshot) {
+        ex.usb = 0;
+        ex_toast("LOOP NOT SENT");
+        return 0;
+    }
+    loop->p = ex_snapshot;
+#else
     loop->gen = h1_loop_gen();
     loop->p = (const uint8_t *)h1_loop_export(&loop->n, loop->header);
+#endif
     wr32(loop->header + H1_META_N, loop->n);
     loop->at = loop->chunk = 0;
     loop->crc = 0xFFFFFFFFu;
+    return 1;
 }
 
+#ifndef G1_FREERTOS
 static int ex_unchanged(const struct LoopExport *loop)
 {
     if (h1_loop_gen() == loop->gen)
         return 1;
     if (ex_send('X', 0, 0, 0, 0))
-        h1_toast("LOOP CHANGED");
+        ex_toast("LOOP CHANGED");
     ex.usb = 0;
     return 0;
 }
+#endif
 
-static int ex_ready(const struct LoopExport *loop)
+static int ex_ready(void)
 {
     ex_expire();
-    return ex.usb && plat_sysex_room() >= sizeof ex_frame && ex_unchanged(loop);
+    return ex.usb && plat_ms() - ex.progress >= EX_GAP_MS && plat_sysex_room() >= sizeof ex_frame;
 }
 
 static void ex_header(const struct LoopExport *loop)
@@ -116,11 +149,18 @@ static void ex_data(struct LoopExport *loop)
         k = EX_CHUNK;
     no[0] = (uint8_t)(loop->chunk & 0x7Fu);
     no[1] = (uint8_t)(loop->chunk >> 7 & 0x7Fu);
-    /* Audio may edit the live blob. Pack and checksum the same bytes. */
-    for (i = 0; i < k; i++)
-        b[i] = loop->p[loop->at + i];
+    /* Bit 7 of each event's on byte is transient playback state. Normalize
+     * only the wire copy, using absolute offsets across unaligned chunks. */
+    for (i = 0; i < k; i++) {
+        uint32_t at = loop->at + i;
+        b[i] = loop->p[at];
+        if (at >= 15u && (at & 7u) == 7u)
+            b[i] &= 0x7Fu;
+    }
+#ifndef G1_FREERTOS
     if (!ex_unchanged(loop))
         return;
+#endif
     loop->crc = crc32_run(loop->crc, b, k);
     loop->at += k;
     loop->chunk++;
@@ -132,7 +172,7 @@ static void ex_end(const struct LoopExport *loop)
     uint8_t b[4];
     wr32(b, ~loop->crc);
     if (ex_send('E', 0, 0, b, 4))
-        h1_toast("LOOP SENT");
+        ex_toast("LOOP SENT");
     ex.usb = 0;
 }
 
@@ -158,13 +198,13 @@ static int comm_receive(void)
     return result == COMM_EXPORT;
 }
 
-static int ex_wait(const struct LoopExport *loop)
+static int ex_wait(void)
 {
     while (ex.usb) {
         g1_wait(1);
         if (comm_receive())
             return 0; /* restart: unwind this snapshot before taking another */
-        if (plat_ms() != ex.progress && ex_ready(loop))
+        if (ex_ready())
             return 1;
     }
     return 0;
@@ -173,16 +213,15 @@ static int ex_wait(const struct LoopExport *loop)
 static void ex_export(void)
 {
     struct LoopExport loop;
-    ex_begin(&loop);
-    if (!ex_wait(&loop))
+    if (!ex_begin(&loop) || !ex_wait())
         return;
     ex_header(&loop);
     while (loop.at < loop.n) {
-        if (!ex_wait(&loop))
+        if (!ex_wait())
             return;
         ex_data(&loop);
     }
-    if (ex_wait(&loop))
+    if (ex_wait())
         ex_end(&loop);
 }
 
@@ -197,7 +236,7 @@ void g1_comms_task(void *arg)
     }
 }
 
-int app_sysex(const uint8_t *p, uint32_t n)
+static int comm_submit(const uint8_t *p, uint32_t n)
 {
     if (!p)
         return 0;
@@ -214,25 +253,26 @@ static void comms_cancel(void)
 {
     /* Control owns the CPU here; the worker never retains a partial packet. */
     ex.usb = 0;
+    if (g1.token)
+        discard_midi();
     g1.token = 0;
+    comms_notice = 0;
 }
 #else
 static struct LoopExport bare_loop;
 static int header_pending;
 
-int app_sysex(const uint8_t *p, uint32_t n)
+static int comm_submit(const uint8_t *p, uint32_t n)
 {
     enum CommResult result = comm_dispatch(p, n);
-    if (result == COMM_EXPORT) {
-        ex_begin(&bare_loop);
-        header_pending = 1;
-    }
+    if (result == COMM_EXPORT)
+        header_pending = ex_begin(&bare_loop);
     return result != COMM_OTHER;
 }
 
 static void ex_step(void)
 {
-    if (!ex_ready(&bare_loop))
+    if (!ex_ready() || !ex_unchanged(&bare_loop))
         return;
     if (header_pending) {
         header_pending = 0;
@@ -244,11 +284,27 @@ static void ex_step(void)
 }
 #endif
 
+int app_sysex(const uint8_t *p, uint32_t n)
+{
+#ifdef PLAT_HOST
+    /* Scripts dispatch outside the device pump. END/ABORT can remove the
+     * token before the next g1_hold(), so do the final drain here in Control. */
+    int held = g1.token != 0;
+    int claimed = comm_submit(p, n);
+    if (held && !g1.token)
+        discard_midi();
+    return claimed;
+#else
+    return comm_submit(p, n);
+#endif
+}
+
 static void comms_reset(void)
 {
     ex.usb = 0;
     g1.token = 0;
 #ifdef G1_FREERTOS
     incoming.p = 0;
+    comms_notice = 0;
 #endif
 }
