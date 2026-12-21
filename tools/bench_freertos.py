@@ -15,7 +15,7 @@ KEYS = ('1900:mB07701,2100:REC,2200:REC^,2300:C4@100,2500:E4@95,2600:G4@90,'
 SPL = 'f36f2ab8cd6f3ff14e4b4453a15909ff24132fbc9d76f81e70d42e532c0a99be'
 
 
-def telemetry(elf, dump, scheduled, require_loop=True):
+def telemetry(elf, dump, scheduled, require_loop=True, max_input_us=None):
     # PI32v2 release builds split static structs into numbered local symbols.
     # Require the matching layout rather than reporting zero for a missing field.
     tables = subprocess.check_output(['readelf', '-sW', elf], text=True)
@@ -31,13 +31,19 @@ def telemetry(elf, dump, scheduled, require_loop=True):
 
     names = ['pf_blocks', 'pf_audio_max', 'pf.0', 'pf.2', 'cur_i', 'loop_gen', 'ev_overflows', 'fm1_lcd_timeouts']
     if scheduled:
-        names.append('control.4')
+        names.extend(['control.4', 'scan.1', 'scan.2', 'scan.3'])
     stats = {name: word(name) for name in names}
     print(stats)
     if (not stats['pf_blocks'] or not stats['pf.0'] or (require_loop and not stats['loop_gen'])
             or stats['ev_overflows'] or stats['fm1_lcd_timeouts']):
         raise ValueError('Missing workload or firmware error; inspect the RAM dump')
     if scheduled:
+        print(f"Control gap {stats['control.4']} us, input gap {stats['scan.1']} us, "
+              f"MIDI queue peak {stats['scan.2']}, TRS losses {stats['scan.3']}")
+        if stats['scan.3'] or not stats['scan.1']:
+            raise ValueError('TRS input loss or missing input scans')
+        if max_input_us is not None and stats['scan.1'] > max_input_us:
+            raise ValueError(f'Input interval exceeded {max_input_us} us')
         # app/rtos/scheduler.c: each painted region begins with two guard words.
         pos = offsets['stacks']
         for task, size in [('Idle', 2048), ('LCD', 4096), ('Storage', 6144), ('Comms', 4096), ('Render', 6144)]:
@@ -49,6 +55,8 @@ def telemetry(elf, dump, scheduled, require_loop=True):
             while pos < end and ram[pos:pos+4] == b'KTSG':
                 pos += 4
             print(f'{task}: {pos-start}/{size} bytes untouched')
+            if pos - start < 512:
+                raise ValueError(f'{task}: less than 512 bytes stack margin')
             pos = end
 
 
@@ -60,6 +68,7 @@ def main():
                         help='compare native and Forth FreeRTOS only (FM1B_CPU2=0 for single-core)')
     parser.add_argument('--keys', default=KEYS, help='FM1_BENCH_KEYS event sequence')
     parser.add_argument('--duration', type=int, default=6800, help='emulator duration in ms')
+    parser.add_argument('--max-input-us', type=int, help='fail if a scheduled input scan gap exceeds this limit')
     args = parser.parse_args()
     if args.duration <= 0:
         parser.error('--duration must be positive')
@@ -93,7 +102,8 @@ def main():
         if not re.search(r'^starved: 0 audio halves\b', result.stdout, re.M):
             raise ValueError(f'{variant}: missing or late audio refills')
         # A custom workload may play notes without recording a loop.
-        telemetry(image / 'g1.elf', dump, variant != 'bare', require_loop=args.keys == KEYS and args.duration >= 6800)
+        telemetry(image / 'g1.elf', dump, variant != 'bare', require_loop=args.keys == KEYS and args.duration >= 6800,
+                  max_input_us=args.max_input_us)
 
 
 if __name__ == '__main__':
