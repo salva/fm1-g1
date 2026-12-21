@@ -98,7 +98,13 @@ static unsigned ev_skip;
 /* CPU0 foreground publishes one word; only its audio interrupt consumes it.
  * The cut stores the write index plus one (zero means no request). Notes
  * posted AFTER the cut remain playable, even before the next render. */
-void h1_panic(void) { ev_cut = ev_w + 1u; }
+void h1_panic(void)
+{
+#ifdef G1_SLICES
+    art_cancelled = 1;
+#endif
+    ev_cut = ev_w + 1u;
+}
 uint32_t h1_overflows(void) { return ev_overflows; }
 
 static void post(uint32_t e)
@@ -116,7 +122,16 @@ static void post(uint32_t e)
     evq[w] = e;
     ev_w = nx;
 }
-void eng_post(int type, int a) { post(((uint32_t)type << 8) | ((uint32_t)a & 255u)); }
+void eng_post(int type, int a)
+{
+#ifdef G1_SLICES
+    /* Render can post only cues. Both tasks are the same serialized CPU0
+     * producer: no checkpoint inside post, no kernel calls from audio. */
+    if (type == EV_INST || type == EV_PANIC) art_cancelled = 1;
+    if (type == EV_CUE && art_cancelled) return;
+#endif
+    post(((uint32_t)type << 8) | ((uint32_t)a & 255u));
+}
 /* bits 16..22 the velocity, bit 23 "it came in over MIDI" */
 void eng_post_note(int on, int note, int vel, int from_midi)
 {

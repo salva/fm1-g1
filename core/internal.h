@@ -227,6 +227,7 @@ typedef struct Vis {
     const f32 *scope;            /* the last SCOPE_N mono samples, scope_pos = the oldest */
     int scope_pos;
     uint32_t *rng;
+    int eggs_off;                /* frozen for the lifetime of the drawing */
 } Vis;
 
 typedef struct InstDef {
@@ -264,7 +265,7 @@ extern const uint8_t KEYVEL[];   /* OPT_KEYVEL: the velocity the panel's keys pl
 extern uint8_t opt[NOPT];
 void opt_unpack(void);
 void opt_pack(void);
-#define EGGS_ON (!opt[OPT_EGGS])
+#define EGGS_ON (!vis->eggs_off)
 enum { PK_PCT, PK_ENUM, PK_INT };
 
 typedef struct ParamDef {
@@ -372,4 +373,7 @@ int scale_snap(int note);
 /* ui.c */
 void ui_init(void);
 void ui_frame(uint32_t now_ms, void (*dedicated_step)(void));
+#ifdef G1_SLICES
+extern int art_cancelled;
+#endif
 int ui_page(void);

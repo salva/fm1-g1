@@ -31,6 +31,8 @@ for source in ('app', 'core', 'base'):
         shutil.rmtree(dst)
     shutil.copytree(source, dst, ignore=shutil.ignore_patterns('build', 'node_modules', '.git', '__pycache__'))
 
+internal = target / 'core/internal.h'
+internal.write_text('#define G1_SLICES 1\n' + internal.read_text())
 if forth:
     core = target / 'core'
     define = '#define G1_FORTH 1\n'

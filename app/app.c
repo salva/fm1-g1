@@ -25,6 +25,11 @@ static uint8_t pf_ask;
 static uint32_t keys_was, btn_was;
 static uint32_t g1_activity;
 static uint32_t last_usb, stale_usb, input_ms;
+#ifdef G1_FREERTOS
+static struct {
+    uint32_t last, gap, peak, drops;
+} scan;
+#endif
 static int host_was;
 static float gain_now;
 static int g1_hold(void);
@@ -72,7 +77,9 @@ static void midi_drain(uint32_t budget)
 static void midi_in(void)
 {
 #ifdef G1_FREERTOS
-    midi_drain(8);       /* bound a Control turn even with continuous USB input */
+    uint32_t queued = mi_w - mi_r;
+    if (queued > scan.peak) scan.peak = queued;
+    midi_drain(queued > 24 ? 16 : 8);
 #else
     midi_drain(UINT32_MAX);
 #endif
@@ -111,6 +118,21 @@ static void usb_news(void)
 static int project_input(uint32_t keys, uint32_t buttons);
 static void input(void)
 {
+#ifdef G1_FREERTOS
+    uint32_t ticks = plat_ticks24(), elapsed = US(ticks - scan.last);
+    if (elapsed > scan.gap) scan.gap = elapsed;
+    scan.last = ticks;
+#if !defined(PLAT_HOST) && FM1B_TRS
+    /* A lost TRS off can strand a note. Drop the broken FIFO prefix
+     * before cutting the audio queue, never a later note after the cut. */
+    uint32_t drops = *(volatile uint32_t *)&um.drops;
+    if (drops != scan.drops) {
+        scan.drops = drops;
+        discard_midi();
+        h1_panic();
+    }
+#endif
+#endif
     uint32_t keys = plat_keys(), btn = plat_buttons(), k;
     uint32_t session = plat_usb_session();
     if (plat_usb_lost() || (last_usb && last_usb != session)) {
@@ -158,6 +180,9 @@ static void ring_dump(void);
 static int fs_expect(const char *a, const char *b);
 static void run_ms(uint32_t ms);
 static int host_bad_start;                                  /* the tests' "badstart": the next start is one */
+#ifdef G1_FREERTOS
+static int host_stop_after_write;
+#endif
 int app_host_cmd(const char *cmd, const char *a, const char *b, const char *c, const char *d)
 {
     (void)c; (void)d;
@@ -165,7 +190,13 @@ int app_host_cmd(const char *cmd, const char *a, const char *b, const char *c, c
         /* Stop at the next actual flash operation. The two schedulers
          * deliberately have different write rates. */
         uint32_t before = data_writes;
+#ifdef G1_FREERTOS
+        host_stop_after_write = 1;
+#endif
         for (unsigned i = 0; i < 2000 && before == data_writes; i++) run_ms(1);
+#ifdef G1_FREERTOS
+        host_stop_after_write = 0;
+#endif
         if (before == data_writes) {
             puts("FAIL no flash write in 2 s");
             exit(1);
@@ -491,6 +522,7 @@ void app_splash(void)
 void app_ui_init(void)
 {
 #ifdef G1_FREERTOS
+    render_fence();
     g1_lcd_fence();
 #endif
     lcd_fill(0, 0, 240, 240, 0);
@@ -506,14 +538,13 @@ void app_ui_init(void)
 
 void app_frame(void)
 {
+#ifndef G1_FREERTOS
     uint32_t t0, t1;
+#else
+    if (g1.token) render_fence();
+#endif
     if (g1_hold())
         return;
-#if defined(G1_FREERTOS) && !defined(PLAT_HOST)
-    /* A queued picture still needs its swap. Clock changes also need idle SPI. */
-    if (!tx.active || scr_speed != h1_screen())
-        g1_lcd_fence();
-#endif
     scr_clock();
     input();
 #ifndef G1_FREERTOS
@@ -521,18 +552,12 @@ void app_frame(void)
     ex_step();
 #endif
     h1_master((int)(plat_master() * 1000u / 4096u));        /* shown while it turns; the gain is app_render's */
-    t0 = plat_ticks24();
 #ifdef G1_FREERTOS
-    if (tx.active)
-        h1_frame_dedicated(plat_ms(), band_poll);
-    else
-#endif
-        h1_frame(plat_ms());
-    t1 = plat_ticks24();
-#ifdef G1_FREERTOS
-    g1_lcd_fence();
-    control_submit(t0, t1);
+    render_request();
 #else
+    t0 = plat_ticks24();
+    h1_frame(plat_ms());
+    t1 = plat_ticks24();
     present_picture();
     frame_stats(US(t1 - t0), US(plat_ticks24() - t1));
 #endif
@@ -548,6 +573,9 @@ void app_frame(void)
 
 void app_input_only(void)
 {
+#ifdef G1_FREERTOS
+    if (g1.token) render_fence();
+#endif
     if (g1_hold()) return;
     input();
 #ifdef G1_FREERTOS
@@ -620,7 +648,14 @@ static void say_perf(void)
     control.max_gap = 0;
     d = say_cat(d, end, ". OVERFLOWS ");
     d = say_num(d, end, h1_overflows());
-    d = say_cat(d, end, ". LCD STORE COMMS IDLE STACK");
+    d = say_cat(d, end, ". INPUT ");
+    d = say_num(d, end, scan.gap);
+    d = say_cat(d, end, " Q ");
+    d = say_num(d, end, scan.peak);
+    d = say_cat(d, end, " LOSS ");
+    d = say_num(d, end, scan.drops);
+    scan.gap = scan.peak = 0;
+    d = say_cat(d, end, ". STACK LSCRI");
     for (unsigned task = G1_LCD; task <= G1_IDLE; task++) {
         d = say_cat(d, end, " ");
         d = say_num(d, end, g1_stack_left(task));

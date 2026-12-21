@@ -1491,6 +1491,42 @@ void h1_control_tick(uint32_t now_ms)
     eng_seq_info(&seq);
 }
 
+#ifdef G1_SLICES
+int art_cancelled;
+static void (*art_checkpoint)(void);
+static void (*art_step)(void);
+static void slice_poll(void)
+{
+    art_step();  /* finish the entire band transaction before switching */
+    art_checkpoint();
+}
+
+static void sliced_art(const InstDef *inst)
+{
+    Vis frame = vis;
+    /* PIP reads the scope throughout its stroke. Keep the samples together
+     * even if several audio interrupts run while the task is suspended. */
+    f32 samples[SCOPE_N];
+    if (inst == &inst_pip) {
+        for (int i = 0; i < SCOPE_N; ++i) samples[i] = frame.scope[i];
+        frame.scope = samples;
+    }
+    g_poll_fn = slice_poll;
+    inst->draw(&frame);
+    g_poll_fn = art_step;
+}
+
+int h1_frame_sliced(uint32_t ms, void (*step)(void), void (*checkpoint)(void))
+{
+    if (drawing || !step || !checkpoint) return 0;
+    art_step = step;
+    art_checkpoint = checkpoint;
+    ui_frame(ms, step);
+    art_checkpoint = art_step = 0;
+    return frame_ready;
+}
+#endif
+
 void ui_frame(uint32_t now_ms, void (*dedicated_step)(void))
 {
     f32 dt;
@@ -1540,6 +1576,7 @@ void ui_frame(uint32_t now_ms, void (*dedicated_step)(void))
     vis.t = tsec;
     vis.dt = dt;
     vis.rng = &vrng;
+    vis.eggs_off = opt[OPT_EGGS];
     vis.algo = st.ip[st.inst].algo;
     vis.algo_t = sat(vis.algo_t + dt / 0.4f);
     name_t += dt;
@@ -1568,7 +1605,22 @@ void ui_frame(uint32_t now_ms, void (*dedicated_step)(void))
                 art_pending = 0;
                 vis.fresh = 1;
             }
-            insts[st.inst]->draw(&vis);
+#ifdef G1_SLICES
+            art_cancelled = 0;
+            if (art_checkpoint) {
+                int algo = vis.algo;
+                sliced_art(insts[st.inst]);
+                /* Never overlay new controls on old art, clear a pending
+                 * instrument reset or consume its first-frame indication. */
+                if (art_pending || page != PG_HOME || opt[OPT_ANIM] || algo != st.ip[st.inst].algo) {
+                    frame_ready = 0;
+                    g_poll_fn = saved_poll;
+                    drawing = 0;
+                    return;
+                }
+            } else
+#endif
+                insts[st.inst]->draw(&vis);
         }
         g_dim(1.0f);
         g_mode(G_MAX);

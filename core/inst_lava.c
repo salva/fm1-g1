@@ -190,6 +190,7 @@ static void contour(f32 level, f32 w, f32 a, int cells)
     uint32_t above[2] = {level_mask(field, level, RUN), level_mask(field + RUN, level, cells - RUN)};
     int j;
     for (j = 0; j < cells; j++) {
+        if (!(j & 7)) G_POLL();
         const f32 *r0 = &field[j * GN], *r1 = r0 + GN;
         uint32_t top = 0, bottom = 0, active = 0;
         int base = -RUN;
@@ -251,6 +252,7 @@ static SMALL void lava_field(int algo, f32 pool, f32 strata, f32 swirl, f32 heat
     /* the field */
     f32 cell = 240.0f / (f32)cells;
     for (j = 0; j <= cells; j++) {
+        if (!(j & 3)) G_POLL();
         f32 y = (f32)j * cell, py = pool * smooth01((y - 196.0f) * (1.0f / 40.0f)), shear = (lean_s - 0.0f) * (y - 150.0f) * 0.55f;
         f32 *row = &field[j * GN];
         f32 ripple = heat > 0.02f ? sin_turns(y * 0.016f - boil * 0.13f) : 0.0f;

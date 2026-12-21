@@ -92,6 +92,12 @@ uint32_t h1_present(h1_blit_fn blit);
  * The non-yielding step may consume next() and read panel pixels while drawing.
  * Fence the transfer before the next begin(). */
 void h1_frame_dedicated(uint32_t now_ms, void (*step)(void));
+#if defined(G1_SLICES) || defined(G1_FREERTOS)
+/* Single cooperative foreground. Only the instrument body may suspend;
+ * Control can process input, never load/reset or start another frame.
+ * Returns zero if a selection change invalidated the picture. */
+int h1_frame_sliced(uint32_t now_ms, void (*step)(void), void (*checkpoint)(void));
+#endif
 void h1_present_begin(void);
 void h1_present_invalidate(void);                /* cancel iterator after DMA stops; next frame sends all tiles */
 uint16_t *h1_transfer_band(unsigned index);      /* 0 or 1, each holds 240 x 20 RGB565 pixels */

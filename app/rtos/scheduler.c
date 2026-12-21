@@ -30,6 +30,7 @@ static struct {
     STACK(WORKER_WORDS(4096)) lcd;
     STACK(WORKER_WORDS(6144)) storage;
     STACK(WORKER_WORDS(4096)) comms;
+    STACK(WORKER_WORDS(6144)) render;
 } stacks PLAT_POOL __attribute__((aligned(8)));
 #define AREA(s) { stacks.s.guard, stacks.s.data, sizeof stacks.s.data / sizeof(StackType_t) }
 static const struct {
@@ -38,7 +39,8 @@ static const struct {
     unsigned words;
 } area[G1_TASKS] = {
     [G1_IDLE] = AREA(idle), [G1_LCD] = AREA(lcd),
-    [G1_STORAGE] = AREA(storage), [G1_COMMS] = AREA(comms)
+    [G1_STORAGE] = AREA(storage), [G1_COMMS] = AREA(comms),
+    [G1_RENDER] = AREA(render)
 };
 static StaticTask_t tcbs[G1_TASKS];
 static TaskHandle_t handles[G1_TASKS];
@@ -256,6 +258,7 @@ void app_boot(void)
     worker(G1_LCD, g1_lcd_task, "LCD");
     worker(G1_STORAGE, g1_storage_task, "Storage");
     worker(G1_COMMS, g1_comms_task, "Comms");
+    worker(G1_RENDER, g1_render_task, "Render");
     /* V10.6.2 selects the last equal-priority task created before start. */
     handles[G1_CONTROL] = xTaskCreateStatic(adopted, "Control", words, NULL, 1,
                                             main_stack, &tcbs[G1_CONTROL]);

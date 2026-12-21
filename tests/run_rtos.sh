@@ -12,7 +12,7 @@ build/rtos-test
 # Only the context switch runs on the host. Exercise the device LCD path.
 "${CC:-cc}" -std=c99 -O2 -DPLAT_HOST -Ibase/include -Iapp/rtos -I"$kernel/include" \
     -c app/rtos/scheduler.c -o build/rtos-switch.o
-"${CC:-cc}" "$@" "$art" -DG1_FREERTOS=1 build/rtos-switch.o core/*.c tests/display.c -lm -o build/rtos-display
+"${CC:-cc}" "$@" "$art" -DG1_FREERTOS=1 -DG1_SLICES=1 build/rtos-switch.o core/*.c tests/display.c -lm -o build/rtos-display
 timeout 30 build/rtos-display
 "${CC:-cc}" "$@" -DPLAT_HOST app/rtos/scheduler.c tests/comms.c -o build/rtos-comms
 timeout 30 build/rtos-comms

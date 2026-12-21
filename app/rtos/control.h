@@ -1,14 +1,17 @@
-/* The adopted Control task is also the platform owner. Only it draws,
- * changes USB mode, publishes musical events and enters recovery screens. */
+/* Control owns platform transitions and admission of each new picture. */
 static struct {
     uint32_t draw_us, submitted, feedback_ms, last_pass, max_gap;
 } control;
+
+#include "render.h"
 
 static void control_reset(void)
 {
     storage_pause(0);
     control.feedback_ms = plat_ms() - 16u;
     control.last_pass = plat_ticks24();
+    scan.last = control.last_pass;
+    scan.gap = scan.peak = 0;
     control.max_gap = 0;
 }
 
@@ -20,6 +23,7 @@ void app_loop(void)
     /* Also pumps elapsed TIMER5 ticks. Workers share this priority and
      * block when idle, so even a continuously busy panel cannot starve them. */
     g1_pass();
+    publish_ready();
     comms_feedback();
 }
 
@@ -41,20 +45,6 @@ static void control_feedback(void)
     speak();
 }
 
-static void control_submit(uint32_t before, uint32_t after)
-{
-    control.draw_us = US(after - before);
-    control.submitted = plat_ticks24();
-    g1_lcd_submit();
-#ifdef PLAT_HOST
-    /* The simulator can inspect the complete panel or power-cycle immediately
-     * on return, without another simulated millisecond. Its LCD has no DMA. */
-    g1_lcd_fence();
-#else
-    g1_pass();  /* prime DMA, then resume platform and input processing */
-#endif
-}
-
 static void lcd_complete(void)
 {
     frame_stats(control.draw_us, US(plat_ticks24() - control.submitted));
@@ -66,6 +56,7 @@ static void service_quiesce(void)
 {
     storage_pause(1);
     comms_cancel();
+    render_fence();
     g1_lcd_fence();
 }
 

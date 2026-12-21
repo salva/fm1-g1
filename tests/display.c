@@ -8,11 +8,10 @@
 #ifdef G1_FREERTOS
 #include "scheduler.h"
 static uint32_t clock_ms, completions, storage_runs;
-static int frozen;
+static int frozen, tick_poll;
 static void lcd_complete(void);
-uint32_t plat_ms(void) { return clock_ms; }
+uint32_t plat_ms(void) { clock_ms += tick_poll; return clock_ms; }
 void g1_stack_floor(uintptr_t low) { assert(low); }
-void g1_render_task(void *arg) { (void)arg; for (;;) g1_wait(UINT32_MAX); }
 void g1_storage_task(void *arg)
 {
     (void)arg;
@@ -107,6 +106,47 @@ static void scr_clock(void) { assert(scr_speed == -1); }
 #include "../app/display.h"
 
 #ifdef G1_FREERTOS
+static struct { uint32_t draw_us, submitted; } control;
+#define US(t) (t)
+static uint32_t plat_ticks24(void) { return clock_ms * 1000; }
+#include "../app/rtos/render.h"
+
+static void interrupt_art(void)
+{
+    int32_t audio[512];
+    h1_init(44100);
+    h1_control_tick(100);
+    scr_speed = h1_screen();
+    ready = 1;
+    tick_poll = 2;
+    assert(render_available());
+    render_request();
+    g1_pass();
+    assert(picture.state == DRAWING && !render_available());
+    h1_key(7, 1);
+    h1_render(audio, 256);
+    assert(h1_key_leds() & (1u << 7));
+    h1_key(7, 0);
+    h1_encoder(H1_ENC_PRESET, 3);
+    h1_render(audio, 256);
+    while (picture.state == DRAWING) g1_pass();
+    assert(picture.state == FREE && !g1_lcd_pending());
+    render_request();
+    while (picture.state == DRAWING) g1_pass();
+    assert(picture.state == READY && !render_available());
+    publish_ready();
+    assert(!render_available() && g1_lcd_pending());
+    g1_pass();
+    assert(render_available() && pending);
+    render_request();
+    g1_pass();
+    assert(picture.state == DRAWING);
+    render_fence();
+    g1_lcd_fence();
+    assert(render_available() && !pending);
+    tick_poll = 0;
+}
+
 static void lcd_complete(void)
 {
     assert(g1_lcd_pending() && !h1_present_left());
@@ -239,6 +279,7 @@ int main(void)
 {
 #ifdef G1_FREERTOS
     app_boot();
+    interrupt_art();
 #endif
     check_art();
     h1_init(44100);

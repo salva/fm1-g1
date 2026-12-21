@@ -831,6 +831,7 @@ void g_glow(f32 cx, f32 cy, f32 r, f32 a)
     y1 = imin(FB_H - 1, ifloor(cy + r));
     for (y = y0; y <= y1; y++) {
         f32 dy = (f32)y - cy, hw2 = r * r - dy * dy, hw;
+        if (!(y & 15)) G_POLL();
         if (hw2 <= 0.0f)
             continue;
         hw = sqrtfx(hw2);
@@ -864,6 +865,7 @@ void g_beam(f32 x0, f32 y0, f32 x1, f32 y1, f32 w0, f32 w1, f32 a0, f32 a1, f32 
     bx0 = imax(0, ifloor(minf(x0, x1) - hm));
     bx1 = imin(FB_W - 1, ifloor(maxf(x0, x1) + hm) + 1);
     for (y = ya; y <= yb; y++) {
+        if (!(y & 15)) G_POLL();
         int xa = bx0, xb = bx1;
         f32 ry = (f32)y - y0, al, pe;
         if (uy > 0.05f || uy < -0.05f) {         /* the row's stretch of the beam: where the axis crosses, and its width along x */

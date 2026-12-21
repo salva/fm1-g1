@@ -40,7 +40,7 @@ def telemetry(elf, dump, scheduled, require_loop=True):
     if scheduled:
         # app/rtos/scheduler.c: each painted region begins with two guard words.
         pos = offsets['stacks']
-        for task, size in [('Idle', 2048), ('LCD', 4096), ('Storage', 6144), ('Comms', 4096)]:
+        for task, size in [('Idle', 2048), ('LCD', 4096), ('Storage', 6144), ('Comms', 4096), ('Render', 6144)]:
             end = pos + 8 + size
             if pos < 0 or end > len(ram) or ram[pos:pos+8] != b'KTSGKTSG':
                 raise ValueError(f'{task}: stack layout or guard mismatch')

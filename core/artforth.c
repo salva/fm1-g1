@@ -51,6 +51,9 @@ void art_run(const uint8_t *code, const Vis *vis, void *const *globals, ArtNativ
     const uint8_t *pc = code;
     const uint8_t **r = vm.ret;
     ArtCell *s = vm.data, tmp;
+#if defined(G1_SLICES) && !defined(ART_STANDALONE)
+    unsigned loops = 0;
+#endif
     for (;;) {
         unsigned op = *pc++;
         if (op >= LITERAL) {
@@ -58,6 +61,9 @@ void art_run(const uint8_t *code, const Vis *vis, void *const *globals, ArtNativ
                 (s++)->u = literals[op - LITERAL];
             } else {
                 int delta = (int8_t)*pc++;
+#if defined(G1_SLICES) && !defined(ART_STANDALONE)
+                if (delta < 0 && !(++loops & 31)) G_POLL();
+#endif
                 if (op == BR8 || !(--s)->u) pc += delta;
             }
         } else if (op >= NATIVE) {
@@ -79,7 +85,11 @@ void art_run(const uint8_t *code, const Vis *vis, void *const *globals, ArtNativ
         case WIDE_NATIVE: op = *pc++; goto invoke;
         case RET: pc = *--r; break;
         case CALL: *r++ = pc + 2; pc = code + half(pc); break;
-        case BR: pc = code + half(pc); break;
+        case BR:
+#if defined(G1_SLICES) && !defined(ART_STANDALONE)
+            if (code + half(pc) < pc && !(++loops & 31)) G_POLL();
+#endif
+            pc = code + half(pc); break;
         case BZ: pc = (--s)->u ? pc + 2 : code + half(pc); break;
         case BYTE: (s++)->u = *pc++; break;
         case SHORT: (s++)->u = half(pc); pc += 2; break;

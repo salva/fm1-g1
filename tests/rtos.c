@@ -82,7 +82,7 @@ static void worker(unsigned i)
                 assert(!g1_wait(3));
             }
             assert(xTaskGetTickCount() - before == 3);
-            if (++done == 3) g1_wake(G1_CONTROL);
+            if (++done == G1_IDLE - 1) g1_wake(G1_CONTROL);
         } else if (mode == POLLING && i == G1_COMMS) {
             assert(!g1_wait(2));
             ++done;
@@ -99,6 +99,7 @@ static void worker(unsigned i)
 void g1_lcd_task(void *arg) { (void)arg; worker(G1_LCD); }
 void g1_storage_task(void *arg) { (void)arg; worker(G1_STORAGE); }
 void g1_comms_task(void *arg) { (void)arg; worker(G1_COMMS); }
+void g1_render_task(void *arg) { (void)arg; worker(G1_RENDER); }
 
 static void pump(unsigned expected)
 {
@@ -158,7 +159,7 @@ int main(void)
 
     boot(TIMED);
     TickType_t before = xTaskGetTickCount();
-    assert(g1_wait(10) == 1 && done == 3);
+    assert(g1_wait(10) == 1 && done == G1_IDLE - 1);
     assert(xTaskGetTickCount() - before == 3);
     now += 3;
     pump(0); /* host catches up with Idle */

@@ -16,6 +16,11 @@ static void fs_timing(int erase, uint32_t elapsed)
     volatile uint32_t *peak = erase ? &storage.erase_max_us : &storage.program_max_us;
     uint32_t us = US(elapsed);
     if (us > *peak) *peak = us;
+#ifdef PLAT_HOST
+    /* wait_write stops at the physical boundary even if the simulator
+     * schedules several render/LCD passes within one millisecond. */
+    if (storage.op && host_stop_after_write) host_stop_after_write = 2;
+#endif
 }
 
 static int work_busy(void) { return storage.op || storage.reclaim || project_save; }
@@ -52,6 +57,9 @@ static void fs_checkpoint(void)
 {
     if (!storage.op) return; /* synchronous boot */
     g1_pass();
+#ifdef PLAT_HOST
+    while (host_stop_after_write == 2) g1_pass();
+#endif
     storage_gate();
 }
 

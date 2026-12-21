@@ -1,7 +1,7 @@
 #pragma once
 #include <stdint.h>
 
-enum G1Task { G1_CONTROL, G1_LCD, G1_STORAGE, G1_COMMS, G1_IDLE, G1_TASKS };
+enum G1Task { G1_CONTROL, G1_LCD, G1_STORAGE, G1_COMMS, G1_RENDER, G1_IDLE, G1_TASKS };
 
 /* CPU0 foreground only. Boot returns in Control, before any worker runs.
  * Linux reboot from Control discards worker stacks, waits and all wakes.
@@ -26,4 +26,5 @@ uint32_t g1_stack_left(enum G1Task task); /* untouched bytes; Control unknown (0
 void g1_lcd_task(void *arg);
 void g1_storage_task(void *arg);
 void g1_comms_task(void *arg);
+void g1_render_task(void *arg);
 void g1_stack_floor(uintptr_t low);
