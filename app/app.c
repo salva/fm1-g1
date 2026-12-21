@@ -2,6 +2,9 @@
  * passes the panel in, and the sound, the lights and the changed parts of the picture out. */
 #include "app.h"
 #include "../core/h1.h"
+#ifdef G1_FREERTOS
+#include "rtos/scheduler.h"
+#endif
 
 static struct { uint32_t bytes, rects; } sent;
 
@@ -25,11 +28,11 @@ static int g1_hold(void);
 
 /* MIDI in (USB and the TRS jack): read here, in the main loop, because the core's event queue has one
  * writer and the panel is it */
-static void midi_in(void)
+static void midi_drain(uint32_t budget)
 {
     uint32_t pkt;
     int port;
-    while (plat_midi_in(&pkt, &port)) {
+    while (budget-- && plat_midi_in(&pkt, &port)) {
         if (((pkt >> 8) & 0xFFu) < 0xF8u)
             g1_activity = plat_ms();
         if (((pkt >> 8) & 0xF0u) == 0xB0u && ((pkt >> 16) & 0xFFu) == 119u)
@@ -39,6 +42,7 @@ static void midi_in(void)
     }
 }
 
+static void midi_in(void) { midi_drain(UINT32_MAX); }
 static void speak(void);
 
 /* USB host (fm1.toml usb_host): the core asks with OCT- and OCT+ held (h1_usb_host_fn), the platform switches
@@ -359,6 +363,22 @@ static void scr_clock(void) {}
 
 #include "display.h"
 
+#ifdef G1_FREERTOS
+void g1_stack_floor(uintptr_t low)
+{
+#ifndef PLAT_HOST
+    uint32_t f = plat_lock();
+    fm1_guard_stack_floor((uint32_t)low);
+    plat_unlock(f);
+#else
+    (void)low;
+#endif
+}
+
+void g1_lcd_frame(void) { present_picture(); }
+void g1_midi_slice(void) { midi_drain(4); }
+#endif
+
 void app_splash(void)
 {
     scr_setup();
@@ -390,7 +410,11 @@ void app_frame(void)
     t0 = plat_ticks24();
     h1_frame(plat_ms());
     t1 = plat_ticks24();
+#ifdef G1_FREERTOS
+    g1_send_frame();
+#else
     present_picture();
+#endif
     t2 = plat_ticks24();
     sent.bytes += h1_present_bytes();
     sent.rects += (uint32_t)h1_present_rects();
@@ -539,7 +563,7 @@ static char *say_num(char *d, char *end, uint32_t v)
 
 static void say_perf(void)
 {
-    char t[150], *d, *end = t + sizeof t - 1;
+    char t[180], *d, *end = t + sizeof t - 1;
     uint32_t f, ms = plat_ms() - pf.since_ms, n = pf.frames ? pf.frames : 1u, nb, au, am;
     f = plat_lock();
     nb = pf_blocks; au = pf_audio; am = pf_audio_max;
@@ -570,6 +594,10 @@ static void say_perf(void)
         d = say_cat(d, end, " ");
         d = say_num(d, end, (uint32_t)plat_stack_left(PLAT_STK_IRQ));
     }
+#ifdef G1_FREERTOS
+    d = say_cat(d, end, ". LCD STACK ");
+    d = say_num(d, end, g1_lcd_stack_left());
+#endif
 #if TWO_CORES
     /* the cores making the sound, then: with two, how deep the second's stack has gone; with one, why
      * (plat_cpu2_gave_up) */

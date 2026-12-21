@@ -5,6 +5,12 @@
 #include <stdio.h>
 #include <string.h>
 #include "../core/internal.h"
+#ifdef G1_FREERTOS
+#include "scheduler.h"
+static uint32_t clock_ms, slices;
+uint32_t plat_ms(void) { return clock_ms; }
+void g1_stack_floor(uintptr_t low) { assert(low); }
+#endif
 
 static uint32_t fm1_lcd_timeouts;
 static int scr_speed, stopped, recovered, fail_at, transfers, pending;
@@ -47,6 +53,9 @@ static void lcd_data(const void *pixels, uint32_t bytes)
     memcpy(retained, source, bytes);
     pending = 1;
     transfers++;
+#ifdef G1_FREERTOS
+    clock_ms++; /* force a control handoff with the DMA pointer still live */
+#endif
 }
 
 static void lcd_sync(void)
@@ -70,6 +79,16 @@ static void scr_clock(void) { assert(scr_speed == -1); }
 
 #include "../app/display.h"
 
+#ifdef G1_FREERTOS
+void g1_lcd_frame(void) { present_picture(); }
+void g1_midi_slice(void)
+{
+    assert(pending && !locked && !stalled);
+    assert(!memcmp(source, retained, width * height * 2));
+    slices++;
+}
+#endif
+
 static void frame(unsigned ms, int fail)
 {
     int before = recovered;
@@ -79,7 +98,14 @@ static void frame(unsigned ms, int fail)
     const uint8_t *drawn = h1_framebuffer();
     Art saved;
     memcpy(&saved, &g_art, sizeof saved);
+#ifdef G1_FREERTOS
+    slices = 0;
+    g1_send_frame();
+    assert(slices == (unsigned)transfers);
+    app_loop();
+#else
     present_picture();
+#endif
     assert(!memcmp(&saved, &g_art, sizeof saved));
     assert(!pending && !stopped && !locked && !stalled && !h1_present_left());
     assert(h1_panel() == drawn && recovered == before + !!(fail || fault));
@@ -155,6 +181,9 @@ static void check_art(void)
 
 int main(void)
 {
+#ifdef G1_FREERTOS
+    app_boot();
+#endif
     check_art();
     h1_init(44100);
     memset(h1_boot_scratch(), 0x5a, H1_FB_BYTES);

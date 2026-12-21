@@ -3,6 +3,13 @@
 #include <stdint.h>
 #include "plat.h"
 
+#ifdef G1_FREERTOS
+#define APP_BOOT
+#define APP_LOOP
+void app_boot(void);
+void app_loop(void);
+#endif
+
 #define APP_NAME "G1"
 #ifndef APP_VERSION
 #define APP_VERSION "DEV"

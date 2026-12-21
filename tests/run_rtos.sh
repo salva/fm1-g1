@@ -1,0 +1,33 @@
+#!/bin/sh
+# Linux: actual FreeRTOS scheduler, ucontext instead of PI32v2 machine code.
+set -eu
+cd "$(dirname "$0")/.."
+mkdir -p build
+kernel=app/rtos/kernel
+set -- -std=c99 -O2 -ffp-contract=off -Ibase/include -Iapp/rtos -I"$kernel/include" \
+    "$kernel/tasks.c" "$kernel/list.c"
+"${CC:-cc}" "$@" -DPLAT_HOST app/rtos/scheduler.c tests/rtos.c -o build/rtos-test
+build/rtos-test
+# Only the context switch runs on the host. Exercise the device LCD path.
+"${CC:-cc}" -std=c99 -O2 -DPLAT_HOST -Ibase/include -Iapp/rtos -I"$kernel/include" \
+    -c app/rtos/scheduler.c -o build/rtos-switch.o
+"${CC:-cc}" "$@" -DG1_FREERTOS=1 build/rtos-switch.o core/*.c tests/display.c -lm -o build/rtos-display
+timeout 30 build/rtos-display
+./build.sh --freertos --host
+out=build/freertos-host/app/build/host
+if [ "${FM1B_CPU2:-1}" = 0 ]; then
+    out=build/freertos-host-single/app/build/host
+fi
+for script in projects basic usbhost looppower export stems; do
+    "$out/g1_host" "tests/$script.txt" "$out"
+done
+python3 tools/h1_loop_mid.py "$out/export.syx" "$out/export.mid" | grep 'h1 loop: 51 notes, 3 tracks'
+python3 tools/h1_stems.py "$out/stems.wav" --check
+./build.sh --host
+mkdir -p "$out/bare" "$out/scheduled"
+python3 tests/panel.py app/build/host/g1_host "$out/bare"
+python3 tests/panel.py "$out/g1_host" "$out/scheduled"
+diff -qr "$out/bare" "$out/scheduled"
+app/build/host/g1_host tests/stems.txt "$out/bare"
+cmp "$out/bare/stems.wav" "$out/stems.wav"
+cmp "$out/bare/stems_mute.wav" "$out/stems_mute.wav"

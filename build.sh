@@ -7,4 +7,8 @@
 set -eu
 cd "$(dirname "$0")"
 [ -f base/tools/build.py ] || git submodule update --init --recursive
+if [ "${1:-}" = --freertos ]; then
+    shift
+    exec python3 tools/build_freertos.py "$@"
+fi
 exec python3 base/tools/build.py app "$@"

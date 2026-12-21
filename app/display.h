@@ -63,6 +63,9 @@ static void present_picture(void)
         lcd_blit((uint32_t)x, (uint32_t)y, (uint32_t)w, (uint32_t)h, band);
 #endif
         next ^= 1u;
+#ifdef G1_FREERTOS
+        g1_band_sent(); /* only during a scheduled frame, never in the backup hold */
+#endif
     }
     lcd_sync();  /* release the final DMA source before the next g_clear */
 #ifndef PLAT_HOST

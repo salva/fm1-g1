@@ -1,0 +1,60 @@
+"""Stage an independent fm1-base build, keeping the recovery binary intact."""
+import fcntl
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+
+if {'--web', '--rfm1'}.intersection(sys.argv):
+    sys.exit('Use the portable build for web/RFM1; the test port needs Linux ucontext.')
+
+name = 'freertos-host' if '--host' in sys.argv else 'freertos'
+if os.environ.get('FM1B_CPU2') == '0':
+    name += '-single'
+published = Path('build') / name
+published.parent.mkdir(exist_ok=True)
+lock = published.with_suffix('.lock').open('a')
+fcntl.flock(lock, fcntl.LOCK_EX)
+target = published.with_suffix('.stage')
+target.mkdir(parents=True, exist_ok=True)
+(target / 'docs/img').mkdir(parents=True, exist_ok=True)
+shutil.copy('docs/img/cozy.png', target / 'docs/img')
+for source in ('app', 'core'):
+    dst = target / source
+    if dst.exists():
+        shutil.rmtree(dst)
+    shutil.copytree(source, dst, ignore=shutil.ignore_patterns('build', 'node_modules'))
+
+app = target / 'app'
+header = app / 'app.h'
+header.write_text('#define G1_FREERTOS 1\n' + header.read_text())
+config = app / 'fm1.toml'
+text = config.read_text()
+if os.environ.get('FM1B_CPU2') == '0':
+    # fm1-base hashes sources, not environment overrides, into the crash ID.
+    text = text.replace('cpu2 = true', 'cpu2 = false')
+original = 'o2 = ["../core/*.c"]'
+if text.count(original) != 1:
+    sys.exit('Review FreeRTOS build inputs against app/fm1.toml')
+config.write_text(text.replace(original, '''o2 = ["../core/*.c", "rtos/kernel/tasks.c", "rtos/kernel/list.c", "rtos/scheduler.c"]
+include = ["rtos", "rtos/kernel/include"]
+device_include = ["rtos/freestanding"]
+asm = ["../../../base/ble/shim/ctx.S"]'''))
+result = subprocess.run([sys.executable, 'base/tools/build.py', str(app), *sys.argv[1:]])
+if result.returncode:
+    sys.exit(result.returncode)
+
+# Only replace the previous successful build once the candidate passes.
+old = published.with_suffix('.previous')
+if old.exists():
+    shutil.rmtree(old)
+if published.exists():
+    published.rename(old)
+try:
+    target.rename(published)
+except OSError:
+    if old.exists():
+        old.rename(published)
+    raise
+print('FreeRTOS output:', published / 'app/build')
