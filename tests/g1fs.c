@@ -7,12 +7,18 @@
 #include "../app/bytes.h"
 static uint8_t flash[1048576], checkpoint[1048576], data[24576];
 static unsigned ops, cut, prefix, erases[256];
+#ifdef G1_FREERTOS
+static void check_io(int erase);
+#endif
 static jmp_buf power;
 static const uint8_t *plat_data(unsigned off) { assert(off >= 0xA3000 && off < 0xC8000); return flash + off; }
 static int plat_data_write(unsigned off, const void *buf, unsigned n)
 {
     const uint8_t *src = buf;
     assert(n == 256 && off % 256 == 0 && off % 4096 != 3840 && ring_blank(plat_data(off), n));
+#ifdef G1_FREERTOS
+    check_io(0);
+#endif
     ++ops;
     for (unsigned i = 0; i < n && (cut != ops || i < prefix); i++) flash[off+i] &= src[i];
     if (ops == cut) longjmp(power, 1);
@@ -21,6 +27,9 @@ static int plat_data_write(unsigned off, const void *buf, unsigned n)
 static int plat_data_erase(unsigned off)
 {
     assert(plat_data(off) && off % 4096 == 0);
+#ifdef G1_FREERTOS
+    check_io(1);
+#endif
     erases[off / 4096]++;
     ++ops; memset(flash + off, 255, ops == cut ? prefix * 16 : 4096);
     if (ops == cut) longjmp(power, 1);
@@ -31,10 +40,15 @@ static uint8_t result[FS_MAX];
 static int collect(unsigned at, const uint8_t *p, unsigned n) { memcpy(result + at, p, n); return 0; }
 static void put(unsigned k, unsigned n)
 {
+#ifdef G1_FREERTOS
+    assert(!fs_write(k, data, n));
+#else
     FsSpan src[4] = {{data, n}};
     assert(!fs_begin(k, src));
     while (fs.tx.busy) assert(fs_step() <= FS_BUSY);
+#endif
     assert(!fs_read(k, collect, 0, -1) && !memcmp(data, result, n));
+    assert(rd32(fs_at(fs.root[k]) + 28) == crc32_of(data, n));
 }
 static void change(void) { put(0, sizeof data); }
 static void recycle(void) { assert(fs_gc() == FS_OK); }
@@ -60,6 +74,9 @@ static void fault_test(void (*fn)(void))
     cut = 0;
     memcpy(flash, checkpoint, sizeof flash); assert(!fs_mount());
 }
+#ifdef G1_FREERTOS
+#include "storage.h"
+#endif
 int main(void)
 {
     memset(flash, 255, sizeof flash);
@@ -97,5 +114,8 @@ int main(void)
     }
     printf("G1FS: cuts, shared roots, raw banks, 12000 saves; wear %u..%u, total %u\n", lo, hi, sum);
     assert(hi * FS_N * 2 <= 3 * sum);
+#ifdef G1_FREERTOS
+    storage_test();
+#endif
     return 0;
 }

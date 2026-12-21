@@ -1,5 +1,5 @@
 /* G1FS, profile 1. Included once by the platform unity build, or by the NOR
- * fault harness. Single main-loop writer. All flash pointers are read-only.
+ * fault harness. Single owner (boot, then Storage). Flash pointers are read-only.
  * Dependencies: plat_data[_write/_erase], rd32, wr32, crc32_run, ring_blank. */
 #define FS_BASE 0xA3000u /* 64 KiB after the end of the updater's application */
 #define FS_END  0xC8000u /* first byte of H1's ring: never claim it */
@@ -19,7 +19,15 @@
 
 enum { FS_DATA = 1, FS_ROOT, FS_DELETE, FS_RECLAIM };
 enum { FS_OK, FS_BUSY, FS_SPACE, FS_BAD, FS_IO };
+#ifdef G1_FREERTOS
+/* No-ops during synchronous boot. Never switch inside a platform call. */
+static void fs_checkpoint(void);
+static void fs_erase_permission(void);
+#else
+#define fs_checkpoint() ((void)0)
+#define fs_erase_permission() ((void)0)
 typedef struct { const uint8_t *p; uint32_t n; } FsSpan;
+#endif
 static struct {
     uint64_t high;
     uint32_t wear[FS_N];
@@ -27,17 +35,26 @@ static struct {
     uint8_t used[FS_N], ready[FS_N];
     unsigned cursor, blocked, reclaim;
     uint8_t page[256], publication[256], raw[FS_CHUNK], coded[8 * FS_PAY];
+#ifndef G1_FREERTOS
     struct {
         FsSpan src[4];
         uint32_t key, size, offset, crc, bytes, sent, parts, changed, busy;
     } tx;
+#endif
 } fs;
 
 static uint64_t fs_id(const uint8_t *p) { return rd32(p) | ((uint64_t)rd32(p + 4) << 32); }
 static void fs_putid(uint8_t *p, uint64_t id) { wr32(p, (uint32_t)id); wr32(p + 4, (uint32_t)(id >> 32)); }
 static const uint8_t *fs_at(unsigned p) { return plat_data(FS_BASE + p * 256u); }
 static unsigned fs_compressed(unsigned key) { return key < FS_SAMPLES && key != FS_SETTINGS; }
-static unsigned fs_fail(void) { fs.blocked = 1; fs.tx.busy = 0; return FS_IO; }
+static unsigned fs_fail(void)
+{
+#ifndef G1_FREERTOS
+    fs.tx.busy = 0;
+#endif
+    fs.blocked = 1;
+    return FS_IO;
+}
 static uint32_t fs_crc(const uint8_t *p)
 {
     static const uint8_t zero[4];
@@ -56,7 +73,9 @@ static int fs_program(unsigned page, uint8_t *p)
 {
     if (fs.blocked || page >= FS_N * 16 || page % 16 == 15 || !ring_blank(fs_at(page), 256)) return -1;
     wr32(p + 20, fs_crc(p));
-    return plat_data_write(FS_BASE + page * 256, p, 256) || memcmp(fs_at(page), p, 256);
+    if (plat_data_write(FS_BASE + page * 256, p, 256) || memcmp(fs_at(page), p, 256)) return -1;
+    fs_checkpoint();
+    return 0;
 }
 static void fs_header(unsigned s, uint64_t epoch, uint32_t wear)
 {
@@ -101,6 +120,12 @@ static unsigned fs_append(uint8_t *p, int avoid)
     fs.valid[s] |= 1u << (pos % 16);
     fs.cursor = (s + 1u) % FS_N;
     return pos;
+}
+/* Opening a sector overwrites fs.page. Prepare before constructing a record. */
+static int fs_prepare_page(int avoid)
+{
+    int s = fs_alloc(avoid);
+    return s < 0 || (!fs.ready[s] && fs_open_sector(s, ++fs.high, 0));
 }
 
 /* Fixed PackBits variant: high bit = repeat, low 7 bits = length minus
@@ -160,6 +185,7 @@ static int fs_find(const uint8_t *desc, uint16_t pos[8], int avoid)
         }
     }
     for (i = 0; i < count; i++) if (!pos[i]) return -1;
+    fs_checkpoint(); /* at most one 37-sector descriptor search */
     return 0;
 }
 static int fs_gather(const uint16_t pos[8], unsigned count, int mark)
@@ -202,6 +228,7 @@ static int fs_read(unsigned key, FsSink sink, int mark, int avoid)
         crc = crc32_run(crc, fs.raw, n);
         if (sink && sink(len, fs.raw, n)) return -1;
         len += n;
+        fs_checkpoint(); /* one gather/decode/CRC */
     }
     return len == rd32(r + 24) && ~crc == rd32(r + 28) ? 0 : -1;
 }
@@ -219,6 +246,7 @@ static int fs_index(int avoid)
     unsigned s, i;
     memset(fs.root, 0, sizeof fs.root);
     for (s = 0; s < FS_N; s++) if ((int)s != avoid) {
+        if (!(s & 7u)) fs_checkpoint();
         for (i = 1; i <= fs.used[s]; i++) if (fs.valid[s] & (1u << i)) {
             unsigned page = s * 16 + i;
             const uint8_t *p = fs_at(page);
@@ -305,7 +333,11 @@ static int fs_finish_gc(void)
 {
     const uint8_t *r = fs_at(fs.reclaim);
     unsigned v = rd32(r + 24);
-    if (!ring_blank(fs_at(v * 16), 4096) && plat_data_erase(FS_BASE + v * 4096)) return fs_fail();
+    if (!ring_blank(fs_at(v * 16), 4096)) {
+        fs_erase_permission();
+        if (plat_data_erase(FS_BASE + v * 4096)) return fs_fail();
+        fs_checkpoint();
+    }
     if (!ring_blank(fs_at(v * 16), 4096) || fs_open_sector(v, fs_id(r + 8), rd32(r + 28))) return fs_fail();
     fs.reclaim = 0;
     return FS_OK;
@@ -315,7 +347,10 @@ static int fs_gc(void)
     unsigned s, j, v = FS_N, score = 9999, lo = FS_N, hi = 0, sum = 0;
     uint16_t old[FS_KEYS];
     uint8_t *p = fs.page;
-    if (fs.blocked || fs.tx.busy) return FS_BAD;
+#ifndef G1_FREERTOS
+    if (fs.tx.busy) return FS_BAD;
+#endif
+    if (fs.blocked) return FS_BAD;
     if (fs.reclaim) return fs_finish_gc();
     if (fs_mark(-1)) return fs_fail();
     for (s = 0; s < FS_N; s++) {
@@ -337,8 +372,9 @@ static int fs_gc(void)
     }
     if (hi - fs.wear[lo] > 32 && !(sum & 15) && fs_free() > FS_KEEP + 14) v = lo;
     if (v == FS_N || fs_free() < 15) return FS_SPACE;
-    /* Ready blank destinations before copying. GC never allocates in v. */
+    /* Open only destinations actually used. Never allocate in the victim. */
     for (j = 1; j <= 14; j++) if (fs.live[v] & (1u << j)) {
+        if (fs_prepare_page((int)v)) return fs_fail();
         memcpy(p, fs_at(v * 16 + j), 256);
         if (!fs_append(p, (int)v)) return fs_fail();
     }
@@ -346,7 +382,7 @@ static int fs_gc(void)
     if (fs_index((int)v)) return fs_fail();
     for (j = 0; j < FS_KEYS; j++) if (old[j] && (!fs.root[j] || memcmp(fs_at(old[j]), fs_at(fs.root[j]), 256)))
         return fs_fail();
-    if (fs.wear[v] == 0xFFFFFFFFu) return fs_fail();
+    if (fs.wear[v] == 0xFFFFFFFFu || fs_prepare_page((int)v)) return fs_fail();
     fs_record(p, FS_RECLAIM, 65535, ++fs.high, 0, 16);
     wr32(p + 24, v); wr32(p + 28, fs.wear[v] + 1); fs_putid(p + 32, fs_id(fs_at(v * 16) + 8));
     fs.reclaim = fs_append(p, (int)v);
@@ -354,16 +390,10 @@ static int fs_gc(void)
     return fs_finish_gc();
 }
 
-/* A transaction streams up to four input spans. The caller keeps them stable
- * until publication (or cancels if the sequencer generation changes). */
-static int fs_begin(unsigned key, const FsSpan src[4])
+static int fs_admit(unsigned key, unsigned n)
 {
-    unsigned i, n = 0, need, live = 0;
-    if (fs.blocked || key >= FS_KEYS || fs.tx.busy || fs.reclaim) return FS_BAD;
-    for (i = 0; i < 4; i++) {
-        if (src[i].n > FS_MAX - n || (src[i].n && !src[i].p)) return FS_BAD;
-        n += src[i].n;
-    }
+    unsigned i, need, live = 0;
+    if (fs.blocked || key >= FS_KEYS || n > FS_MAX || fs.reclaim) return FS_BAD;
     need = ((n + FS_CHUNK - 1) / FS_CHUNK) * 8 + 1;
     if (key != FS_WORK) {
         if (fs_mark(-1)) return fs_fail();
@@ -371,6 +401,21 @@ static int fs_begin(unsigned key, const FsSpan src[4])
         if (live + need + FS_WORK_PAGES > 10 * FS_N) return FS_SPACE;
     }
     if (fs_free() < need + FS_KEEP + (key == FS_WORK ? 0 : FS_WORK_PAGES)) return FS_SPACE;
+    return FS_OK;
+}
+#ifndef G1_FREERTOS
+/* Bare foreground returns after each page; the caller owns the spans. */
+static int fs_begin(unsigned key, const FsSpan src[4])
+{
+    unsigned i, n = 0;
+    int status;
+    if (fs.tx.busy) return FS_BAD;
+    for (i = 0; i < 4; i++) {
+        if (src[i].n > FS_MAX - n || (src[i].n && !src[i].p)) return FS_BAD;
+        n += src[i].n;
+    }
+    status = fs_admit(key, n);
+    if (status != FS_OK) return status;
     memset(&fs.tx, 0, sizeof fs.tx);
     memcpy(fs.tx.src, src, sizeof fs.tx.src);
     fs.tx.size = n; fs.tx.key = key; fs.tx.busy = 1; fs.tx.crc = 0xFFFFFFFFu;
@@ -390,6 +435,7 @@ static void fs_fill(unsigned offset, unsigned n)
         at += take; n -= take; offset = 0;
     }
 }
+#endif
 static int fs_same(const uint8_t *old, const uint8_t *d, unsigned bytes)
 {
     unsigned i, at = 0;
@@ -403,10 +449,73 @@ static int fs_same(const uint8_t *old, const uint8_t *d, unsigned bytes)
     }
     return at == bytes;
 }
+static unsigned fs_encode(unsigned key, const uint8_t *src, unsigned n, uint8_t *d)
+{
+    unsigned bytes = n;
+    if (fs_compressed(key)) bytes = fs_pack(src, n, fs.coded);
+    else memcpy(fs.coded, src, n);
+    d[8] = (uint8_t)n; d[9] = (uint8_t)(n >> 8); d[10] = (uint8_t)((bytes + FS_PAY - 1) / FS_PAY);
+    return bytes;
+}
+static int fs_commit(unsigned key, unsigned size, unsigned crc, unsigned parts)
+{
+    uint8_t *r = fs.publication;
+    unsigned pos;
+    fs_putid(r + 8, ++fs.high);
+    r[6] = (uint8_t)(64 + 11 * parts);
+    wr32(r + 24, size); wr32(r + 28, ~crc); r[32] = (uint8_t)parts;
+    pos = fs_append(r, -1);
+    if (!pos) return fs_fail();
+    fs.root[key] = (uint16_t)pos;
+    return FS_OK;
+}
+#ifdef G1_FREERTOS
+/* The task stack is the continuation. Only the immutable request and codec
+ * buffers survive a switch; there is no externally visible transaction. */
+static int fs_write(unsigned key, const uint8_t *src, unsigned size)
+{
+    unsigned at = 0, parts = 0, changed = 0;
+    uint32_t crc = 0xFFFFFFFFu;
+    const uint8_t *old;
+    int status = fs_admit(key, size);
+    if (status != FS_OK) return status;
+    if (size && !src) return FS_BAD;
+    old = fs.root[key] ? fs_at(fs.root[key]) : 0;
+    if (old && old[4] != FS_ROOT) old = 0;
+    fs_record(fs.publication, FS_ROOT, key, 0, 0, 64);
+    while (at < size) {
+        uint8_t *d = fs.publication + 88 + 11 * parts;
+        unsigned n = size - at, bytes;
+        if (n > FS_CHUNK) n = FS_CHUNK;
+        crc = crc32_run(crc, src + at, n);
+        bytes = fs_encode(key, src + at, n, d);
+        fs_checkpoint();
+        if (old && parts < old[32] && fs_same(old + 88 + 11 * parts, d, bytes)) {
+            memcpy(d, old + 88 + 11 * parts, 11);
+        } else {
+            changed = 1;
+            fs_putid(d, ++fs.high);
+            for (unsigned sent = 0; sent < bytes; sent += FS_PAY) {
+                unsigned len = bytes - sent;
+                if (len > FS_PAY) len = FS_PAY;
+                if (fs_prepare_page(-1)) return fs_fail();
+                fs_record(fs.page, FS_DATA, 65535, fs_id(d), sent / FS_PAY, len);
+                memcpy(fs.page + 24, fs.coded + sent, len);
+                if (!fs_append(fs.page, -1)) return fs_fail();
+            }
+        }
+        at += n;
+        parts++;
+    }
+    if (!changed && old && old[32] == parts) return FS_OK;
+    if (fs_prepare_page(-1)) return fs_fail();
+    return fs_commit(key, size, crc, parts);
+}
+#else
 /* At most one page program per call, including opening a fresh sector. */
 static int fs_step(void)
 {
-    unsigned key = fs.tx.key, n, pos;
+    unsigned key = fs.tx.key, n;
     uint8_t *r = fs.publication, *d = r + 88 + 11 * fs.tx.parts;
     const uint8_t *old = fs.root[key] ? fs_at(fs.root[key]) : 0;
     int s;
@@ -416,9 +525,7 @@ static int fs_step(void)
         if (n > FS_CHUNK) n = FS_CHUNK;
         fs_fill(fs.tx.offset, n);
         fs.tx.crc = crc32_run(fs.tx.crc, fs.raw, n);
-        if (fs_compressed(key)) fs.tx.bytes = fs_pack(fs.raw, n, fs.coded);
-        else { memcpy(fs.coded, fs.raw, n); fs.tx.bytes = n; }
-        d[8] = (uint8_t)n; d[9] = (uint8_t)(n >> 8); d[10] = (uint8_t)((fs.tx.bytes + FS_PAY - 1) / FS_PAY);
+        fs.tx.bytes = fs_encode(key, fs.raw, n, d);
         fs.tx.offset += n;
         if (old && old[4] == FS_ROOT && fs.tx.parts < old[32] &&
             fs_same(old + 88 + 11 * fs.tx.parts, d, fs.tx.bytes)) {
@@ -452,30 +559,25 @@ static int fs_step(void)
         return FS_BUSY;
     }
     fs.tx.busy = 0;
-    fs_putid(r + 8, ++fs.high);
-    r[6] = (uint8_t)(64 + 11 * fs.tx.parts);
-    wr32(r + 24, fs.tx.size); wr32(r + 28, ~fs.tx.crc); r[32] = (uint8_t)fs.tx.parts;
-    pos = fs_append(r, -1);
-    if (!pos) return fs_fail();
-    fs.root[key] = (uint16_t)pos;
-    return FS_OK;
+    return fs_commit(key, fs.tx.size, fs.tx.crc, fs.tx.parts);
 }
+#endif
 
 /* Project keys 1..32 and work share a representation. Clone only the root;
  * retain tombstones (bounded by the key count) so old copies never return. */
 static int fs_publish(unsigned dst, int src)
 {
     unsigned n = 0, k, pos;
-    int s;
-    if (fs.blocked || fs.reclaim || fs.tx.busy || dst > 32 || src > 32 || (src < 0 && !dst)) return FS_BAD;
+#ifndef G1_FREERTOS
+    if (fs.tx.busy) return FS_BAD;
+#endif
+    if (fs.blocked || fs.reclaim || dst > 32 || src > 32 || (src < 0 && !dst)) return FS_BAD;
     if (src >= 0 && (!fs.root[src] || fs_at(fs.root[src])[4] != FS_ROOT)) return FS_BAD;
     if (fs_free() <= FS_KEEP + FS_WORK_PAGES) return FS_SPACE;
     if (fs_mark(-1)) return fs_fail();
     for (k = 0; k < FS_N; k++) n += fs_bits(fs.live[k]);
     if (src >= 0 && dst && n + FS_WORK_PAGES + 1 > FS_N * 10) return FS_SPACE;
-    s = fs_alloc(-1);
-    if (s < 0) return FS_SPACE;
-    if (!fs.ready[s] && fs_open_sector(s, ++fs.high, 0)) return fs_fail();
+    if (fs_prepare_page(-1)) return fs_fail();
     if (src < 0) fs_record(fs.page, FS_DELETE, dst, ++fs.high, 0, 0);
     else {
         memcpy(fs.page, fs_at(fs.root[src]), 256);

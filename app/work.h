@@ -1,18 +1,44 @@
 /* One publication contains state, notes and SONG. A valid work root is the
  * activation point; there is no second flag to keep in sync with it. */
 #define WORK_MAGIC 0x31573147u /* G1W1 */
-static uint8_t work_head[12];
-static uint32_t work_state[PLAT_STORE_MAX / 4];
-static uint32_t work_gen, work_wait, work_input;
+static struct {
+    uint8_t head[12];
+    uint32_t state[PLAT_STORE_MAX / 4];
+#ifdef G1_FREERTOS
+    uint8_t tail[H1_LOOP_MAX + H1_SONG_MAX];
+#endif
+} work_image;
+#define work_head work_image.head
+#define work_state work_image.state
+static uint32_t work_gen, work_wait;
 static int work_pending;
 static unsigned project, confirm, project_save, wait_release;
 static uint32_t confirm_at;
 
+enum WorkOp { WORK_NONE, WORK_SAVE, WORK_COPY, WORK_LOAD, WORK_DELETE, WORK_GC };
+#ifdef G1_FREERTOS
+#include "rtos/storage.h"
+#else
+static uint32_t work_input;
 static int work_begin(void);
+static int work_busy(void) { return fs.tx.busy || fs.reclaim; }
 static int project_exists(unsigned k)
 {
     return fs.root[k] && fs_at(fs.root[k])[4] == FS_ROOT;
 }
+static int project_submit(enum WorkOp op)
+{
+    int status;
+    if (op == WORK_COPY) {
+        status = work_begin();
+        if (status == FS_OK) project_save = project;
+    } else if (op == WORK_LOAD) {
+        status = fs_publish(FS_WORK, (int)project);
+        if (status == FS_OK) { fs.blocked = 1; plat_restart(); }
+    } else status = fs_publish(project, -1);
+    return status;
+}
+#endif
 static void project_show(const char *label)
 {
     char text[17] = "00 ";
@@ -35,7 +61,7 @@ static int project_input(uint32_t keys, uint32_t buttons)
         if (btn_was) h1_cancel_edit();
         wait_release = 1;
         if (fs.blocked) h1_toast("G1FS READ ONLY");
-        else if (!h1_loop_quiet() || h1_voices_active() || fs.tx.busy) h1_toast("STOP AND RETRY");
+        else if (!h1_loop_quiet() || h1_voices_active() || work_busy()) h1_toast("STOP AND RETRY");
         else { project = 1; confirm = 0; }
     }
     delta = plat_enc(EN_SELECT);
@@ -55,18 +81,13 @@ static int project_input(uint32_t keys, uint32_t buttons)
     }
     if (confirm && plat_ms() - confirm_at > 3000u) confirm = 0;
     if (down && (down == (1u << B_SAVE) || down == (1u << B_EDIT) || down == (1u << B_REC))) {
-        if (fs.tx.busy || fs.reclaim || h1_voices_active() || !h1_loop_quiet()) { h1_toast("BUSY"); return 1; }
+        if (work_busy() || h1_voices_active() || !h1_loop_quiet()) { h1_toast("BUSY"); return 1; }
         if (down != (1u << B_SAVE) && !project_exists(project)) confirm = 0;
         else if (project_exists(project) && confirm != down) { confirm = down; confirm_at = plat_ms(); }
         else {
             confirm = 0;
-            if (down == (1u << B_SAVE)) {
-                status = work_begin();
-                if (status == FS_OK) project_save = project;
-            } else if (down == (1u << B_EDIT)) {
-                status = fs_publish(FS_WORK, (int)project);
-                if (status == FS_OK) { fs.blocked = 1; plat_restart(); }
-            } else status = fs_publish(project, -1);
+            status = project_submit(down == (1u << B_SAVE) ? WORK_COPY :
+                                    down == (1u << B_EDIT) ? WORK_LOAD : WORK_DELETE);
             if (!project_save) {
                 project = 0; wait_release = 1;
                 h1_toast(status == FS_OK ? "DELETED" : status == FS_SPACE ? "NO SPACE" : "G1FS ERROR");
@@ -110,6 +131,7 @@ static int work_load(void)
         12 + rd32(work_head + 4) + rd32(work_head + 8) != rd32(r + 24)) return -1;
     return h1_state_load(work_state, rd32(work_head + 4)) || h1_loop_load(h1_boot_scratch(), rd32(work_head + 8));
 }
+#ifndef G1_FREERTOS
 static int work_begin(void)
 {
     FsSpan src[4];
@@ -125,6 +147,7 @@ static int work_begin(void)
     wr32(work_head, WORK_MAGIC); wr32(work_head + 4, src[1].n); wr32(work_head + 8, src[2].n + src[3].n);
     return fs_begin(FS_WORK, src);
 }
+#endif
 static int work_legacy(void)
 {
     unsigned i, best = 0, seq = 0;
@@ -142,7 +165,7 @@ static int work_legacy(void)
     n = plat_store_load(OBJ_LOOP, work_state, sizeof work_state);
     return n > 0 ? h1_loop_load(work_state, (uint32_t)n) : 0;
 }
-static void work_boot(int safe)
+static void work_mount(int safe)
 {
     int status;
     work_pending = 0;
@@ -156,10 +179,27 @@ static void work_boot(int safe)
     }
     /* No work root yet. Never reimport over another mounted library. */
     for (unsigned k = 1; k < FS_KEYS; k++) if (fs.root[k]) { fs_fail(); return; }
-    if (fs.reclaim || work_legacy() || work_begin() != FS_OK) { fs_fail(); return; }
+    if (fs.reclaim || work_legacy()) { fs_fail(); return; }
+#ifdef G1_FREERTOS
+    if (!work_capture()) { fs_fail(); return; }
+    status = fs_write(FS_WORK, (const uint8_t *)&work_image, storage.size);
+#else
+    if (work_begin() != FS_OK) { fs_fail(); return; }
     do { status = fs_step(); } while (status == FS_BUSY);
+#endif
     if (status != FS_OK || fs_mount() != FS_OK || !fs.root[FS_WORK] || work_load()) fs_fail();
 }
+static void work_boot(int safe)
+{
+#ifdef G1_FREERTOS
+    memset(&storage, 0, sizeof storage);
+#endif
+    work_mount(safe);
+#ifdef G1_FREERTOS
+    storage_refresh();
+#endif
+}
+#ifndef G1_FREERTOS
 static void work_service(void)
 {
     int idle = h1_loop_quiet() && h1_silent() && !h1_voices_active() && !keys_was && !btn_was;
@@ -211,11 +251,12 @@ static void work_service(void)
         work_pending = 2;
     } else if (status != FS_OK) { fs_fail(); h1_toast("G1FS SAVE ERROR"); }
 }
+#endif
 #ifdef PLAT_HOST
 static int fs_expect(const char *a, const char *b)
 {
     unsigned n;
-    if (!strcmp(a, "fs_busy")) n = fs.tx.busy;
+    if (!strcmp(a, "fs_busy")) n = work_busy();
     else if (!strcmp(a, "fs_blocked")) n = fs.blocked;
     else if (!strcmp(a, "project1")) n = project_exists(1);
     else return 0;
@@ -224,7 +265,14 @@ static int fs_expect(const char *a, const char *b)
 }
 static void ring_dump(void)
 {
+#ifdef G1_FREERTOS
+    printf("project=%u first=%u confirm=%u toast=%s\n", project, project_exists(1), confirm, h1_toast_now());
+    printf("G1FS: free=%u busy=%u blocked=%u\n", storage.free, work_busy(), fs.blocked);
+#else
     printf("project=%u first=%u confirm=%u toast=%s\n", project, fs.root[1], confirm, h1_toast_now());
     printf("G1FS: work=%u free=%u busy=%u blocked=%u\n", fs.root[FS_WORK], fs_free(), fs.tx.busy, fs.blocked);
+#endif
 }
 #endif
+#undef work_head
+#undef work_state
