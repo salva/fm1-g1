@@ -110,8 +110,10 @@ con el host normal, y exige WAV idénticos para las pistas y los silencios.
 El host no simula el tiempo real de cada banda: el test de DMA fuerza los
 cambios de milisegundo.
 
-Prueba adicional con `fm1-live` de fm1-emu v0.6.0, desde un directorio
-distinto por variante:
+Tras compilar las tres variantes, `python3 tools/bench_freertos.py /ruta/a/fm1-live`
+ejecuta fm1-emu v0.6.0, comprueba los cargadores y lee los contadores de
+cada ELF con `readelf`. Los artefactos quedan en `build/bench-*/`. Comando
+equivalente por variante, desde directorios separados:
 
 ```sh
 FM1_STRICT=1 FM1_BENCH_KEYS='1900:mB07701,2100:REC,2200:REC^,2300:C4@100,2500:E4@95,2600:G4@90,2800:C4^,2900:E4^,3000:G4^,3500:REC,3600:REC^,3920:m904070,4200:m804000,4650:e0:+3,5300:C4@100,5700:C4^' \
