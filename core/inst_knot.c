@@ -111,48 +111,104 @@ enum { NP = ART_COUNT(g_art.knot.hx) - 1 };
 static f32 flow, ref_p = 60.0f, ref_v, e1s = 2.0f, e2s = 3.0f, scale_s = 1.0f, pop, popv, rot, idle = 1.0f;
 static uint32_t seen;
 
-/* Pack the frame constants into one scratch array for the per-sample call. */
+/* Frame constants prepared by the controller for the native stroke loop. */
 enum { K_DAMP, K_CA, K_SA, K_CT, K_STI, K_STYLE, K_GAIN, K_PARAMS };
 
-/* Sum the pendulums and project one sample. The style uses its depth, width and opacity. */
-static SMALL void knot_point(const Vis *vis, int k, int nv, const f32 *amp, const f32 *rat, const f32 *idx,
-                             const f32 *p, f32 *pen)
+static SMALL void knot_strokes(const Vis *vis, int style, int nv, const f32 *amp, const f32 *rat,
+                               const f32 *idx, const f32 *p)
 {
-    int i;
+    int i, k, step = style == 5 ? 6 : 1;         /* BOX: few, straight strokes */
     f32 damp = p[K_DAMP], ca = p[K_CA], sa = p[K_SA], ct = p[K_CT], sti = p[K_STI];
     f32 t = vis->t, bloom = vis->k[0], zamp = vis->k[2], warp = vis->k[3], sc = scale_s;
-    f32 u = (f32)k * (6.0f / (f32)NP), env = exp2fx(-damp * u * 1.44f), x = 0.0f, y = 0.0f, z = 0.0f, w, al, q, X, Y, Z;
-    for (i = 0; i < nv; i++) {
-        f32 ph = rat[i] * (u + flow) + idx[i] * 0.137f, e = amp[i];
-        f32 c = cos_turns(ph), s = sin_turns(ph);
-        x += e * c;
-        y += e * s;
-        if (bloom > 0.01f) {                 /* the petals: two smaller wheels going the other way */
-            f32 p1 = -ph * e1s + 0.11f, p2 = ph * (e2s + 1.0f) + 0.3f;
-            x += e * bloom * (0.36f * cos_turns(p1) + 0.1f * cos_turns(p2));
-            y += e * bloom * (0.36f * sin_turns(p1) + 0.1f * sin_turns(p2));
+    f32 px = 0.0f, py = 0.0f, lastx[2] = {0}, lasty[2] = {0};
+    f32 *hx = g_art.knot.hx, *hy = g_art.knot.hy;
+
+    for (k = 0; k <= NP; k += step) {
+        f32 u = (f32)k * (6.0f / (f32)NP), env = exp2fx(-damp * u * 1.44f), x = 0.0f, y = 0.0f, z = 0.0f, w, al, q, X, Y, Z;
+        for (i = 0; i < nv; i++) {
+            f32 ph = rat[i] * (u + flow) + idx[i] * 0.137f, e = amp[i];
+            f32 c = cos_turns(ph), s = sin_turns(ph);
+            x += e * c;
+            y += e * s;
+            if (bloom > 0.01f) {                 /* the petals: two smaller wheels going the other way */
+                f32 p1 = -ph * e1s + 0.11f, p2 = ph * (e2s + 1.0f) + 0.3f;
+                x += e * bloom * (0.36f * cos_turns(p1) + 0.1f * cos_turns(p2));
+                y += e * bloom * (0.36f * sin_turns(p1) + 0.1f * sin_turns(p2));
+            }
+            if (zamp > 0.01f)
+                z += e * sin_turns(ph * 1.5f + 0.17f + idx[i] * 0.21f);
+            if (warp > 0.01f) {
+                f32 wv = warp * warp * 0.1f * e * sin_turns(ph * 9.0f + t * 0.6f);
+                x += wv * c;
+                y += wv * s;
+            }
         }
-        if (zamp > 0.01f)
-            z += e * sin_turns(ph * 1.5f + 0.17f + idx[i] * 0.21f);
-        if (warp > 0.01f) {
-            f32 wv = warp * warp * 0.1f * e * sin_turns(ph * 9.0f + t * 0.6f);
-            x += wv * c;
-            y += wv * s;
+        x *= env; y *= env; z *= env * zamp * 0.8f;
+        X = x * ca + z * sa;                     /* turn it about the upright, tip it a little */
+        Z = -x * sa + z * ca;
+        Y = y * ct - Z * sti;
+        Z = y * sti + Z * ct;
+        q = 1.0f / (1.0f - Z * 0.22f);
+        X = 120.0f + X * sc * q;
+        Y = 122.0f + Y * sc * q;
+        w = 1.3f + 1.6f * sat(0.5f + Z * 0.7f) * (0.4f + 0.6f * env);
+        al = (0.3f + 0.7f * sat(0.55f + Z * 0.6f)) * (0.25f + 0.75f * env) * p[K_STYLE] * p[K_GAIN];
+        hx[k] = X;
+        hy[k] = Y;
+        if (k) {
+            switch (style) {
+            default:
+            case 0:                              /* PURE: the line */
+                g_line(px, py, X, Y, w, al);
+                break;
+            case 1:                              /* BELL: the line and its echo, turned half round */
+                g_line(px, py, X, Y, w, al);
+                g_line(240.0f - px, 244.0f - py, 240.0f - X, 244.0f - Y, 1.1f, al * 0.3f);
+                break;
+            case 2:                              /* GLASS: beads */
+                if (k % 2 == 0)
+                    g_disc(X, Y, 0.8f + w * 0.55f, al);
+                break;
+            case 3: {                            /* ORGAN: three of it, a rose window */
+                int m;
+                f32 dx0 = px - 120.0f, dy0 = py - 122.0f, dx1 = X - 120.0f, dy1 = Y - 122.0f;
+                g_line(px, py, X, Y, w, al);
+                for (m = 1; m < 3; m++) {
+                    f32 c3 = cos_turns((f32)m / 3.0f), s3 = sin_turns((f32)m / 3.0f);
+                    g_line(120.0f + dx0 * c3 - dy0 * s3, 122.0f + dx0 * s3 + dy0 * c3, 120.0f + dx1 * c3 - dy1 * s3, 122.0f + dx1 * s3 + dy1 * c3, 1.2f, al * 0.45f);
+                }
+                break;
+            }
+            case 4: {                            /* GONG: a ribbon */
+                f32 nx = -(Y - py), ny = X - px, l = nx * nx + ny * ny, off = 2.2f + 2.5f * sat(0.5f + Z);
+                if (l > 1e-4f) {
+                    l = rsqrtf(l) * off;
+                    nx *= l; ny *= l;
+                    if (k > step) {
+                        g_line(lastx[0], lasty[0], X + nx, Y + ny, 1.2f, al);
+                        g_line(lastx[1], lasty[1], X - nx, Y - ny, 1.2f, al);
+                    }
+                    if (k % 6 == 0)
+                        g_line(X + nx, Y + ny, X - nx, Y - ny, 1.0f, al * 0.6f);
+                    lastx[0] = X + nx; lasty[0] = Y + ny;
+                    lastx[1] = X - nx; lasty[1] = Y - ny;
+                }
+                break;
+            }
+            case 5:                              /* BOX: pins and thread */
+                g_line(px, py, X, Y, 1.3f, al);
+                g_disc(X, Y, 2.0f, al);
+                break;
+            case 6:                              /* CHIME: string art, every point tied to one further on */
+                if (k >= 40 && k % 2 == 0)
+                    g_line(hx[k - 40], hy[k - 40], X, Y, 1.0f, al * 0.75f);
+                break;
+            case 7:                              /* VOID: a dark cord through a field of rings */
+                break;
+            }
         }
+        px = X; py = Y;
     }
-    x *= env; y *= env; z *= env * zamp * 0.8f;
-    X = x * ca + z * sa;                     /* turn it about the upright, tip it a little */
-    Z = -x * sa + z * ca;
-    Y = y * ct - Z * sti;
-    Z = y * sti + Z * ct;
-    q = 1.0f / (1.0f - Z * 0.22f);
-    X = 120.0f + X * sc * q;
-    Y = 122.0f + Y * sc * q;
-    w = 1.3f + 1.6f * sat(0.5f + Z * 0.7f) * (0.4f + 0.6f * env);
-    al = (0.3f + 0.7f * sat(0.55f + Z * 0.6f)) * (0.25f + 0.75f * env) * p[K_STYLE] * p[K_GAIN];
-    g_art.knot.hx[k] = X;
-    g_art.knot.hy[k] = Y;
-    pen[0] = Z; pen[1] = w; pen[2] = al;
 }
 
 #if G1_FORTH
@@ -162,10 +218,10 @@ static void knot_draw(const Vis *vis)
 {
     const KAlgo *a = &KA[vis->algo];
     f32 dt = vis->dt, t = vis->t, bloom = vis->k[0], ring = vis->k[1], twist = vis->k[2], mt = vis->algo_t;
-    f32 amp[NVOICE], rat[NVOICE], sum = 0.0f, lo = 200.0f, p[K_PARAMS], sc, tilt, style_a, px = 0.0f, py = 0.0f;
-    f32 idx[NVOICE], pen[3], lastx[2] = {0}, lasty[2] = {0};
+    f32 amp[NVOICE], rat[NVOICE], sum = 0.0f, lo = 200.0f, p[K_PARAMS], sc, tilt, style_a;
+    f32 idx[NVOICE];
     f32 *hx = g_art.knot.hx, *hy = g_art.knot.hy;
-    int i, k, nv = 0, style = mt < 0.5f ? vis->algo_prev : vis->algo, step = 1;
+    int i, k, nv = 0, style = mt < 0.5f ? vis->algo_prev : vis->algo;
 
     if (vis->fresh) {
         seen = vis->notes;
@@ -229,77 +285,22 @@ static void knot_draw(const Vis *vis)
     tilt = 0.09f * twist * sin_turns(t * 0.05f) + 0.06f * twist;
     p[K_CT] = cos_turns(tilt);
     p[K_STI] = sin_turns(tilt);
-    if (style == 5) step = 6;                    /* BOX: few, straight strokes */
+    knot_strokes(vis, style, nv, amp, rat, idx, p);
 
-    for (k = 0; k <= NP; k += step) {
-        f32 X, Y, Z, w, al;
-        knot_point(vis, k, nv, amp, rat, idx, p, pen);
-        X = hx[k]; Y = hy[k]; Z = pen[0]; w = pen[1]; al = pen[2];
-        if (k) {
-            switch (style) {
-            default:
-            case 0:                              /* PURE: the line */
-                g_line(px, py, X, Y, w, al);
-                break;
-            case 1:                              /* BELL: the line and its echo, turned half round */
-                g_line(px, py, X, Y, w, al);
-                g_line(240.0f - px, 244.0f - py, 240.0f - X, 244.0f - Y, 1.1f, al * 0.3f);
-                break;
-            case 2:                              /* GLASS: beads */
-                if (k % 2 == 0)
-                    g_disc(X, Y, 0.8f + w * 0.55f, al);
-                break;
-            case 3: {                            /* ORGAN: three of it, a rose window */
-                int m;
-                f32 dx0 = px - 120.0f, dy0 = py - 122.0f, dx1 = X - 120.0f, dy1 = Y - 122.0f;
-                g_line(px, py, X, Y, w, al);
-                for (m = 1; m < 3; m++) {
-                    f32 c3 = cos_turns((f32)m / 3.0f), s3 = sin_turns((f32)m / 3.0f);
-                    g_line(120.0f + dx0 * c3 - dy0 * s3, 122.0f + dx0 * s3 + dy0 * c3, 120.0f + dx1 * c3 - dy1 * s3, 122.0f + dx1 * s3 + dy1 * c3, 1.2f, al * 0.45f);
-                }
-                break;
-            }
-            case 4: {                            /* GONG: a ribbon */
-                f32 nx = -(Y - py), ny = X - px, l = nx * nx + ny * ny, off = 2.2f + 2.5f * sat(0.5f + Z);
-                if (l > 1e-4f) {
-                    l = rsqrtf(l) * off;
-                    nx *= l; ny *= l;
-                    if (k > step) {
-                        g_line(lastx[0], lasty[0], X + nx, Y + ny, 1.2f, al);
-                        g_line(lastx[1], lasty[1], X - nx, Y - ny, 1.2f, al);
-                    }
-                    if (k % 6 == 0)
-                        g_line(X + nx, Y + ny, X - nx, Y - ny, 1.0f, al * 0.6f);
-                    lastx[0] = X + nx; lasty[0] = Y + ny;
-                    lastx[1] = X - nx; lasty[1] = Y - ny;
-                }
-                break;
-            }
-            case 5:                              /* BOX: pins and thread */
-                g_line(px, py, X, Y, 1.3f, al);
-                g_disc(X, Y, 2.0f, al);
-                break;
-            case 6:                              /* CHIME: string art, every point tied to one further on */
-                if (k >= 40 && k % 2 == 0)
-                    g_line(hx[k - 40], hy[k - 40], X, Y, 1.0f, al * 0.75f);
-                break;
-            case 7:                              /* VOID: a dark cord through a field of rings */
-                break;
-            }
-        }
-        px = X; py = Y;
-    }
+    /* The Forth compiler numbers shared builtins by first use. Reserve GONG's
+     * former rsqrtf slot before the bed words so other programs keep their ABI. */
+    if (0) rsqrtf(1.0f);
     if (style == 7) {
         for (i = 0; i < 9; i++) {
             f32 rr = 12.0f + (f32)i * 13.0f + 5.0f * sin_turns(t * 0.05f + (f32)i * 0.13f);
             g_ring(120.0f, 122.0f, rr, 1.2f, (0.2f + 0.5f * sat(sum) * (0.5f + 0.5f * sin_turns(t * 0.21f - (f32)i * 0.11f))) * style_a);
         }
         g_bed_move(hx[0], hy[0]);                /* the cord's bed: the rings stop short of it */
-        for (k = step; k <= NP; k += step)
+        for (k = 1; k <= NP; k++)
             g_bed_to(hx[k], hy[k]);
         g_bed_clear();
-        for (k = step; k <= NP; k += step)
-            g_line(hx[k - step], hy[k - step], hx[k], hy[k], 1.6f, style_a * (1.0f - 0.7f * (f32)k / (f32)NP));
+        for (k = 1; k <= NP; k++)
+            g_line(hx[k - 1], hy[k - 1], hx[k], hy[k], 1.6f, style_a * (1.0f - 0.7f * (f32)k / (f32)NP));
     }
     /* the pen */
     g_disc(hx[0], hy[0], 2.6f + 1.5f * sat(sum) + 2.0f * maxf(0.0f, pop), style_a);

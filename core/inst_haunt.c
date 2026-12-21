@@ -172,7 +172,8 @@ static f32 key_x(f32 pitch) { return 22.0f + clampf((pitch - 41.0f) / 50.0f, 0.0
  * cloth, only its outline. */
 static SMALL void shroud(f32 x, f32 top, f32 len, f32 hw, f32 a, f32 t, f32 sway, f32 shiver, uint32_t id, int dir, int style, f32 bend, f32 bx, f32 by, f32 fine, f32 lines, int cloth)
 {
-    int k, j, step;
+    static const uint8_t FOLD[4] = {0, NTH - 1, 3, 7};
+    int i, k, j, step, paths;
     f32 hood[2 * 7];
     uint32_t js = jitter_seed + id * 7919u;
     f32 (*P)[NSEG + 1][2] = g_art.haunt.path;
@@ -191,7 +192,10 @@ static SMALL void shroud(f32 x, f32 top, f32 len, f32 hw, f32 a, f32 t, f32 sway
         }
         return;
     }
-    for (k = 0; k < NTH; k++) {                  /* where every thread runs: the veil is hung on them */
+    /* Cloth needs only the two edges. Compute the inner paths only for visible folds. */
+    paths = lines > 0.0f && cloth && fine > 0.3f ? 4 : 2;
+    for (i = 0; i < paths; i++) {
+        k = FOLD[i];
         f32 u = (f32)k / (f32)(NTH - 1) * 2.0f - 1.0f, au = absf(u);
         f32 hx = x + u * hw, hy = top + (f32)dir * hw * 1.25f * (1.0f - sqrtfx(1.0f - u * u * 0.97f));
         f32 lk = len * (0.6f + 0.4f * hsh(id * 131u + (uint32_t)k)), ph = hsh(id * 17u + (uint32_t)k + 50u);
@@ -239,9 +243,8 @@ static SMALL void shroud(f32 x, f32 top, f32 len, f32 hw, f32 a, f32 t, f32 sway
         g_fill(hood, 7, a * 0.4f);
     }
     if (lines > 0.0f) {
-        static const uint8_t FOLD[4] = {0, NTH - 1, 3, 7};
-        int i, js2 = cloth ? 1 : 2;              /* (an outline alone is drawn in longer strokes) */
-        for (i = 0; i < (cloth && fine > 0.3f ? 4 : 2); i++) {       /* its two edges, and two folds that a crowd goes without */
+        int js2 = cloth ? 1 : 2;                 /* (an outline alone is drawn in longer strokes) */
+        for (i = 0; i < paths; i++) {
             f32 ak = a * lines * (i < 2 ? 1.0f : 0.85f * fine);
             k = FOLD[i];
             for (j = js2; j <= NSEG + js2 - 1; j += js2) {
