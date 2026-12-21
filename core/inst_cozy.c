@@ -394,6 +394,20 @@ static APART void pot(const Vis *vis)
     }
 }
 
+static inline SMALL void town_windows(int i, f32 x, f32 top, f32 bw)
+{
+    int row = 0, j;
+    f32 wy;
+    for (wy = top + 4.0f; wy < WY1 - 5.0f; wy += 7.0f, row++)
+        for (j = 0; j < 2; j++) {
+            int pc = (i * 7 + row * 5 + j * 3) % 12;
+            f32 wx = x + 2.5f + (f32)j * (bw - 8.0f);
+            if (j && bw < 11.0f) break;
+            if (hsh((uint32_t)(i * 31 + row * 7 + j) + 440u) < 0.3f) continue;       /* nobody home */
+            g_rect(wx, wy, 3.0f, 3.5f, 0.1f + 0.9f * g_art.cozy.lit[pc]);
+        }
+}
+
 #if G1_FORTH
 #include "forth/cozy.inc"
 #else
@@ -461,22 +475,14 @@ static SMALL void cozy_draw(const Vis *vis)
         g_mode(G_MAX);
         x = WX0;
         for (i = 0; i < 10; i++) {
-            f32 bw = 10.0f + 7.0f * hsh((uint32_t)i + 400u), top = WY1 - 18.0f - 36.0f * hsh((uint32_t)i + 420u), wy;
-            int row = 0;
+            f32 bw = 10.0f + 7.0f * hsh((uint32_t)i + 400u), top = WY1 - 18.0f - 36.0f * hsh((uint32_t)i + 420u);
             if (x + bw > WX1) bw = WX1 - x;
             if (bw < 2.0f) break;
             if (i) g_line(px, py, x, py, 1.0f, 0.7f);
             g_line(x, py, x, top, 1.0f, 0.7f);
             if (hsh((uint32_t)i + 430u) > 0.6f)  /* an aerial */
                 g_line(x + bw * 0.5f, top, x + bw * 0.5f, top - 7.0f, 1.0f, 0.6f);
-            for (wy = top + 4.0f; wy < WY1 - 5.0f; wy += 7.0f, row++)
-                for (j = 0; j < 2; j++) {
-                    int pc = (i * 7 + row * 5 + j * 3) % 12;
-                    f32 wx = x + 2.5f + (f32)j * (bw - 8.0f);
-                    if (j && bw < 11.0f) break;
-                    if (hsh((uint32_t)(i * 31 + row * 7 + j) + 440u) < 0.3f) continue;       /* nobody home */
-                    g_rect(wx, wy, 3.0f, 3.5f, 0.1f + 0.9f * lit[pc]);
-                }
+            town_windows(i, x, top, bw);
             px = x; py = top;
             x += bw;
         }
