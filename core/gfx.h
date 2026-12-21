@@ -33,7 +33,8 @@ extern GFrame *g_draw, *g_previous;
  * raw indices only; the latter count as black for intensity operations. */
 static inline int g_quant(int intensity)
 {
-    int step = (iclamp(intensity, 0, 255) * 12 + 127) / 255;
+    /* Rounded 12/255, exact for every integer input in [0,255]. */
+    int step = (iclamp(intensity, 0, 255) * 771 + 8192) >> 14;
     return step ? step + 3 : 0;
 }
 

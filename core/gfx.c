@@ -53,10 +53,16 @@ static inline void set_level(f32 a)
     glevel = a <= 0.0f ? 0 : (a >= 1.0f ? 255 : (int)(a * 255.0f + 0.5f));
 }
 
+/* Raw system colours 2 and 3 have zero intensity; white stays at 255.
+ * The table avoids a branch and rescaling for every covered pixel. */
+static const uint8_t intensity[16] = {
+    0, 255, 0, 0, 21, 43, 64, 85, 106, 128, 149, 170, 191, 213, 234, 255
+};
+
 /* Blend in intensity space, quantizing only the result. pos is a clipped pixel offset. */
 static inline void ink(uint8_t *fb, int pos, int cov, int mode, int lev)
 {
-    int old = g_expand(h1_pixel(fb, pos)), v;
+    int old = intensity[h1_pixel(fb, pos)], v;
     if (cov > 256)
         cov = 256;
     if (mode == G_PAINT) {
@@ -79,23 +85,50 @@ static inline void put(int x, int y, int cov)
 
 static inline int cov_of(f32 c) { return c <= 0.0f ? 0 : (c >= 1.0f ? 256 : (int)(c * 256.0f)); }
 
-/* Fully covered, clipped pixels [p,end). A solid PAINT span needs no
- * destination reads except for the two possible unpaired endpoints. */
+/* Fully covered, clipped pixels [p,end). Eight pixels per aligned word.
+ * On black, MAX and ADD give exactly the same result as PAINT. */
 static void solid_span(int p, int end)
 {
     uint8_t *fb = g_fb;
-    if (gm == G_PAINT) {
-        int idx = g_quant(glevel);
-        if ((p & 1) && p < end)
-            g_store_index(fb, p++, idx);
+    int mode = gm, lev = glevel, idx = g_quant(lev);
+    uint32_t fill = (uint32_t)idx * 0x11111111u;
+    if (mode != G_PAINT && !lev)
+        return;
+    if ((p & 1) && p < end)
+        ink(fb, p++, 256, mode, lev);
+    if (mode == G_PAINT) {
+        for (; (p & 7) && p + 1 < end; p += 2)
+            fb[p >> 1] = (uint8_t)fill;
+        for (; p + 8 <= end; p += 8)
+            g_fb_w[p >> 3] = fill;
         for (; p + 1 < end; p += 2)
-            fb[p / 2] = (uint8_t)(idx * 17);
-        if (p < end)
-            g_store_index(fb, p, idx);
+            fb[p >> 1] = (uint8_t)fill;
     } else {
-        for (; p < end; p++)
-            ink(fb, p, 256, gm, glevel);
+        while (p + 1 < end) {
+            if (!(p & 7) && p + 8 <= end && !g_fb_w[p >> 3]) {
+                g_fb_w[p >> 3] = fill;
+                p += 8;
+                continue;
+            }
+            int pair = fb[p >> 1];
+            if (!pair)
+                fb[p >> 1] = (uint8_t)fill;
+            else if (mode == G_MAX && idx) {
+                /* Ink indices are ordered above black and the two UI
+                 * colours. White (1) is brighter than every ink. */
+                int lo = pair & 15, hi = pair >> 4;
+                if (lo != 1 && lo < idx) lo = idx;
+                if (hi != 1 && hi < idx) hi = idx;
+                fb[p >> 1] = (uint8_t)(lo | (hi << 4));
+            } else {
+                ink(fb, p, 256, mode, lev);
+                ink(fb, p + 1, 256, mode, lev);
+            }
+            p += 2;
+        }
     }
+    if (p < end)
+        ink(fb, p, 256, mode, lev);
 }
 
 /* a horizontal run from xa to xb (edges, in pixel units), rows weighted by cy (0..256) */
@@ -173,9 +206,15 @@ void g_disc(f32 cx, f32 cy, f32 r, f32 a)
         xb = imin(FB_W - 1, ifloor(cx + hw) + 1);
         for (x = xa; x <= xb; x++) {
             f32 dx = (f32)x - cx, d2 = dx * dx + dy2;
-            if (d2 <= ri2)
-                put(x, y, 256);
-            else if (d2 < ro2)
+            if (d2 <= ri2) {
+                /* The fully covered pixels form one interval. Find the
+                 * far end with the same FP32 test, even on clipped rows. */
+                int last = xb;
+                while (last > x && ((f32)last - cx) * ((f32)last - cx) + dy2 > ri2)
+                    last--;
+                solid_span(y * FB_W + x, y * FB_W + last + 1);
+                x = last;
+            } else if (d2 < ro2)
                 put(x, y, cov_of(ro - sqrtfx(d2)));
         }
     }
@@ -254,7 +293,11 @@ void g_ellipse(f32 cx, f32 cy, f32 rx, f32 ry, f32 w, f32 a)
             f32 dx = (f32)x - cx;
             f32 f2 = dx * dx * irx2 + dy * dy * iry2, f, g2, d;
             if (w <= 0.0f && f2 < 0.5f) {      /* well inside a filled one */
-                put(x, y, 256);
+                int last = x1;
+                while (last > x && ((f32)last - cx) * ((f32)last - cx) * irx2 + dy * dy * iry2 >= 0.5f)
+                    last--;
+                solid_span(y * FB_W + x, y * FB_W + last + 1);
+                x = last;
                 continue;
             }
             if (f2 < 1e-6f)

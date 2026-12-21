@@ -85,6 +85,14 @@ System colours follow screen brightness. The normal drawing API still takes cont
 intensities: blend in intensity space and quantize on write. System indices are categorical,
 not the three faintest shades. Keep them out of intensity effects. Animation and ordinary
 UI drawing share black and the twelve ink shades. No per-pixel layer or third buffer is needed.
+
+Fully covered runs in rectangles, polygons, discs and filled ellipses use
+`solid_span`. PAINT overwrites eight aligned pixels per word. MAX and ADD
+can do the same on black. For nonempty pairs MAX compares ink indices,
+preserving white; ADD blends in intensity space before rounding. Antialiased
+edges and unpaired endpoints still use the scalar blend. `tests/ink.c`
+checks alignment, system colours and all 256 source levels.
+
 Each buffer has its own palette. The dirty pass compares the new index through
 `h1_palette()` with the previous index through `h1_panel_palette()`. XOR compares
 eight indices at once. A 16-bit change mask identifies recoloured entries; if only
