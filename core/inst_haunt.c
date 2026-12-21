@@ -112,17 +112,18 @@ static void haunt_render(Voice *v, const Blk *b, f32 *out, int n)
 
     for (i = 0; i < n; i++) {
         f32 x, nz = noise_s(&v->u[0]), lo, bp;
+        const f32 harmonic = tsin(p2);           /* same phase for bell, shadow and upper voice */
         switch (algo) {
         default: x = tsin(p0) + 0.8f * tsin(p1); break;
         case 2: fbk = tsin(p0 + 0.19f * fbk); x = 1.3f * fbk + 0.4f * tsin(p1); break;
         case 5:                                  /* (s[10], s[11]: two more of the bell's partials) */
             v->s[10] += d0 * 5.4f; if (v->s[10] >= 1.0f) v->s[10] -= (f32)(int)v->s[10];
             v->s[11] += d0 * 1.19f; if (v->s[11] >= 1.0f) v->s[11] -= 1.0f;
-            x = tsin(p0) + 0.8f * tsin(p1) + bell * (bl2 * tsin(p2) + bl5 * tsin(v->s[10]) + 0.7f * tsin(v->s[11]));
+            x = tsin(p0) + 0.8f * tsin(p1) + bell * (bl2 * harmonic + bl5 * tsin(v->s[10]) + 0.7f * tsin(v->s[11]));
             break;
         case 6: x = 1.4f * tsin(p0 + 0.2f * swell * tsin(p1 * 2.0f)) + 0.8f * tsin(p1); break;
         }
-        x = x * tone * 0.5f + shadow * 0.5f * tsin(p2) * (algo == 5 ? 0.0f : 1.0f) + up * tsin(p2);
+        x = x * tone * 0.5f + shadow * 0.5f * harmonic * (algo == 5 ? 0.0f : 1.0f) + up * harmonic;
         if (algo == 4) {
             f32 src = pulse_bl(p0, d0, 0.3f) + 0.6f * pulse_bl(p1, d1, 0.3f) + shadow * pulse_bl(p2, d2, 0.3f) + H.fog * 0.5f * nz, a1, a2;
             SVF_TICK(fw, &v->s[0], src, lo, a1);

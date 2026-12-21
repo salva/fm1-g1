@@ -873,6 +873,22 @@ void g_beam(f32 x0, f32 y0, f32 x1, f32 y1, f32 w0, f32 w1, f32 a0, f32 a1, f32 
         }
         al = ((f32)xa - x0) * ux + ry * uy;      /* along the axis, and across it */
         pe = ((f32)xa - x0) * uy - ry * ux;
+        /* Fog and reflections have constant coverage across each row,
+         * except at the caps. Keep the same axis steps and Bayer phase. */
+        if (dy == 0.0f && h0 == h1 && a0 == a1) {
+            f32 edge = maxf(1.0f, 1.0f + soft * (h0 - 1.0f));
+            f32 coverage = sat((h0 - absf(pe)) / edge + bias);
+            if (coverage <= 0.0f) continue;
+            int value = (int)(coverage * a0 * 65535.0f);
+            for (x = xa; x <= xb; x++, al += ux) {
+                if (al <= -0.5f || al >= len + 0.5f) continue;
+                int v = value;
+                if (al < 0.5f) v = (int)(coverage * (al + 0.5f) * a0 * 65535.0f);
+                else if (al > len - 0.5f) v = (int)(coverage * (len + 0.5f - al) * a0 * 65535.0f);
+                put_soft(fb, x, y, v);
+            }
+            continue;
+        }
         for (x = xa; x <= xb; x++, al += ux, pe += uy) {
             f32 t, hw, e, c, d = pe < 0.0f ? -pe : pe;
             if (al <= -0.5f || al >= len + 0.5f)

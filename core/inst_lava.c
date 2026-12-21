@@ -171,19 +171,44 @@ static SMALL void contour_span(int p, int q, const f32 *x, const f32 *y,
 }
 #endif
 
+/* A row of grid vertices above the contour. Adjacent words share the
+ * boundary vertex; a crossing on the seam belongs to both cells. */
+enum { RUN = 20 };
+_Static_assert(GN - 1 == 2 * RUN && RUN < 31, "two contour masks per row");
+static inline uint32_t level_mask(const f32 *row, f32 level, int n)
+{
+    uint32_t bits = 0;
+    for (int i = 0; i <= n; i++)
+        bits |= (uint32_t)(row[i] > level) << i;
+    return bits;
+}
+
 static void contour(f32 level, f32 w, f32 a, int cells)
 {
     f32 *field = g_art.lava.field;
     f32 cell = 240.0f / (f32)cells;
-    int i, j;
+    uint32_t above[2] = {level_mask(field, level, RUN), level_mask(field + RUN, level, cells - RUN)};
+    int j;
     for (j = 0; j < cells; j++) {
         const f32 *r0 = &field[j * GN], *r1 = r0 + GN;
-        for (i = 0; i < cells; i++) {
+        uint32_t top = 0, bottom = 0, active = 0;
+        int base = -RUN;
+        /* Visit only cells with a sign change, in the same left-to-right
+         * order as the spline scratch. Three connected edges suffice. */
+        while (active || base < RUN) {
+            if (!active) {
+                base += RUN;
+                int n = imin(RUN, cells - base);
+                top = above[base / RUN];
+                bottom = above[base / RUN] = level_mask(r1 + base, level, n);
+                active = ((top ^ bottom) | (top ^ (top >> 1)) | (bottom ^ (bottom >> 1))) & ((1u << n) - 1);
+                if (!active) continue;
+            }
+            int bit = __builtin_ctz(active), i = base + bit;
+            active &= active - 1;
+            int m = ((top >> bit) & 3) | (((bottom >> bit) & 1) << 3) | (((bottom >> bit) & 2) << 1);
             f32 fa = r0[i] - level, fb = r0[i + 1] - level, fc = r1[i + 1] - level, fd = r1[i] - level;
-            int m = (fa > 0.0f) | ((fb > 0.0f) << 1) | ((fc > 0.0f) << 2) | ((fd > 0.0f) << 3);
             f32 x0 = (f32)i * cell, y0 = (f32)j * cell, ex[4], ey[4];
-            if (m == 0 || m == 15)
-                continue;
             /* where the line crosses each edge: top, right, bottom, left */
             if ((fa > 0) != (fb > 0)) { ex[0] = x0 + cross(fa, fb, cell); ey[0] = y0; }
             if ((fb > 0) != (fc > 0)) { ex[1] = x0 + cell; ey[1] = y0 + cross(fb, fc, cell); }
@@ -228,6 +253,7 @@ static SMALL void lava_field(int algo, f32 pool, f32 strata, f32 swirl, f32 heat
     for (j = 0; j <= cells; j++) {
         f32 y = (f32)j * cell, py = pool * smooth01((y - 196.0f) * (1.0f / 40.0f)), shear = (lean_s - 0.0f) * (y - 150.0f) * 0.55f;
         f32 *row = &field[j * GN];
+        f32 ripple = heat > 0.02f ? sin_turns(y * 0.016f - boil * 0.13f) : 0.0f;
         for (i = 0; i <= cells; i++) {
             f32 x = (f32)i * cell - shear, yy = y, fsum = py;
             if (swirl > 0.0f) {                  /* HOOVER: the lamp drawn down a drain, more the nearer the middle */
@@ -244,7 +270,7 @@ static SMALL void lava_field(int algo, f32 pool, f32 strata, f32 swirl, f32 heat
             if (strata > 0.0f)
                 fsum = fsum * 0.8f + (y + 14.0f * sin_turns(x * 0.004f + boil * 0.02f)) * (1.0f / 40.0f);
             if (heat > 0.02f)                    /* HEAT: it boils */
-                fsum *= 1.0f + heat * 0.3f * sin_turns(x * 0.013f + boil * 0.16f) * sin_turns(y * 0.016f - boil * 0.13f);
+                fsum *= 1.0f + heat * 0.3f * sin_turns(x * 0.013f + boil * 0.16f) * ripple;
             row[i] = fsum;
         }
     }
