@@ -107,7 +107,8 @@ uint8_t *page_value(int pg, int i)
 
 /* ---- state ------------------------------------------------------------------------------ */
 static int page = PG_HOME;
-static uint32_t now, last_ms, frame_n;
+static uint32_t now, last_frame_ms, frame_n;
+static int control_clock;
 static f32 tsec;
 static Vis vis;
 static int art_pending, drawing;
@@ -142,7 +143,7 @@ static int toast_pips = -1;
 static uint32_t clear_all_ms;                    /* REC held three seconds: when it asked to be pressed again */
 static int clear_all;
 
-static SeqInfo seq;                              /* the sequencer, as of this frame */
+static SeqInfo seq;                              /* latest control or frame snapshot */
 static int seq_write_was;
 static int layer_rec_was, layers_n;              /* a take going into a layer, and how many layers there are */
 static uint32_t enc_ms[H1_NENC];
@@ -679,6 +680,7 @@ SMALL void h1_button(int btn, int down)
     if (btn < 0 || btn >= H1_NBTN)
         return;
     if (!down) {
+        if (!(btn_held & (1u << btn))) return;   /* stale release after reset or cancelled EDIT */
         btn_held &= ~(1u << btn);
         if (btn == H1_BTN_PLAY) {
             if (lv_defer && !lv_used && now - btn_ms[btn] < 600u)
@@ -1466,6 +1468,16 @@ static void draw_page(void)
     }
 }
 
+/* Opt in until the next init/load. Evaluate the previous sample's holds
+ * before its release edge, even if the LCD still owns both surfaces. */
+void h1_control_tick(uint32_t now_ms)
+{
+    control_clock = 1;
+    now = now_ms;
+    holds();
+    eng_seq_info(&seq);
+}
+
 void ui_frame(uint32_t now_ms)
 {
     f32 dt;
@@ -1473,14 +1485,16 @@ void ui_frame(uint32_t now_ms)
     if (drawing || rects_left)                   /* neither the art nor the draw target is reentrant */
         return;
     drawing = 1;
-    now = now_ms;
-    dt = clampf((f32)(now - last_ms) * 0.001f, 0.001f, 0.05f);
+    dt = clampf((f32)(now_ms - last_frame_ms) * 0.001f, 0.001f, 0.05f);
     if (!frame_n)
         dt = 0.016f;
-    last_ms = now;
+    last_frame_ms = now_ms;
     frame_n++;
     tsec += dt;
-    holds();
+    if (!control_clock) {                        /* frame-only ports keep their original clock */
+        now = now_ms;
+        holds();
+    }
 
     eng_snapshot(&vis);
     eng_seq_info(&seq);
@@ -1565,6 +1579,33 @@ void ui_frame(uint32_t now_ms)
 
 SMALL void ui_init(void)
 {
+    int i;
+    /* Also called on state load. Keep the port callbacks and loaded st,
+     * but no pending input, gesture, save request or animation from before. */
+    now = last_frame_ms = frame_n = 0;
+    control_clock = drawing = usb_host = 0;
+    page = PG_HOME;
+    active_col = 0;
+    tsec = 0.0f;
+    vrng = 0x9E3779B9u;
+    vis = (Vis){0};
+    seq = (SeqInfo){0};
+    seq_write_was = layer_rec_was = layers_n = 0;
+    loop_full_was = eng_loop_full();
+    for (i = 0; i < H1_NKEYS; i++)
+        key_down[i] = key_note[i] = 0;
+    for (i = 0; i < H1_NBTN; i++)
+        btn_ms[i] = btn_fired[i] = 0;
+    for (i = 0; i < H1_NENC; i++)
+        enc_ms[i] = 0;
+    for (i = 0; i < 4; i++) {
+        knob_touch[i] = 9.0f;
+        vk[i] = vkv[i] = col_v[i] = col_vv[i] = 0.0f;
+    }
+    toast_s[0] = 0;
+    toast_pips = -1;
+    page_t = toast_t = vol_t = ring_up = 9.0f;
+    ring_x = ring_v = 0.0f;
     art_pending = 1;
     vis.fresh = 1;
     vis.algo = vis.algo_prev = st.ip[st.inst].algo;
@@ -1578,14 +1619,14 @@ SMALL void ui_init(void)
     rects = rects_left = 0;
     present_bytes = 0;
     palette_keys[0][4] = palette_keys[1][4] = 0;
-    dirty = 0;                                   /* what is in RAM is what was loaded: nothing to save */
+    dirty = save_asked = 0;
+    dirty_ms = clear_all_ms = lv_key_ms = 0;
     btn_held = 0;                                /* (and no button is down) */
     ring_kind = 0;
-    lv_play = lv_defer = 0;
+    lv_play = lv_defer = lv_used = lv_key_fired = 0;
     lv_key = -1;
     clear_all = 0;
-    glob_held = -1;
-    master_raw = -1;
+    glob_held = master_raw = vol_seen = edit_at = -1;
     ring_t = 9.0f;
 }
 
