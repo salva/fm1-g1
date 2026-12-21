@@ -181,81 +181,18 @@ static void contour(f32 level, f32 w, f32 a)
     }
 }
 
-static void lava_draw(const Vis *vis)
+static SMALL void lava_field(int algo, f32 pool, f32 strata, f32 swirl, f32 heat)
 {
     f32 *field = g_art.lava.field;
-    LavaBlob *bl = g_art.lava.bl;
-    f32 dt = vis->dt, t = vis->t, fold = vis->k[0], heat = vis->k[1], lean = (vis->k[2] - 0.0f), sub = vis->k[3];
-    f32 speed = 0.35f + 1.6f * heat, nlev = 2.0f + fold * 6.0f, mt = smooth01(vis->algo_t), pool = 2.6f, strata = 0.0f, swirl = 0.0f;
-    int i, j, b, algo = mt < 0.5f ? vis->algo_prev : vis->algo, nb = 0, act[NBLOB];
-    f32 ax[NBLOB], ay[NBLOB], air[NBLOB], as[NBLOB], dim = 0.2f + 0.8f * absf(2.0f * mt - 1.0f);
-
-    if (vis->fresh) {
-        for (i = 0; i < NBLOB; i++) {
-            bl[i].x = 30.0f + (f32)((i * 67) % 180);
-            bl[i].y = 228.0f;
-            bl[i].vy = bl[i].s = bl[i].pop = bl[i].popv = 0.0f;
-            bl[i].r = 22.0f;
-        }
-        for (i = 0; i < NVOICE; i++)
-            seen_s[i] = vis->v[i].serial;
-        lev_s = 0.0f;
-        lean_s = lean;
-    }
-    lev_s += (minf(1.0f, vis->level * 3.0f) - lev_s) * minf(1.0f, dt * 6.0f);
-    lean_s += (lean - lean_s) * minf(1.0f, dt * 6.0f);
-    boil += dt * speed;
-    hoov_turn = fractf(hoov_turn + dt * (0.05f + 0.3f * fold + 0.5f * lev_s));
-
-    /* the notes: each rises to its own height, higher notes higher, and sinks when it is let go */
-    for (i = 0; i < NVOICE; i++) {
-        const VVoice *v = &vis->v[i];
-        f32 want = 0.0f, ty = 232.0f;
-        if (v->serial != seen_s[i]) {
-            seen_s[i] = v->serial;
-            bl[i].popv += 5.0f;
-            if (bl[i].s < 0.05f) {
-                bl[i].y = 222.0f;
-                bl[i].vy = 0.0f;
-            }
-        }
-        if (v->on) {
-            want = v->env;
-            bl[i].x += (key_x(v->pitch) - bl[i].x) * minf(1.0f, dt * 7.0f);
-            if (v->gate)
-                ty = clampf(176.0f - (v->pitch - 36.0f) * 2.3f, 44.0f, 176.0f) + 9.0f * sin_turns(boil * 0.13f + (f32)i * 0.27f);
-        }
-        spring(&bl[i].y, &bl[i].vy, ty, 1.6f + 2.4f * heat, dt);
-        spring_z(&bl[i].pop, &bl[i].popv, 0.0f, 16.0f, 0.3f, dt);
-        bl[i].s += (want - bl[i].s) * minf(1.0f, dt * (want > bl[i].s ? 9.0f : 3.0f));
-        bl[i].r = 21.0f * (0.75f + 0.25f * bl[i].s) * (1.0f + 0.3f * bl[i].pop);
-    }
-    /* the lamp's own blobs, always going up and down, so it is never still */
-    for (i = 0; i < NRES; i++) {
-        b = NVOICE + i;
-        bl[b].x = 40.0f + (f32)i * 54.0f + 22.0f * sin_turns(boil * 0.031f + (f32)i * 0.4f);
-        bl[b].y = 150.0f + 76.0f * sin_turns(boil * (0.021f + 0.006f * (f32)i) + (f32)i * 0.29f);
-        bl[b].s = 0.55f;
-        bl[b].r = 13.0f + 4.0f * (f32)(i & 1);
-    }
-    b = NVOICE + NRES;                           /* SUB: the big one in the deep */
-    bl[b].x = 120.0f + 40.0f * sin_turns(boil * 0.017f);
-    bl[b].y = 196.0f - 22.0f * sub + 8.0f * sin_turns(boil * 0.05f);
-    bl[b].s = sub * (0.6f + 0.6f * lev_s);
-    bl[b].r = 30.0f + 34.0f * sub;
+    const LavaBlob *bl = g_art.lava.bl;
+    f32 ax[NBLOB], ay[NBLOB], air[NBLOB], as[NBLOB];
+    int i, j, b, nb = 0;
 
     for (i = 0; i < NBLOB; i++)
         if (bl[i].s > 0.02f) {
-            act[nb] = i;
             ax[nb] = bl[i].x; ay[nb] = bl[i].y; air[nb] = 1.0f / bl[i].r; as[nb] = bl[i].s;
             nb++;
         }
-    if (algo == 8)                               /* HOOVER: how far round the vortex turns, with the sweep */
-        swirl = (0.22f + 0.5f * fold) * (0.75f + 0.25f * tsin(hoov_turn)) * (0.7f + 0.3f * lev_s) * dim;
-    if (algo == 7) {                             /* QUAKE: the whole screen is ground, in layers */
-        strata = 1.0f;
-        pool = 0.0f;
-    }
 
     /* the field */
     for (j = 0; j < GN; j++) {
@@ -281,6 +218,83 @@ static void lava_draw(const Vis *vis)
             row[i] = fsum;
         }
     }
+}
+
+#if G1_FORTH
+#include "forth/lava.inc"
+#else
+static void lava_draw(const Vis *vis)
+{
+    LavaBlob *bl = g_art.lava.bl, *deep;
+    f32 dt = vis->dt, fold = vis->k[0], heat = vis->k[1], lean = (vis->k[2] - 0.0f), sub = vis->k[3];
+    f32 speed = 0.35f + 1.6f * heat, nlev = 2.0f + fold * 6.0f, mt = smooth01(vis->algo_t), pool = 2.6f, strata = 0.0f, swirl = 0.0f;
+    int i, algo = mt < 0.5f ? vis->algo_prev : vis->algo;
+    f32 dim = 0.2f + 0.8f * absf(2.0f * mt - 1.0f);
+
+    if (vis->fresh) {
+        for (i = 0; i < NBLOB; i++) {
+            LavaBlob *q = &bl[i];
+            q->x = 30.0f + (f32)((i * 67) % 180);
+            q->y = 228.0f;
+            q->vy = q->s = q->pop = q->popv = 0.0f;
+            q->r = 22.0f;
+        }
+        for (i = 0; i < NVOICE; i++)
+            seen_s[i] = vis->v[i].serial;
+        lev_s = 0.0f;
+        lean_s = lean;
+    }
+    lev_s += (minf(1.0f, vis->level * 3.0f) - lev_s) * minf(1.0f, dt * 6.0f);
+    lean_s += (lean - lean_s) * minf(1.0f, dt * 6.0f);
+    boil += dt * speed;
+    hoov_turn = fractf(hoov_turn + dt * (0.05f + 0.3f * fold + 0.5f * lev_s));
+
+    /* the notes: each rises to its own height, higher notes higher, and sinks when it is let go */
+    for (i = 0; i < NVOICE; i++) {
+        const VVoice *v = &vis->v[i];
+        LavaBlob *q = &bl[i];
+        f32 want = 0.0f, ty = 232.0f;
+        if (v->serial != seen_s[i]) {
+            seen_s[i] = v->serial;
+            q->popv += 5.0f;
+            if (q->s < 0.05f) {
+                q->y = 222.0f;
+                q->vy = 0.0f;
+            }
+        }
+        if (v->on) {
+            want = v->env;
+            q->x += (key_x(v->pitch) - q->x) * minf(1.0f, dt * 7.0f);
+            if (v->gate)
+                ty = clampf(176.0f - (v->pitch - 36.0f) * 2.3f, 44.0f, 176.0f) + 9.0f * sin_turns(boil * 0.13f + (f32)i * 0.27f);
+        }
+        spring(&q->y, &q->vy, ty, 1.6f + 2.4f * heat, dt);
+        spring_z(&q->pop, &q->popv, 0.0f, 16.0f, 0.3f, dt);
+        q->s += (want - q->s) * minf(1.0f, dt * (want > q->s ? 9.0f : 3.0f));
+        q->r = 21.0f * (0.75f + 0.25f * q->s) * (1.0f + 0.3f * q->pop);
+    }
+    /* the lamp's own blobs, always going up and down, so it is never still */
+    for (i = 0; i < NRES; i++) {
+        LavaBlob *q = &bl[NVOICE + i];
+        q->x = 40.0f + (f32)i * 54.0f + 22.0f * sin_turns(boil * 0.031f + (f32)i * 0.4f);
+        q->y = 150.0f + 76.0f * sin_turns(boil * (0.021f + 0.006f * (f32)i) + (f32)i * 0.29f);
+        q->s = 0.55f;
+        q->r = 13.0f + 4.0f * (f32)(i & 1);
+    }
+    deep = &bl[NVOICE + NRES];                           /* SUB: the big one in the deep */
+    deep->x = 120.0f + 40.0f * sin_turns(boil * 0.017f);
+    deep->y = 196.0f - 22.0f * sub + 8.0f * sin_turns(boil * 0.05f);
+    deep->s = sub * (0.6f + 0.6f * lev_s);
+    deep->r = 30.0f + 34.0f * sub;
+
+    if (algo == 8)                               /* HOOVER: how far round the vortex turns, with the sweep */
+        swirl = (0.22f + 0.5f * fold) * (0.75f + 0.25f * tsin(hoov_turn)) * (0.7f + 0.3f * lev_s) * dim;
+    if (algo == 7) {                             /* QUAKE: the whole screen is ground, in layers */
+        strata = 1.0f;
+        pool = 0.0f;
+    }
+
+    lava_field(algo, pool, strata, swirl, heat);
 
     /* FOLD many contour lines, each higher one brighter */
     for (i = 0; i < 8; i++) {
@@ -307,9 +321,9 @@ static void lava_draw(const Vis *vis)
             }
             g_disc(ex + lean_s * (ey - 150.0f) * 0.55f, ey, 1.5f + 3.0f * bl[i].s + 2.0f * maxf(0.0f, bl[i].pop), sat(bl[i].s * 2.0f) * dim);
         }
-    (void)t; (void)act;
 }
 
+#endif
 const InstDef inst_lava = {
     "LAVA",
     {255, 72, 168},
