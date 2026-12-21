@@ -108,6 +108,20 @@ LAVA. `--only knot` permite aislar un instrumento. El banco comprueba la
 unión `g_art`, paletas, panel incremental RGB565, RNG y avisos, no todas
 las variables estáticas privadas. Sólo BARD admite cambios de imagen
 respecto al original (0,6 % de píxeles y 0,15 % de MAE de índice / 12).
+`tests/eggs.c` con la VM cubre también las pulsaciones sostenidas que no
+activa la partitura de `artbench` (52 comprobaciones superadas).
+
+Secuencia estándar de COZY, `fm1-live` 0.6.0 estricto, 6,8 s. Tiempos
+máximos en µs; el recuento incluye el arranque.
+
+| Núcleos | Fotogramas | Audio | Dibujo | Intervalo Control |
+|---|---:|---:|---:|---:|
+| 2 | 169 → 153 | 2577 → 2537 | 33030 → 35488 | 69008 → 72020 |
+| 1 | 162 → 146 | 2950 → 2864 | 34081 → 36435 | 75464 → 78968 |
+
+Cada ejecución produjo 276 992 fotogramas de audio, sin perder recargas,
+desbordar eventos ni agotar esperas LCD. Falta medir la pila máxima de
+Control y la respuesta a los controles en hardware.
 
 ## Referencia histórica: prototipo de tres instrumentos (`a496e86`)
 

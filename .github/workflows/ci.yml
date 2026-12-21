@@ -46,6 +46,8 @@ jobs:
           cc -Icore -DG1_FORTH=1 core/artpath.c tests/artpath.c -o build/test-artpath
           build/test-artpath
           python3 tests/artbench.py --runs 1
+          cc -std=c11 -O2 -ffp-contract=off -DG1_FORTH=1 core/*.c tests/eggs.c -o build/art-eggs -lm
+          build/art-eggs
           G1_FORTH=1 sh tests/run_rtos.sh
       # any saved state and any panel input, with the compiler's address and undefined-behaviour checkers on
       - name: The crash hunt (tests/fuzz.c)
