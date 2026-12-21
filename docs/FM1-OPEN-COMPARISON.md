@@ -111,8 +111,8 @@ returns when DMA is busy and checks a 4 ms budget between submissions. That
 budget is not a hard deadline. Its UI renderer can regenerate a band.
 
 G1 keeps two complete 4-bit pictures with their own palettes, a 120-byte
-8 × 8 bitmap and two DMA bands borrowed from the retired picture. `app/display.h`
-waits through the final transfer. Full-screen pixel time alone is about 21 ms
+8 × 8 tile bitmap and two dedicated 240 × 16 DMA bands. On FreeRTOS the next
+draw overlaps transfer; the next swap waits for completion. Full-screen pixel time alone is about 21 ms
 at 44 Mbit/s or 76.8 ms at 12 Mbit/s. These are wire-time estimates, not
 measured key latency.
 

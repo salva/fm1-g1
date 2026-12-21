@@ -118,18 +118,24 @@ An unused palette change needs no transfer. Startup forces a complete repaint.
 4. `h1_present_next()` takes horizontal runs, combining two rows when the entire run
    continues below. A dry run on a local bitmap copy provides totals before iteration.
    The simulator charges 200 bytes of setup per rectangle in addition to RGB565 pixels.
-5. `app/display.h` expands A into two alternating 240 × 20 RGB565 bands inside B.
-   Each rectangle is 8 or 16 lines tall. Conversion overlaps the preceding DMA.
-   Synchronize before launching another transfer and after the last one. On timeout
-   stop SPI, restore its configuration, cancel iteration and force a full repaint.
-6. Only now may drawing clear B. The next frame reverses the roles. Drawing and
-   transmission are sequential, so budget for **both** times. A full repaint uses
+5. `app/display.h` expands A into two dedicated 240 × 16 RGB565 bands (15,360 B).
+   Each rectangle is 8 or 16 lines tall. While DMA reads one band the other
+   can hold a staged rectangle. Synchronize before changing the window. On
+   timeout stop SPI, restore its configuration, cancel iteration and repaint.
+6. On FreeRTOS hardware, once A is immutable, `h1_frame_dedicated()` draws B.
+   Its non-yielding poll advances the same transfer as the cooperative LCD task.
+   Fence the final DMA before swapping again, changing SPI speed or handing the
+   display to another owner. An empty iterator alone does not release a staged
+   band or an in-flight DMA. The synchronous port drains before drawing again.
+   A full repaint uses
    15 transfers and 115,200 pixel bytes (about 21 ms at 44 Mbit/s before setup).
 
 Before the first draw, G1FS borrows the draw target for up to 18,748 contiguous
 bytes of loop and SONG. `ui_init()` must preserve them while loading the state.
 `tests/display.c` models delayed DMA and timeouts at each full-screen transfer
 and each LCD window setup phase. PERF reports planned traffic even on timeout.
+With overlap, DRAW includes polls and SEND measures elapsed time from submission
+to completion; adding them double-counts concurrent work.
 
 `tests/panel.py` compares the simulated LCD after actual dirty transfers against the panel
 snapshot across all instruments. For visual comparisons use `python3 tests/panel.py
@@ -341,7 +347,8 @@ G1's packed pool:
 
 | Buffer | Bytes |
 |---|---|
-| Two frames including palettes and shared DMA storage | 57,664 |
+| Two frames including palettes | 57,664 |
+| Separate DMA bands (outside the pool) | 15,360 |
 | String delay lines (8 voices, 2 each) | 65,536 |
 | Echo | 65,536 |
 | Reverb | 48,024 |

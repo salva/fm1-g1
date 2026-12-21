@@ -61,12 +61,15 @@ interrupción ni CPU1 llama al núcleo FreeRTOS.
   anteriores, sin perder los de TRS. El pánico tiene una marca independiente
   del canal y del espacio en la cola. CC 119 informa del intervalo máximo
   entre pasadas y del número de desbordamientos.
-* **LCD** recibe una imagen completa. Compara los colores reales, rota las
-  dos superficies y usa la retirada para la doble DMA. Cede tras la primera
-  banda, al cambiar el milisegundo o tras cuatro bandas. Ambas superficies
-  quedan reservadas hasta la última sincronización o la recuperación SPI.
-  Mientras tanto continúa la entrada y se omite el siguiente dibujo si
-  hace falta. Linux espera la entrega para que las capturas sean deterministas.
+* **LCD** compara los colores reales y rota las dos superficies. Reserva la
+  última imagen y su paleta, pero deja libre la otra para el siguiente dibujo.
+  Las dos bandas RGB565 de 240 × 16 ocupan 15 360 bytes independientes.
+  LCD cede tras la primera banda, al cambiar el milisegundo o tras cuatro
+  bandas. Durante el dibujo, Control puede convertir una banda libre o
+  enviarla si SPI ha terminado, sin ceder dentro de esa operación. Antes de
+  volver a rotar espera la última DMA o la recuperación SPI. SEND incluye
+  tiempo de dibujo concurrente; no se suma a DRAW. Linux espera la entrega
+  para que las capturas sean deterministas.
 * **Storage** es el único dueño de G1FS después del montaje. Control copia
   estado, LOOP y SONG sin modificar la grabación. Si audio interviene, se
   descarta la captura. El escritor secuencial conserva la continuación en
@@ -92,6 +95,8 @@ con `7047d7a` antes de publicar el resultado local. CI también compara el
 cargador RAM `loader/ota.bin` con la compilación normal.
 
 ## Coste y pruebas
+
+Medidas históricas anteriores a las bandas independientes y a Art Forth:
 
 | Variante 0.2.0 | Imagen (B) | SRAM usada (B) | Libre tras reserva de 8192 B |
 |---|---:|---:|---:|
