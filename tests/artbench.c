@@ -10,7 +10,7 @@
 enum { FRAMES = ART_FRAMES };
 static uint16_t panel[FB_W * FB_H];
 static f32 scope[SCOPE_N];
-static uint32_t ms, rng = 0x9e3779b9u;
+static uint32_t ms, rng;
 static Vis v;
 
 /* GNU ld wraps external calls from the instruments and VM builtins. Keep
@@ -131,7 +131,7 @@ static void emit(const void *p, size_t n)
     if (fwrite(p, 1, n, stdout) != n) exit(1);
 }
 
-static void trace(const InstDef *in, int a, int f)
+static int trace(const InstDef *in, int a, int f)
 {
     const uint8_t *pixels = h1_panel();
     const uint16_t *pal = h1_panel_palette();
@@ -147,53 +147,56 @@ static void trace(const InstDef *in, int a, int f)
         }
         lit += rgb != 0;
     }
-    if (!lit) {
-        fprintf(stderr, "%s start=%d frame=%d blank panel\n", in->name, a, f);
-        exit(1);
-    }
-    /* Compare the active workspace, excluding struct padding and other
-     * union members. File-private state is exercised by subsequent draws. */
+    /* Include unused storage to catch stray writes. Normalize only the
+     * active type's padding, never the live workspace or its history. */
     Art art;
-    size_t n;
     memcpy(&art, &g_art, sizeof art);
-    if (in == &inst_bard) {
-        n = sizeof art.bard;
-        for (int i = 0; i < ART_COUNT(art.bard); i++)
-            memset((uint8_t *)&art.bard[i] + 5, 0, offsetof(Neume, serial) - 5);
-    } else if (in == &inst_tilt) {
-        n = sizeof art.tilt;
-        for (int i = 0; i < ART_COUNT(art.tilt.ball); i++) {
-            size_t end = offsetof(Ball, drawn) + 1;
-            memset((uint8_t *)&art.tilt.ball[i] + end, 0, sizeof(Ball) - end);
-        }
-    } else {
-        n = sizeof art.cozy;
-    }
+#define PAD(array, type, last, end) do { \
+    size_t begin = offsetof(type, last) + sizeof(array[0].last); \
+    for (int i = 0; i < ART_COUNT(array); i++) \
+        memset((uint8_t *)&array[i] + begin, 0, (end) - begin); \
+} while (0)
+    if (in == &inst_bard) PAD(art.bard, Neume, voice, offsetof(Neume, serial));
+    if (in == &inst_tilt) PAD(art.tilt.ball, Ball, drawn, sizeof(Ball));
+    if (in == &inst_koi) PAD(art.koi.fish, Fish, chase, sizeof(Fish));
+    if (in == &inst_orbit) PAD(art.orbit.fly, OrbitFly, kind, sizeof(OrbitFly));
+    if (in == &inst_turbo) PAD(art.turbo, TurboObject, lit, offsetof(TurboObject, seed));
+#undef PAD
     printf("%s %d %d %d %d %d %d %zu %d\n", in->name, a, f, v.algo,
-           FB_W, H1_FB_BYTES, H1_PALETTE_SIZE, n, cue);
+           FB_W, H1_FB_BYTES, H1_PALETTE_SIZE, sizeof art, cue);
     emit(pixels, H1_FB_BYTES);
     emit(pal, H1_PALETTE_SIZE * sizeof *pal);
     emit(&rng, sizeof rng);
-    emit(&art, n);
+    emit(&art, sizeof art);
+    return lit != 0;
+}
+
+static int instrument_cue(const InstDef *in)
+{
+    if (in == &inst_cozy) return CUE_COZY;
+    if (in == &inst_tilt) return CUE_TILT;
+    if (in == &inst_koi) return CUE_KOI;
+    if (in == &inst_pip) return CUE_PIP;
+    if (in == &inst_turbo) return CUE_TURBO;
+    if (in == &inst_orbit) return CUE_ORBIT;
+    if (in == &inst_haunt) return CUE_HAUNT;
+    return -1;
 }
 
 int main(int argc, char **argv)
 {
-    const InstDef *targets[] = {&inst_cozy, &inst_bard, &inst_tilt};
-    if (argc != 2 || (strcmp(argv[1], "time") && strcmp(argv[1], "trace"))) return 2;
+    if ((argc != 2 && argc != 3) || (strcmp(argv[1], "time") && strcmp(argv[1], "trace"))) return 2;
     int timing = !strcmp(argv[1], "time");
     h1_init(44100);
-    v.rng = &rng;
-    v.scope = scope;
-    for (int k = 0; k < ART_COUNT(targets); k++) {
-        int i = 0;
-        while (i < NINST && insts[i] != targets[k]) i++;
-        if (i == NINST) return 2;
-        st.inst = i;
+    for (int i = 0; i < NINST; i++) {
         const InstDef *in = insts[i];
+        if (argc == 3 && strcmp(argv[2], in->name)) continue;
+        st.inst = i;
+        rng = 0x9e3779b9u;
+        v = (Vis){.rng = &rng, .scope = scope};
+        int expected = instrument_cue(in);
         for (int a = 0; a < NALGOS(i); a++) {
-            int expected = in == &inst_cozy ? CUE_COZY : in == &inst_tilt ? CUE_TILT : -1;
-            int cues = 0;
+            int cues = 0, visible = 0;
             uint64_t elapsed[FRAMES];
             for (int f = 0; f < FRAMES; f++) {
                 advance(f, a, NALGOS(i));
@@ -204,6 +207,8 @@ int main(int argc, char **argv)
                 h1_frame(ms);
                 opt[OPT_ANIM] = 0;
                 GFrame *frame = g_draw;
+                /* As in ui.c, clear pixels each draw. Trails live in g_art,
+                 * reset only at fresh entry, not at the frame-64 change. */
                 g_clear();
                 g_mode(G_MAX);
                 g_origin(0, 0);
@@ -230,9 +235,14 @@ int main(int argc, char **argv)
                 v.enter += v.dt;
                 h1_present(blit);
                 if (g_previous != frame || h1_present_left()) return 2;
-                if (!timing) trace(in, a, f);
+                if (!timing) visible += trace(in, a, f);
             }
-            int wanted = (expected >= 0) + (FRAMES > 128 && in == &inst_cozy);
+            if (!timing && !visible) {
+                fprintf(stderr, "%s start=%d: entire score blank\n", in->name, a);
+                return 1;
+            }
+            int wanted = (expected >= 0 && in != &inst_orbit && in != &inst_haunt)
+                         + (FRAMES > 128 && in == &inst_cozy);
             if (cues != wanted) {
                 fprintf(stderr, "%s start=%d: got %d posts of cue %d, expected %d\n",
                         in->name, a, cues, expected, wanted);

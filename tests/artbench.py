@@ -1,4 +1,4 @@
-"""python3 tests/artbench.py [--native-vs-native] [--runs 3]
+"""python3 tests/artbench.py [--native-vs-native] [--runs 3] [--only NAME]
 
 Compare the VM exactly against redesigned native, then against original
 native with bounded BARD pixel differences. Time against original native.
@@ -19,11 +19,13 @@ from artdiff import bard_error, rgb565
 ROOT = Path(__file__).resolve().parents[1]
 CC = shlex.split(os.environ.get("CC", "cc"))
 FLAGS = ["-std=c11", "-O2", "-ffp-contract=off", "-Wl,--wrap=eng_post"]
-EXPECTED = {(name, a): 128 for name in ("COZY", "BARD", "TILT") for a in range(8)}
+ALGOS = dict.fromkeys("COZY ORBIT KOI HAUNT TIDE PIP BONK URCHIN TWANG "
+                      "KNOT INK BARD TURBO TILT PLUNK".split(), 8)
+ALGOS["LAVA"] = 9
 
 
-def build(exe, forth, paths=False):
-    cmd = [*CC, *FLAGS, f"-DEXPECT_VM={int(forth)}", f"-DART_FRAMES={next(iter(EXPECTED.values()))}"]
+def build(exe, forth, frames, paths=False):
+    cmd = [*CC, *FLAGS, f"-DEXPECT_VM={int(forth)}", f"-DART_FRAMES={frames}"]
     if forth:
         cmd += ["-DG1_FORTH=1", "-Wl,--wrap=art_run"]
     if paths:
@@ -79,12 +81,12 @@ def save_pair(path, pixels, palette, width):
     pair.save(path)
 
 
-def compare(exes, allow_bard=False, captures=None):
+def compare(exes, expected, selection, allow_bard=False, captures=None):
     counts = {}
     worst = {"changed": (-1, ""), "index MAE/12": (-1, "")}
     print(f"Comparing {exes[0].name} vs {exes[1].name}", flush=True)
-    with subprocess.Popen([exes[0], "trace"], stdout=subprocess.PIPE) as ref, \
-         subprocess.Popen([exes[1], "trace"], stdout=subprocess.PIPE) as test:
+    with subprocess.Popen([exes[0], "trace", *selection], stdout=subprocess.PIPE) as ref, \
+         subprocess.Popen([exes[1], "trace", *selection], stdout=subprocess.PIPE) as test:
         streams = ref.stdout, test.stdout
         while True:
             a, b = (s.readline(256) for s in streams)
@@ -99,9 +101,9 @@ def compare(exes, allow_bard=False, captures=None):
             if cue != other:
                 raise ValueError(f"{where}: EV_CUE native={cue} candidate={other} (-1=none)")
             key = name, start
-            if key not in EXPECTED or algo != (start + (frame >= 64)) % 8:
+            if key not in expected or algo != (start + (frame >= 64)) % ALGOS[name]:
                 raise ValueError(f"{where}: unexpected algorithm")
-            if frame != counts.get(key, 0) or frame >= EXPECTED[key]:
+            if frame != counts.get(key, 0) or frame >= expected[key]:
                 raise ValueError(f"{where}: missing or duplicate frame")
             counts[key] = frame + 1
             if allow_bard and name == "BARD":
@@ -119,27 +121,28 @@ def compare(exes, allow_bard=False, captures=None):
         for proc in (ref, test):
             if proc.wait():
                 raise ValueError(f"{proc.args[0]} trace exited {proc.returncode}")
-    for key, n in EXPECTED.items():
+    for key, n in expected.items():
         if counts.get(key) != n:
             raise ValueError(f"{key}: got {counts.get(key, 0)} frames, expected {n}")
-    if allow_bard:
+    bounded = allow_bard and ("BARD", 0) in expected
+    if bounded:
         for metric, (value, where) in worst.items():
             print(f"Worst {metric}: {value:.4%} ({where})")
-    scope = "COZY/TILT " if allow_bard else ""
-    print(f"PASS: 24 starts × {next(iter(EXPECTED.values()))} frames; {scope}packed pixels "
-          "and visible RGB565 exact; all palettes, RNG, active g_art and EV_CUE exact")
+    scope = " (BARD bounded)" if bounded else ""
+    print(f"PASS: {len(expected)} starts × {next(iter(expected.values()))} frames; "
+          f"packed pixels and visible RGB565 exact{scope}; all palettes, RNG, full g_art and EV_CUE exact")
 
 
-def measure(exe):
+def measure(exe, expected, selection):
     seen, times = {}, {}
-    for row in subprocess.check_output([exe, "time"], text=True).splitlines():
+    for row in subprocess.check_output([exe, "time", *selection], text=True).splitlines():
         name, start, *ns = row.split()
         key = name, int(start)
         if key in seen:
             raise ValueError(f"{exe}: duplicate timing for {key}")
         seen[key] = len(ns)
         times.setdefault(name, []).extend(int(t) / 1000 for t in ns)
-    if seen != EXPECTED:
+    if seen != expected:
         raise ValueError(f"{exe}: timing workload differs from trace")
     times["ALL"] = [t for frames in times.values() for t in frames]
     return times
@@ -155,12 +158,14 @@ def summary(runs, name):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--native-vs-native", action="store_true")
+    parser.add_argument("--only", type=str.upper, choices=ALGOS, help="run one instrument")
     parser.add_argument("--captures", type=Path, help="save original | VM BARD PNG pairs here")
     parser.add_argument("--runs", type=int, default=3)
     parser.add_argument("--long", action="store_true", help="512 frames per start, including idle rearm")
     args = parser.parse_args()
-    if args.long:
-        EXPECTED.update(dict.fromkeys(EXPECTED, 512))
+    frames = 512 if args.long else 128
+    selection = [args.only] if args.only else []
+    expected = {(name, a): frames for name in (selection or ALGOS) for a in range(ALGOS[name])}
     if args.runs < 1:
         parser.error("--runs must be positive")
     if args.captures:
@@ -174,23 +179,23 @@ def main():
         exes = [Path(tmp) / s for s in ("native", label)]
         redesigned = Path(tmp) / "native-paths"
         with ThreadPoolExecutor(3) as pool:
-            jobs = [pool.submit(build, exes[0], False),
-                    pool.submit(build, exes[1], not args.native_vs_native)]
+            jobs = [pool.submit(build, exes[0], False, frames),
+                    pool.submit(build, exes[1], not args.native_vs_native, frames)]
             if not args.native_vs_native:
-                jobs.append(pool.submit(build, redesigned, False, paths=True))
+                jobs.append(pool.submit(build, redesigned, False, frames, paths=True))
             for job in jobs:
                 job.result()
         if not args.native_vs_native:
-            compare([redesigned, exes[1]])
-        compare(exes, allow_bard=not args.native_vs_native, captures=args.captures)
+            compare([redesigned, exes[1]], expected, selection)
+        compare(exes, expected, selection, allow_bard=not args.native_vs_native, captures=args.captures)
         if not args.native_vs_native:
-            print(f"PASS: {sum(EXPECTED.values()):,} candidate VM entries per trace, one per draw")
+            print(f"PASS: {sum(expected.values()):,} candidate VM entries per trace, one per draw")
         # Fresh processes reset file statics. Alternate order, never time
         # concurrent draws or include comparison, trace I/O or startup.
         samples = [[], []]
         for run in range(args.runs):
             for i in ((1, 0) if run % 2 else (0, 1)):
-                samples[i].append(measure(exes[i]))
+                samples[i].append(measure(exes[i], expected, selection))
         print(f"Draw CPU us/frame ({args.runs} run means; pooled individual frame p99)")
         print(f"{'':6} {'build':>12} {'median':>10} {'min':>10} {'max':>10} {'p99':>10} {'ratio':>8}")
         for name in samples[0][0]:
