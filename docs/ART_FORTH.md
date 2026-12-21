@@ -110,6 +110,55 @@ URCHIN). En TILT los óvalos reutilizan una tabla y se rellenan con ocho
 vértices: la ruta de curvas sólo admite trazos. Las oscilaciones de BARD
 y la niebla de COZY dependen de la fase; no son motivos rígidos.
 
+## Coste de HAUNT, KNOT y LAVA con bandas independientes (`55618ab`)
+
+La comparación de referencia usa `8ec8c1a` con dos bandas RGB565
+independientes, FreeRTOS, Art Forth y tramado Bayer. Las bandas permiten
+dibujar mientras se transmite la imagen anterior. El emulador estricto
+`fm1-live` 0.6.0 con USB y la misma copia de flash dio estos FPS por CC 119:
+
+| Instrumento | Referencia | Nativo sin VM ni rutas rediseñadas | Optimizado |
+|---|---:|---:|---:|
+| HAUNT / DEEP | 23 | 25 | 26 |
+| KNOT / PURE | 27 | 39 | 36 |
+| LAVA / HOOVER | 40 | 46 | 41 |
+
+El ensayo nativo también cambia la geometría de LAVA; la diferencia no
+se puede atribuir íntegramente a la VM. Cada lectura cubre una frase de
+4,992 s (60 64 67 72 71 67 64 62 65 69 72 76 74 71 67 60, separación
+312 ms, duración 266 ms, velocidades 106 84 94 80 repetidas). La resolución
+es de 1 FPS; diferencias de esa magnitud no son concluyentes.
+
+* **KNOT**: el controlador Forth calcula el estado una vez por imagen y
+  encarga a C el trazado completo, sin despachar instrucciones de la VM
+  para cada uno de los 385 puntos de PURE. Se conservan anchos, opacidades,
+  cruces y estilos, incluido el paso especial de BOX.
+* **HAUNT**: la tela sólo consume los dos bordes y hasta dos pliegues de
+  once trayectorias. Se mantienen los índices originales para los hashes.
+  Los haces horizontales uniformes calculan la cobertura una vez por fila,
+  salvo los extremos. Se conservan las líneas de niebla y los reflejos de H1.
+  El oscilador comparte el mismo valor `tsin(p2)` sin reagrupar las sumas.
+* **LAVA**: cada contorno clasifica una fila a la vez. Dos máscaras de 20
+  celdas comparten el vértice central. Se recorren sólo los cambios de signo
+  en orden, conservando las uniones y los casos ambiguos. Se descartó una
+  malla HOOVER de 36 celdas por lado: llegó a 45 FPS pero cambió hasta el
+  12,61 % de los píxeles de una imagen frente a las 40 celdas originales.
+
+La comparación con `8ec8c1a` cubrió 16 512 imágenes (129 inicios × 128):
+índices, paletas, RNG y señales idénticos. Se excluyeron los caminos de
+trabajo de HAUNT, no sus voces. El audio de los 129 algoritmos coincidió
+bit a bit con H1 en el ensayo de acordes. La imagen de dos núcleos ocupa
+511 844 B, con 410 144 B de SRAM en uso y 64 992 B libres antes de la
+reserva de 8192 B.
+
+En el FM-1 físico, tres frases consecutivas por instrumento con esta
+imagen dieron HAUNT/DEEP 27, 19, 20 FPS; KNOT/PURE 40, 34, 34 FPS y
+LAVA/HOOVER 42, 40, 41 FPS. Las lecturas anteriores con bandas y Bayer
+fueron 17, 29 y 40 FPS respectivamente (una frase, otra sesión). No son
+ensayos A/B emparejados: las voces anteriores, los controles y las colas
+de sonido pueden variar. Los mayores intervalos entre pasadas de Control
+fueron 58 341, 39 484 y 28 787 µs, sin desbordamientos de eventos.
+
 ## Uniones de LAVA y TIDE (`0a76426`)
 
 `art_join` aproxima un tramo corto de B-spline entre puntos medios.
