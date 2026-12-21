@@ -1960,7 +1960,9 @@ static void block(f32 *L, f32 *R)
     if (ev_cut) {
         ev_skip = (ev_cut - 1u - ev_r) & 63u;
         ev_cut = 0;
-        panic(1);                                /* even mid-fade; no reflected MIDI CC 123 */
+        /* Local emergency, not an incoming CC123. A lost key release can
+         * also leave an external receiver holding a note we sent. */
+        panic(0);
         cue_p = 0;
     }
     while (pending_i < 0) {

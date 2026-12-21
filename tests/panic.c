@@ -3,12 +3,18 @@
 #include <stdio.h>
 #include "../core/internal.h"
 
-static unsigned out_panics;
+static unsigned out_panics, receiver_held;
 
 static void sent(uint8_t status, uint8_t d1, uint8_t d2)
 {
-    if ((status & 0xf0) == 0xb0 && d1 == 123 && !d2)
+    if (status == 0x96 && d1 == 65 && d2)
+        receiver_held = 1;
+    if (status == 0x86 && d1 == 65)
+        receiver_held = 0;
+    if ((status & 0xf0) == 0xb0 && d1 == 123 && !d2) {
+        if (status == 0xb6) receiver_held = 0;
         out_panics++;
+    }
 }
 
 static void render(int blocks)
@@ -85,15 +91,16 @@ int main(void)
     gated(-1, 0);
 
     /* A lost release alone triggers recovery, including across ring wrap. */
-    h1_midi(0x96, 65, 100);
+    eng_post_note(1, 65, 100, 0);
     render(1);
     gated(65, 0);
+    assert(receiver_held);
     fill();
-    h1_midi(0x86, 65, 0);
+    eng_post_note(0, 65, 0, 0);
     assert(h1_overflows() == 1);
     render(1);
     gated(-1, 0);
-    assert(!h1_events_pending());
+    assert(!h1_events_pending() && !receiver_held);
 
     /* A queued preset starts a fade, so recovery spans several blocks.
      * The final full-ring selection still precedes newly accepted notes. */
@@ -118,11 +125,12 @@ int main(void)
     render(30);
     gated(-1, 0);
     assert(!h1_events_pending());
+    unsigned before = out_panics;
     h1_panic();
     assert(h1_events_pending());
     render(1);
     gated(-1, 0);
-    assert(!h1_events_pending() && out_panics == 1);
+    assert(!h1_events_pending() && out_panics == before + 1);
     fill();
     h1_panic();
     h1_init(44100);
