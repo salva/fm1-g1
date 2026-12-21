@@ -59,7 +59,7 @@ def verify():
         ': x y ; : y x ;', ': x #1 ;', ': x drop ;', ': x swap ; #1 x drop',
         '#1 + drop', '#1 #2 f* f+ drop', 'g0 idx4 @f drop',
         '#1 bz:end #2 end:', 'loop: #1 br:loop', 'br:missing', 'x: x:',
-        'l@256 drop', 'a256 drop', 'a256 #-1 idx4 drop', 'g256 drop', '#4294967296 drop',
+        'l@256 drop', 'l&256 drop', 'a256 drop', 'a256 #-1 idx4 drop', 'g256 drop', '#4294967296 drop',
         '#-2147483649 drop', 'vis +65536 drop', 'vis #0 idx256 drop',
         ': x dup drop ; ' + '#1 ' * 32 + 'x ' + 'drop ' * 32, chain(33),
     ]:
@@ -77,6 +77,10 @@ def run():
         #2 #3 twice-square + #83 check
         #3 l!255 loop: l@255 bz:done l@255 #1 - l!255 br:loop done:
         l@255 #0 check
+        l&255 #91 !i l@255 #91 check
+        g1 #-32768 !h g1 @h #-32768 check
+        g2 +offsetof(ArtParticle,life) #7 !i g2 +offsetof(ArtParticle,life) @i #7 check
+        #99 #1 #2 #3 #4 #5 #6 #7 #8 #9 null wide #45 check #99 check
         vis +offsetof(Vis,k) #2 idxsizeof(f32) @f #1065353216 f+ f>i #4 check
         a255 #10 i>f !f a255 @f #1056964608 f* f>u #5 check
         g0 a255 !p g0 @p @f f>i #10 check
@@ -110,8 +114,8 @@ def run():
             src += f' #-1 {convert} #1 {convert} {prefix}{op} #{result} check'
     src += ' #8 i>f #2 i>f f/ #1 i>f f- f>i #3 check'
     code, data, ret = assemble(src.split(), {'seed': (0, 1), 'add': (2, 1), 'check': (2, 0),
-                                            'literal': (1, 0)})
-    assert (data, ret) == (3, 2)
+                                            'literal': (1, 0), 'wide': (10, 1)})
+    assert (data, ret) == (11, 2)
     c = r'''
 #include "artforth.h"
 #include <assert.h>
@@ -123,6 +127,10 @@ static void native(unsigned id, ArtCell *s) {
     case 1: s->i += s[1].i; break;
     case 2: assert(s->u == s[1].u); ++checks; break;
     case 3: assert(s->u == expected[seen++]); break;
+    case 4:
+        assert(!s[9].p);
+        for (int i = 1; i < 9; i++) s->i += s[i].i;
+        break;
     default: assert(0);
     }
 }
@@ -130,7 +138,9 @@ int main(void) {
     static const uint8_t code[] = {CODE};
     Vis vis = {.k = {0, 0, 3}};
     unsigned char buf[5];
-    void *p, *globals[] = {&p, [16] = buf};
+    int16_t small;
+    ArtParticle particle;
+    void *p, *globals[] = {&p, &small, &particle, [16] = buf};
     art_run(code, &vis, globals, native);
     assert(checks == COUNT);
     assert(seen == sizeof expected / sizeof expected[0]);
