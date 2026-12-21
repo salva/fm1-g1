@@ -92,12 +92,27 @@ static volatile uint32_t scope_w;
 /* ---- the queue from the main loop ------------------------------------------------------ */
 static volatile uint32_t evq[64];
 static volatile uint32_t ev_w, ev_r;
+static volatile uint32_t ev_cut, ev_inst, ev_overflows;
+static unsigned ev_skip;
+
+/* CPU0 foreground publishes one word; only its audio interrupt consumes it.
+ * The cut stores the write index plus one (zero means no request). Notes
+ * posted AFTER the cut remain playable, even before the next render. */
+void h1_panic(void) { ev_cut = ev_w + 1u; }
+uint32_t h1_overflows(void) { return ev_overflows; }
 
 static void post(uint32_t e)
 {
     uint32_t w = ev_w, nx = (w + 1u) & 63u;
-    if (nx == ev_r)
-        return;                                  /* full: drop (64 events inside one block) */
+    if (nx == ev_r) {
+        ev_overflows++;
+        /* The UI has already changed st.inst. Keep its latest selection at
+         * this queue boundary, ahead of any subsequently accepted notes. */
+        if ((e >> 8) == EV_INST)
+            ev_inst = (w << 16) | e;
+        h1_panic();                              /* a lost release must never leave a gate held */
+        return;
+    }
     evq[w] = e;
     ev_w = nx;
 }
@@ -1942,9 +1957,30 @@ static void block(f32 *L, f32 *R)
 
     /* the panel's events and the sequencers, after the instrument has its numbers for this block:
      * a note that starts in an instrument's very first block finds them set */
-    while (pending_i < 0 && ev_r != ev_w) {
+    if (ev_cut) {
+        ev_skip = (ev_cut - 1u - ev_r) & 63u;
+        ev_cut = 0;
+        panic(1);                                /* even mid-fade; no reflected MIDI CC 123 */
+        cue_p = 0;
+    }
+    while (pending_i < 0) {
+        if (ev_inst && (ev_inst >> 16) == ev_r) {
+            uint32_t e = ev_inst;
+            ev_inst = 0;
+            handle(e);
+            continue;
+        }
+        if (ev_r == ev_w) break;
         uint32_t e = evq[ev_r];
         ev_r = (ev_r + 1u) & 63u;
+        if (ev_skip) {
+            /* Retain ordered commands across a fade, but never replay the
+             * old gesture, a pedal-down or a cue after emergency release. */
+            unsigned type = (e >> 8) & 255u;
+            ev_skip--;
+            if (type == EV_NOTE_ON || type == EV_NOTE_OFF || type == EV_SUSTAIN || type == EV_CUE)
+                continue;
+        }
         handle(e);
     }
     ip = &st.ip[cur_i];                          /* (LAYERS: an event may have changed the instrument in hand) */
@@ -2294,6 +2330,13 @@ int eng_silent(void)
     return !eng_voices() && (quiet_n > (uint32_t)(SR * 0.5f) / CTRL || novoice_n > (uint32_t)(SR * 6.0f) / CTRL);
 }
 
+/* Test before checking voices and transport for GC: the interrupt can
+ * turn a queued command into a sounding voice or an armed take. */
+int h1_events_pending(void)
+{
+    return ev_r != ev_w || ev_cut || ev_inst || pending_i >= 0 || loop_state == LOOP_ARMED;
+}
+
 /* the stems of frames pos.. of the block heard, take of them, into the port's channels from frame at of this render */
 static APART void stems_out(uint32_t at, uint32_t pos, uint32_t take)
 {
@@ -2405,6 +2448,10 @@ SMALL void eng_init(uint32_t sample_rate)
     free_on = 0;
     click_at = -1;
     ev_r = ev_w;                                 /* (and whatever the panel had asked for is not done) */
+    ev_cut = ev_inst = ev_skip = ev_overflows = 0;
+    sus_keep[0] = sus_keep[1] = sus_keep[2] = sus_keep[3] = 0;
+    sus_on = 0;
+    direct[0] = direct[1] = direct[2] = direct[3] = 0;
     cue_p = 0;
     pending_i = -1;
     fade_blocks = 0;
@@ -2496,12 +2543,8 @@ static uint32_t get16(const uint8_t *b) { return (uint32_t)b[0] | (uint32_t)b[1]
  * this pass) is left as it is, since eng_loop_load masks it.
  * Main loop only. The events change only while a take records; bit 7 of on may still drop at the next
  * round after one, which a load ignores. */
-const uint8_t *eng_loop_blob(uint32_t *size)
+static void loop_header(uint8_t *h, int ne, uint32_t *size)
 {
-    int ne = nlev, i;
-    uint8_t *h = loop_mem.head;
-    for (i = 0; i < ne; i++)                     /* a layer let go since is no layer (as it plays already) */
-        lev[i].lay = (uint8_t)layer_of(lev[i].lay, lev[i].part);
     put16(h, LOOP_MAGIC & 0xFFFFu);
     put16(h + 2, LOOP_MAGIC >> 16);
     h[4] = 2;                                    /* the version: 2 since parts are counted (PART), 1 before */
@@ -2510,7 +2553,37 @@ const uint8_t *eng_loop_blob(uint32_t *size)
     put16(h + 8, (uint32_t)loop_len);
     put16(h + 10, 0);
     *size = LOOP_HEAD + (uint32_t)ne * 8u;
-    return h;
+}
+
+const uint8_t *eng_loop_blob(uint32_t *size)
+{
+    int ne = nlev;
+    for (int i = 0; i < ne; i++)
+        lev[i].lay = (uint8_t)layer_of(lev[i].lay, lev[i].part);
+    loop_header(loop_mem.head, ne, size);
+    return loop_mem.head;
+}
+
+/* A scheduled save/export may outlive this pass. Never normalize the live
+ * recorder, even transiently. The output need not be word-aligned. */
+int eng_loop_copy(uint8_t *dst, uint32_t *size)
+{
+    uint32_t gen = loop_gen;
+    int ne = nlev;
+    if (eng_loop_taking() || (unsigned)ne > NLEV) return -1;
+    loop_header(dst, ne, size);
+    for (int i = 0; i < ne; i++) {
+        const LEv *e = &lev[i];
+        uint8_t *out = dst + LOOP_HEAD + 8u * i;
+        put16(out, e->tick);
+        out[2] = e->note;
+        out[3] = e->on & 1u; /* the played-this-pass flag is transient */
+        out[4] = e->part;
+        out[5] = (uint8_t)layer_of(e->lay, e->part);
+        out[6] = e->vel;
+        out[7] = e->rsv;
+    }
+    return gen == loop_gen && !eng_loop_taking() ? 0 : -1;
 }
 
 /* After the state (h1_state_load), before the audio starts. Anything that does not read as a loop is refused

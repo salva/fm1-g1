@@ -39,6 +39,10 @@ int h1_global_volume(void);                      /* The port owns MASTER's gain 
                                                   * was last the instrument's and has not come back through
                                                   * it). Safe to read from the audio side. */
 void h1_frame(uint32_t now_ms);                  /* advance the animation and draw the frame */
+void h1_control_tick(uint32_t now_ms);           /* hold timers independent of display availability */
+void h1_panic(void);                             /* unconditional recovery, even with a full input queue */
+int h1_events_pending(void);
+uint32_t h1_overflows(void);
 
 /* audio interrupt side: n stereo frames, signed 24-bit in int32 (fm1-base's app_render format) */
 void h1_render(int32_t *lr, uint32_t n);
@@ -126,6 +130,11 @@ int h1_taking(void);
 int h1_loop_quiet(void);                         /* 1: the loop is stopped (or empty), no take going */
 void h1_loop_saved(void);
 #define H1_LOOP_MAX 16396u                       /* 12 + 8 x 2048 */
+/* Copy to H1_LOOP_MAX private bytes; zero on success. Only the save copy
+ * captures the token for h1_loop_saved. Reject interrupted captures in the
+ * platform too: an audio render can change layer metadata without a take. */
+int h1_loop_copy(uint8_t *dst, uint32_t *size);
+int h1_export_copy(uint8_t *dst, uint32_t *size, uint8_t meta[H1_META_N]);
 /* The song (0.3.3): the sequencer's settings, the steps and the layers, as a blob to save right after the loop's
  * in the same record, so they keep while the loop plays (the state waits for silence). h1_loop_load takes the two
  * together and the loop's alone; dirty() moves with the song too, and h1_song is called with h1_loop for a save. */

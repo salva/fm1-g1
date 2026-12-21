@@ -339,6 +339,7 @@ void eng_post_note(int on, int note, int vel, int from_midi);   /* a note, with 
 extern void (*eng_midi_fn)(uint8_t status, uint8_t d1, uint8_t d2);
 /* the loop, saved apart from the state (h1_loop): main loop */
 const uint8_t *eng_loop_blob(uint32_t *size);    /* the loop as saved, in place (h1_loop) */
+int eng_loop_copy(uint8_t *dst, uint32_t *size);
 int eng_loop_load(const uint8_t *b, uint32_t n);
 int eng_song_part(void);                          /* the part playing now, 0.. (SONG) */
 uint32_t eng_loop_gen(void);                     /* changes whenever what is recorded in the loop changes */

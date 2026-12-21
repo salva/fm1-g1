@@ -360,10 +360,15 @@ const void *h1_loop(uint32_t *size)
     return p;
 }
 
-SMALL const void *h1_loop_export(uint32_t *size, uint8_t meta[H1_META_N])
+int h1_loop_copy(uint8_t *dst, uint32_t *size)
 {
-    uint32_t n;
-    const void *p = eng_loop_blob(&n);
+    loop_given_gen = eng_loop_gen();
+    song_given = song_hash();
+    return eng_loop_copy(dst, size);
+}
+
+static void export_meta(uint8_t meta[H1_META_N])
+{
     int i;
     meta[0] = 1;
     meta[1] = st.glo[0];
@@ -376,6 +381,19 @@ SMALL const void *h1_loop_export(uint32_t *size, uint8_t meta[H1_META_N])
         meta[22 + i] = st.layer[i].rsv[0];
         meta[38 + i] = st.layer[i].rsv[1];
     }
+}
+
+int h1_export_copy(uint8_t *dst, uint32_t *size, uint8_t meta[H1_META_N])
+{
+    export_meta(meta);
+    return eng_loop_copy(dst, size);
+}
+
+SMALL const void *h1_loop_export(uint32_t *size, uint8_t meta[H1_META_N])
+{
+    uint32_t n;
+    const void *p = eng_loop_blob(&n);
+    export_meta(meta);
     if (size)
         *size = n;
     return p;
