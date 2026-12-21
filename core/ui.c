@@ -1468,12 +1468,25 @@ static void draw_page(void)
     }
 }
 
+/* A port may send input before its first timestamp after init/load. Its
+ * clock need not restart at zero: do not count uptime as a held gesture. */
+static void input_time(uint32_t now_ms)
+{
+    if (!control_clock && !frame_n) {
+        for (int i = 0; i < H1_NBTN; i++)
+            if (btn_held & (1u << i)) btn_ms[i] = now_ms;
+        if (lv_key >= 0) lv_key_ms = now_ms;
+        if (dirty) dirty_ms += now_ms;
+    }
+    now = now_ms;
+}
+
 /* Opt in until the next init/load. Evaluate the previous sample's holds
  * before its release edge, even if the LCD still owns both surfaces. */
 void h1_control_tick(uint32_t now_ms)
 {
+    input_time(now_ms);
     control_clock = 1;
-    now = now_ms;
     holds();
     eng_seq_info(&seq);
 }
@@ -1485,16 +1498,14 @@ void ui_frame(uint32_t now_ms)
     if (drawing || rects_left)                   /* neither the art nor the draw target is reentrant */
         return;
     drawing = 1;
+    if (!control_clock) input_time(now_ms);
     dt = clampf((f32)(now_ms - last_frame_ms) * 0.001f, 0.001f, 0.05f);
     if (!frame_n)
         dt = 0.016f;
     last_frame_ms = now_ms;
     frame_n++;
     tsec += dt;
-    if (!control_clock) {                        /* frame-only ports keep their original clock */
-        now = now_ms;
-        holds();
-    }
+    if (!control_clock) holds();
 
     eng_snapshot(&vis);
     eng_seq_info(&seq);
