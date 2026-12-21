@@ -24,9 +24,15 @@ struct LoopExport {
 static uint8_t ex_frame[8 + EX_CHUNK + EX_CHUNK / 7u + 2u];
 
 #ifdef G1_FREERTOS
-/* Only one export at a time; the snapshot outlives every wait on the worker
- * stack. Latest status wins until Control next services the display. */
+/* The device may lend its system canvas until Control cancels the export
+ * before platform takeover. The macro must name the array, not a pointer. */
+#ifdef G1_EXPORT_CANVAS
+typedef char g1_export_canvas_size_check[sizeof(G1_EXPORT_CANVAS) >= H1_LOOP_MAX ? 1 : -1];
+#define ex_snapshot ((uint8_t *)(G1_EXPORT_CANVAS))
+#else
 static uint8_t ex_snapshot[H1_LOOP_MAX] __attribute__((aligned(4)));
+#endif
+/* Latest status wins until Control next services the display. */
 static const char *comms_notice;
 static void ex_toast(const char *text) { comms_notice = text; }
 static void comms_feedback(void)
@@ -102,12 +108,15 @@ static enum CommResult comm_dispatch(const uint8_t *p, uint32_t n)
 static int ex_begin(struct LoopExport *loop)
 {
 #ifdef G1_FREERTOS
-    if (export_copy(ex_snapshot, &loop->n, loop->header) || loop->n > sizeof ex_snapshot) {
+    if (export_copy(ex_snapshot, &loop->n, loop->header) || loop->n > H1_LOOP_MAX) {
         ex.usb = 0;
         ex_toast("LOOP NOT SENT");
         return 0;
     }
     loop->p = ex_snapshot;
+#ifdef G1_EXPORT_CANVAS
+#undef ex_snapshot
+#endif
 #else
     loop->gen = h1_loop_gen();
     loop->p = (const uint8_t *)h1_loop_export(&loop->n, loop->header);
@@ -251,7 +260,8 @@ static int comm_submit(const uint8_t *p, uint32_t n)
 
 static void comms_cancel(void)
 {
-    /* Control owns the CPU here; the worker never retains a partial packet. */
+    /* Release the canvas immediately. The worker only yields in ex_wait(),
+     * which must unwind on a zero session or restart before reading again. */
     ex.usb = 0;
     if (g1.token)
         discard_midi();
