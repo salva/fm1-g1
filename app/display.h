@@ -15,6 +15,10 @@ static int panel_axis(uint8_t cmd, unsigned start, unsigned length, uint32_t tim
 }
 #endif
 
+#ifdef G1_FREERTOS
+static int g1_lcd_pending(void);
+#endif
+
 /* Render first, compare and swap, then borrow the discarded frame for DMA.
  * The controller reads the last band asynchronously, even after lcd_blit
  * returns. Only the OTHER band can be filled during that time. */
@@ -25,6 +29,10 @@ static void present_picture(void)
     const uint8_t *pixels;
     unsigned next = 0;
     int x, y, w, h, i, j;
+#ifdef G1_FREERTOS
+    unsigned budget = 1;
+    uint32_t last = 0;
+#endif
 #ifndef PLAT_HOST
     uint32_t timeouts = fm1_lcd_timeouts;
 #endif
@@ -64,7 +72,16 @@ static void present_picture(void)
 #endif
         next ^= 1u;
 #ifdef G1_FREERTOS
-        g1_band_sent(); /* only during a scheduled frame, never in the backup hold */
+        /* Let Control use the first DMA immediately, then at least once
+         * per four bands even with a frozen clock. Backup is synchronous. */
+        if (g1_lcd_pending()) {
+            uint32_t now = plat_ms();
+            if (!--budget || now != last) {
+                last = now;
+                budget = 4;
+                g1_pass();
+            }
+        }
 #endif
     }
     lcd_sync();  /* release the final DMA source before the next g_clear */
@@ -82,3 +99,7 @@ static void present_picture(void)
     }
 #endif
 }
+
+#ifdef G1_FREERTOS
+#include "rtos/lcd.h"
+#endif

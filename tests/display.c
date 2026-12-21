@@ -7,9 +7,23 @@
 #include "../core/internal.h"
 #ifdef G1_FREERTOS
 #include "scheduler.h"
-static uint32_t clock_ms, slices;
+static uint32_t clock_ms, completions, storage_runs;
+static int frozen;
+static void lcd_complete(void);
 uint32_t plat_ms(void) { return clock_ms; }
 void g1_stack_floor(uintptr_t low) { assert(low); }
+void g1_storage_task(void *arg)
+{
+    (void)arg;
+    for (;;) {
+        if (g1_wait(UINT32_MAX)) storage_runs++;
+    }
+}
+void g1_comms_task(void *arg)
+{
+    (void)arg;
+    for (;;) (void)g1_wait(UINT32_MAX);
+}
 #endif
 
 static uint32_t fm1_lcd_timeouts;
@@ -54,7 +68,7 @@ static void lcd_data(const void *pixels, uint32_t bytes)
     pending = 1;
     transfers++;
 #ifdef G1_FREERTOS
-    clock_ms++; /* force a control handoff with the DMA pointer still live */
+    if (!frozen) clock_ms++; /* force a handoff with the DMA pointer still live */
 #endif
 }
 
@@ -73,19 +87,57 @@ static void lcd_sync(void)
 
 static uint32_t plat_lock(void) { assert(!locked); locked = 1; return 42; }
 static void plat_unlock(uint32_t f) { assert(locked && f == 42); locked = 0; }
-static void fm1_lcd_spi_off(void) { assert(pending || stalled); pending = stalled = 0; stopped = 1; }
+static void fm1_lcd_spi_off(void)
+{
+    assert(pending || stalled);
+    if (pending) assert(!memcmp(source, retained, width * height * 2));
+    pending = stalled = 0;
+    stopped = 1;
+}
 static void fm1_lcd_hw_init(void) { assert(stopped && locked); stopped = 0; recovered++; }
 static void scr_clock(void) { assert(scr_speed == -1); }
 
 #include "../app/display.h"
 
 #ifdef G1_FREERTOS
-void g1_lcd_frame(void) { present_picture(); }
-void g1_midi_slice(void)
+static void lcd_complete(void)
 {
-    assert(pending && !locked && !stalled);
-    assert(!memcmp(source, retained, width * height * 2));
-    slices++;
+    assert(g1_lcd_pending() && !h1_present_left());
+    assert(!pending && !stopped && !locked && !stalled);
+    completions++;
+}
+
+static void scheduled_frame(const uint8_t *drawn)
+{
+    uint8_t pixels[H1_FB_BYTES];
+    uint16_t palette[H1_PALETTE_SIZE];
+    uint32_t before = completions;
+    int slices = 0;
+    memcpy(pixels, drawn, sizeof pixels);
+    memcpy(palette, h1_palette(), sizeof palette);
+    assert(!g1_lcd_pending());
+    g1_lcd_submit();
+    assert(g1_lcd_pending() && !transfers && completions == before);
+    while (g1_lcd_pending()) {
+        g1_pass();
+        if (!g1_lcd_pending()) break;
+        assert(pending && !locked && !stalled && completions == before);
+        assert(transfers == 1 + slices * (frozen ? 4 : 1));
+        /* Control changes a live knob while SPI still owns the band. */
+        int value = KNOBS_NOW(st.inst)[0] ? 0 : 127;
+        h1_midi(0xb0, 20, value);
+        assert(KNOBS_NOW(st.inst)[0] == (value ? 100 : 0));
+        assert(!memcmp(source, retained, width * height * 2));
+        assert(!memcmp(drawn, pixels, sizeof pixels));
+        slices++;
+        if (fail_at || fault) break; /* fence must drive recovery itself */
+    }
+    g1_lcd_fence();
+    assert(!g1_lcd_pending() && completions == before + 1);
+    assert(!memcmp(drawn, pixels, sizeof pixels));
+    assert(!memcmp(h1_panel_palette(), palette, sizeof palette));
+    if (!fail_at && !fault)
+        assert(slices == (frozen ? (transfers + 3) / 4 : transfers));
 }
 #endif
 
@@ -99,10 +151,7 @@ static void frame(unsigned ms, int fail)
     Art saved;
     memcpy(&saved, &g_art, sizeof saved);
 #ifdef G1_FREERTOS
-    slices = 0;
-    g1_send_frame();
-    assert(slices == (unsigned)transfers);
-    app_loop();
+    scheduled_frame(drawn);
 #else
     present_picture();
 #endif
@@ -190,6 +239,24 @@ int main(void)
     frame(16, 0);
     int full = transfers;
     assert(full == 15);
+#ifdef G1_FREERTOS
+    frozen = 1;
+    h1_present_invalidate();
+    frame(24, 0);
+    assert(transfers == full);
+    frozen = 0;
+    /* A direct backup frame neither yields to a ready peer nor reports
+     * scheduled completion. Its last DMA must still be synchronized. */
+    uint32_t before = completions;
+    h1_present_invalidate();
+    h1_frame(28);
+    transfers = 0;
+    g1_wake(G1_STORAGE);
+    present_picture();
+    assert(!storage_runs && completions == before && !pending && transfers == full);
+    g1_pass();
+    assert(storage_runs == 1);
+#endif
     for (int i = 1; i <= full; i++) {
         h1_encoder(H1_ENC_PRESET, 1);
         h1_present_invalidate();
