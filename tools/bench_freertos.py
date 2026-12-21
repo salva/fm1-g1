@@ -38,6 +38,9 @@ def telemetry(elf, dump, scheduled, require_loop=True, max_input_us=None):
             or stats['ev_overflows'] or stats['fm1_lcd_timeouts']):
         raise ValueError('Missing workload or firmware error; inspect the RAM dump')
     if scheduled:
+        runs = struct.unpack_from('<6I', ram, offsets['longest_run'])
+        print('Longest runs (us including IRQs):',
+              dict(zip(('Control', 'LCD', 'Storage', 'Comms', 'Render', 'Idle'), (t // 24 for t in runs))))
         print(f"Control gap {stats['control.4']} us, input gap {stats['scan.1']} us, "
               f"MIDI queue peak {stats['scan.2']}, TRS losses {stats['scan.3']}")
         if stats['scan.3'] or not stats['scan.1']:

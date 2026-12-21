@@ -16,6 +16,8 @@ build/rtos-test
 timeout 30 build/rtos-display
 "${CC:-cc}" "$@" -DPLAT_HOST app/rtos/scheduler.c tests/comms.c -o build/rtos-comms
 timeout 30 build/rtos-comms
+"${CC:-cc}" -std=c99 -O2 tests/usb_retry.c -o build/rtos-usb-retry
+build/rtos-usb-retry
 "${CC:-cc}" -std=c99 -O2 -DG1_FREERTOS tests/g1fs.c -o build/rtos-storage
 build/rtos-storage
 for test in control panic snapshots; do

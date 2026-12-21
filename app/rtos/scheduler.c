@@ -46,6 +46,12 @@ static StaticTask_t tcbs[G1_TASKS];
 static TaskHandle_t handles[G1_TASKS];
 static unsigned depth, pending, clock_pending;
 static uint32_t last_ms;
+#ifndef PLAT_HOST
+/* Wall time, including interrupt service. Attribute only actual task
+ * changes; a yield that returns to the same task isn't a handoff. */
+static volatile uint32_t longest_run[G1_TASKS];
+static uint32_t switched_at;
+#endif
 #ifdef PLAT_HOST
 static uint32_t advanced;
 #endif
@@ -152,6 +158,10 @@ void g1_yield(void)
      * must address the complete 13-word frame, never a skipped canary. */
     check_sp(from, (uintptr_t)&from, 256);
     check_sp(to, context[to].sp + 12 * sizeof(StackType_t), 12 * sizeof(StackType_t));
+    uint32_t end = plat_ticks24();
+    uint32_t span = end - switched_at;
+    if (switched_at && span > longest_run[from]) longest_run[from] = span;
+    switched_at = end;
     shim_ctx_switch(&context[from].sp, context[to].sp);
 #endif
     configASSERT(current() == from);

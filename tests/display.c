@@ -108,7 +108,8 @@ static void scr_clock(void) { assert(scr_speed == -1); }
 #ifdef G1_FREERTOS
 static struct { uint32_t draw_us, submitted; } control;
 #define US(t) (t)
-static uint32_t plat_ticks24(void) { return clock_ms * 1000; }
+static struct { uint32_t last; } scan;
+static uint32_t plat_ticks24(void) { return plat_ms() * 1000; }
 #include "../app/rtos/render.h"
 
 static void interrupt_art(void)

@@ -1,6 +1,46 @@
+diff --git a/bsp/chip/usb.c b/bsp/chip/usb.c
+--- a/bsp/chip/usb.c
++++ b/bsp/chip/usb.c
+@@ -2480,11 +2480,8 @@
+ #endif
+ }
+
+-static void usb_start(void)                             /* boot, or main-loop retry while usb.up == 0 */
++static void usb_finish_reset(void)
+ {
+-    usb.timeouts = 0;
+-    fm1_usb_reset();                                    /* reset whatever the ROM left */
+-    fm1_delay_ms(25);
+     fm1_usb_attach(ep0buf);
+     sie_wr(S_POWER, 0x60);
+     sie_wr(S_INTRUSBE, 0x07);                           /* suspend, resume, reset (polled) */
+@@ -2496,6 +2493,14 @@
+     usb.up = usb.timeouts < 3u;                         /* a dead SIE leaves USB off */
+ }
+
++static void usb_start(void)
++{
++    usb.timeouts = 0;
++    fm1_usb_reset();
++    fm1_delay_ms(25);
++    usb_finish_reset();
++}
++
+ /* Powered on without a cable, the SIE does not answer and usb_start leaves
+  * USB off: retry once a second from the main loop so a cable plugged in
+  * later still enumerates. */
 diff --git a/device/main_fm1.c b/device/main_fm1.c
 --- a/device/main_fm1.c
 +++ b/device/main_fm1.c
+@@ -1396,7 +1396,7 @@
+ #if FELUCCA_USB_HOST
+         usb_host_task(fm1_ms);                      /* the host's mode change and connecting (plat_usb_host) */
+ #endif
+-        usb_retry(fm1_ms);
++        control_usb_retry(fm1_ms);
+         if (fm1_ms > 30000u && bootguard.pending) {     /* a crash or hang in the first 30 s counts */
+             bootguard.pending = 0;
+             bootguard.failed = 0;
 @@ -1429,6 +1429,8 @@
  #ifdef APP_LOOP
          app_loop();                                 /* the app's background (a radio's tasks) */

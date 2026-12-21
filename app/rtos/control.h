@@ -4,6 +4,9 @@ static struct {
 } control;
 
 #include "render.h"
+#ifndef PLAT_HOST
+#include "usb_retry.h"
+#endif
 
 static void control_reset(void)
 {

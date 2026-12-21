@@ -4,12 +4,15 @@ static struct {
     uint32_t start, finish, slice;
 } picture;
 
+/* Budget from the last input scan, not from task entry: LCD, Storage
+ * and interrupt time already spent in this round count against it. */
 static void render_checkpoint(void)
 {
-    uint32_t now = plat_ms();
-    if (now - picture.slice < 2u) return;
+    if (US(plat_ticks24() - picture.slice) < 1500u) return;
+    uint32_t previous = scan.last;
     g1_pass();
-    picture.slice = plat_ms();
+    /* Exclusive drains and SysEx can yield without a new input pass. */
+    picture.slice = previous == scan.last ? plat_ticks24() : scan.last;
 }
 
 void g1_render_task(void *arg)
@@ -18,9 +21,9 @@ void g1_render_task(void *arg)
     for (;;) {
         g1_wait(UINT32_MAX);
         if (picture.state != DRAWING) continue;
-        picture.slice = plat_ms();
+        picture.slice = scan.last;
         picture.start = plat_ticks24();
-        int valid = h1_frame_sliced(picture.slice, band_poll, render_checkpoint);
+        int valid = h1_frame_sliced(plat_ms(), band_poll, render_checkpoint);
         picture.finish = plat_ticks24();
         picture.state = valid ? READY : FREE;
     }
