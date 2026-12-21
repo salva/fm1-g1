@@ -1,17 +1,16 @@
 # Art Forth: animaciones sobre FreeRTOS
 
 `experiment/forth-animations` parte de `ad653ba`. **Mantener el dibujo
-nativo por defecto.** El prototipo vectorial ahorra 11 692 B en el equipo
-de dos núcleos. En la prueba de BARD pasa de 85 a 106 fotogramas frente
-a los 115 del dibujo nativo en la misma ventana de 5,6 segundos.
+nativo por defecto.** La variante `--freertos --forth` de los 16 instrumentos
+ahorra 56 424 B de flash en dos núcleos a cambio de 2048 B de SRAM.
 El límite de audio y la respuesta a los controles son requisitos distintos.
 
 ## Qué se ejecuta
 
-La fuente sigue siendo el C de `core/inst_{cozy,bard,tilt}.c`. Una traducción
+La fuente sigue siendo el C de `core/inst_*.c`. Una traducción
 manual duplicaría la lógica de notas, el orden del RNG y las transiciones.
 `tools/compile_art.py` lee el AST de Clang 19 con la opción nativa y traduce
-las tres funciones de dibujo y nueve auxiliares a palabras posfijas. Por
+las 16 funciones de dibujo y auxiliares seleccionados a palabras posfijas. Por
 ejemplo, `l@2 l@3 f* l!4` multiplica dos locales FP32 y guarda el resultado.
 Las definiciones `: nombre ... ;` reciben parámetros en locales propios.
 Las llamadas no son recursivas. La aritmética conserva el redondeo FP32
@@ -26,13 +25,26 @@ celdas admiten punteros del host sin truncarlos; en PI32v2 ocupan 32 bits.
 Las tablas de `core/forth/` se compilan en flash y no se descomprimen.
 No hay diccionario, intérprete de texto ni asignación dinámica en el FM-1.
 
-| Programa | Bytes | Locales | FP32 temporales | Pila / retornos |
+| Programa | Bytes | Locales | Celdas temporales | Pila / retornos |
 |---|---:|---:|---:|---:|
-| COZY: weather, glass, pot | 5469 | 176 | 68 | 10 / 1 |
-| BARD: leaf, vine, cr_update, creature | 6157 | 167 | 120 | 10 / 2 |
-| TILT: draw_drum, draw_ball | 4683 | 88 | 8 | 9 / 1 |
+| COZY | 5481 | 176 | 68 | 10 / 1 |
+| ORBIT | 3460 | 89 | 24 | 10 / 3 |
+| KOI | 3937 | 129 | 28 | 8 / 1 |
+| HAUNT | 5309 | 121 | 56 | 17 / 2 |
+| TIDE | 3739 | 125 | 102 | 11 / 2 |
+| PIP | 1331 | 37 | 0 | 10 / 0 |
+| BONK | 2568 | 64 | 20 | 9 / 1 |
+| URCHIN | 1182 | 32 | 12 | 8 / 1 |
+| TWANG | 2454 | 73 | 37 | 9 / 1 |
+| LAVA | 1004 | 32 | 0 | 7 / 0 |
+| KNOT | 1302 | 42 | 38 | 11 / 0 |
+| INK | 1318 | 38 | 16 | 9 / 0 |
+| BARD | 6155 | 167 | 120 | 10 / 2 |
+| TURBO | 4895 | 129 | 72 | 10 / 1 |
+| TILT | 4666 | 88 | 8 | 9 / 1 |
+| PLUNK | 3120 | 69 | 48 | 10 / 0 |
 
-`art_run` usa una zona estática de 1232 B exclusiva de Control. No es
+`art_run` usa una zona estática de 1264 B exclusiva de Control. No es
 reentrante. La física de TILT, el mosaico, las primitivas, el sondeo de
 hardware, la presentación y el audio siguen siendo nativos. No se toca el
 lienzo de exportación, el área persistente ni la partición de expansión.
@@ -64,7 +76,40 @@ son reales y los bucles tienen los límites del original. No cargar programas
 externos. Al cambiar una rutina hay que regenerar, revisar conversiones,
 orden de evaluación y vidas de locales, y repetir la comparación.
 
-## Medidas
+## Medidas de los 16 instrumentos
+
+| Variante 0.2.0 | Imagen original → VM (B) | SRAM original → VM (B) |
+|---|---:|---:|
+| Dos núcleos | 566324 → 509900 | 391648 → 393696 |
+| Un núcleo | 564192 → 507752 | 388080 → 390128 |
+
+Son 51 921 B de bytecode. En dos núcleos quedan 71 664 B en la ranura
+ejecutable, aparte de los 64 KiB reservados, y 73 248 B de SRAM utilizables
+tras la reserva. Se supera el umbral de ahorro de 40 KiB.
+
+La primera versión completa (`c9ef08f`) ocupaba 511 388 B. Compartir las
+llamadas a `sqrtfx`, `rsqrtf`, `exp2fx`, `rng_s` y `ease_out` entre instrumentos
+y codificar en un byte los desplazamientos de campos de registros pequeños
+ahorra otros 1488 B de imagen en conjunto. El compilador C comprueba que
+cada desplazamiento cabe en destino. Los registros grandes siguen usando
+dos bytes. HAUNT usa la llamada extendida para 17 argumentos.
+
+Se mantienen en C, entre otros, el campo de LAVA, las máscaras de PIP y la
+precipitación de PLUNK. No se añaden variantes de línea y disco: ya tienen
+una única implementación. Una pareja seno/coseno sólo compensa si se
+reutiliza exactamente el mismo argumento sin repetir efectos laterales.
+Las transformaciones de BONK y BARD difieren en reflexión y orden FP32;
+antes de compartirlas se debe medir el coste total y comprobar la imagen.
+
+Para comprobar la refactorización de C se compiló el mismo banco contra
+`d24fbd0`: 129 arranques × 128 dibujos sin diferencias frente al C actual
+sin curvas nuevas. Se prueban ocho algoritmos por instrumento y nueve en
+LAVA. `--only knot` permite aislar un instrumento. El banco comprueba la
+unión `g_art`, paletas, panel incremental RGB565, RNG y avisos, no todas
+las variables estáticas privadas. Sólo BARD admite cambios de imagen
+respecto al original (0,6 % de píxeles y 0,15 % de MAE de índice / 12).
+
+## Referencia histórica: prototipo de tres instrumentos (`a496e86`)
 
 Imágenes de versión 0.2.0, mismo SDK y compilador PI32v2. Las diferencias
 incluyen tablas, funciones que siguen en C, enlaces y VM.

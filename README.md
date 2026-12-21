@@ -64,4 +64,4 @@ primero en simulación. No validado aún en un FM‑1 físico. Las imágenes
 
 [Experimento FreeRTOS 10.6.2: compilación, arquitectura y pruebas](docs/FREERTOS.md)
 
-[Art Forth: tamaño, fidelidad y latencia de COZY, BARD y TILT](docs/ART_FORTH.md)
+[Art Forth: tamaño, fidelidad y cadencia de los 16 instrumentos](docs/ART_FORTH.md)
