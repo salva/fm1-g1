@@ -4,7 +4,7 @@
 
 #define SIN_N 2048
 #define SIN_QUARTER (SIN_N / 4)
-extern uint16_t sin_tab[SIN_QUARTER + 1];
+extern f32 sin_tab[SIN_QUARTER + 1];
 void dsp_init(void);
 
 /* sin(2*pi*t) from the table, t in turns. Share the fold across instruments. */

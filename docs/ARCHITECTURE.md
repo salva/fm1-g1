@@ -56,17 +56,14 @@ it is switched off. A misread inside a job's own data is not checked. The timing
 
 ## Sine lookup
 
-`dsp_init()` generates 513 unsigned 16-bit values from zero through π/2 inclusive. `tsin()`
+`dsp_init()` generates 513 FP32 values from zero through π/2 inclusive. `tsin()`
 reflects the interval in odd quadrants and changes sign in the second half.
 It preserves the original 2,048 intervals per turn and interpolation order.
-The table costs 1,026 bytes instead of 8,196. The R3 compiler converts both
-samples with `utof`, interpolates in FP32, then multiplies by a constant
-1/65535 so both endpoints are exact. No runtime division is needed.
-
-In a 32-second host comparison (key 9 held 1.5 s then released 0.5 s on
-each instrument), the RMS difference was 86.97 dB below the FP32 signal
-(76.54 dB for FP16). Maximum absolute difference: 3 PCM16 counts versus
-10 for FP16. `build/sine-test --bench` compares the lookup with alternative
+The table costs 2,052 bytes instead of 8,196. Do not clamp the polynomial
+peak or quantize the entries: feedback in BONK TIN and JUNK amplifies small
+errors. The FP32 quarter wave matched H1's full table bit for bit in the
+four-turn lookup sweep and in a host chord test across all 129 algorithms.
+`build/sine-test --bench` compares the lookup with alternative
 encodings on the host. Check the FM-1's audio load separately, especially
 with KNOT (five lookups per voice per sample).
 
