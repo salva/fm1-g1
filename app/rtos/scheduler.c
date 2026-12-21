@@ -1,4 +1,4 @@
-/* CPU0 only. No interrupt enters FreeRTOS, and no task may block on time.
+/* CPU0 only. No interrupt enters FreeRTOS.
  * The existing fm1-base loop becomes the control task without unwinding it. */
 #ifdef PLAT_HOST
 #define _XOPEN_SOURCE 700
@@ -16,26 +16,37 @@
 #endif
 
 #ifdef PLAT_HOST
-#define LCD_WORDS 16384
+#define WORKER_WORDS(bytes) 16384u
 static StackType_t host_main[256] __attribute__((aligned(8))); /* swapcontext saves the live stack */
 #else
-#define LCD_WORDS 1024
+#define WORKER_WORDS(bytes) ((bytes) / sizeof(StackType_t))
 extern char _ustack_lo[], _ustack_top[];
 extern void shim_ctx_switch(uint32_t *saved, uint32_t next);
 #endif
 
-enum { CONTROL, LCD, IDLE, TASKS };
-enum { READY, SEND, BAND, DONE };
+#define STACK(words) struct { volatile uint32_t guard[2]; StackType_t data[words]; }
 static struct {
-    volatile uint32_t guard_idle[2];
-    StackType_t idle[configMINIMAL_STACK_SIZE];
-    volatile uint32_t guard_lcd[2];
-    StackType_t lcd[LCD_WORDS];
+    STACK(configMINIMAL_STACK_SIZE) idle;
+    STACK(WORKER_WORDS(4096)) lcd;
+    STACK(WORKER_WORDS(6144)) storage;
+    STACK(WORKER_WORDS(4096)) comms;
 } stacks PLAT_POOL __attribute__((aligned(8)));
-static StaticTask_t tcbs[TASKS];
-static TaskHandle_t control, display;
-static unsigned depth, pending, state;
-static uint32_t last_ms, last_band;
+#define AREA(s) { stacks.s.guard, stacks.s.data, sizeof stacks.s.data / sizeof(StackType_t) }
+static const struct {
+    volatile uint32_t *guard;
+    StackType_t *data;
+    unsigned words;
+} area[G1_TASKS] = {
+    [G1_IDLE] = AREA(idle), [G1_LCD] = AREA(lcd),
+    [G1_STORAGE] = AREA(storage), [G1_COMMS] = AREA(comms)
+};
+static StaticTask_t tcbs[G1_TASKS];
+static TaskHandle_t handles[G1_TASKS];
+static unsigned depth, pending, clock_pending;
+static uint32_t last_ms;
+#ifdef PLAT_HOST
+static uint32_t advanced;
+#endif
 #define MARK 0x4753544bu
 
 __attribute__((noinline)) void g1_rtos_fault(void)
@@ -49,15 +60,22 @@ __attribute__((noinline)) void g1_rtos_fault(void)
 
 static void check_stacks(void)
 {
-    for (unsigned i = 0; i < 2; i++)
-        configASSERT(stacks.guard_idle[i] == MARK && stacks.guard_lcd[i] == MARK);
+    for (unsigned i = G1_LCD; i < G1_TASKS; i++)
+        configASSERT(area[i].guard[0] == MARK && area[i].guard[1] == MARK);
 }
 
-uint32_t g1_lcd_stack_left(void)
+static void paint(unsigned i)
+{
+    area[i].guard[0] = area[i].guard[1] = MARK;
+    for (unsigned n = 0; n < area[i].words; n++) area[i].data[n] = MARK;
+}
+
+uint32_t g1_stack_left(enum G1Task task)
 {
     unsigned n = 0;
+    configASSERT((unsigned)task < G1_TASKS);
     check_stacks();
-    while (n < LCD_WORDS && stacks.lcd[n] == MARK) n++;
+    while (n < area[task].words && area[task].data[n] == MARK) n++;
     return n * sizeof(StackType_t);
 }
 
@@ -73,7 +91,12 @@ void g1_exit(void)
 {
     portMEMORY_BARRIER();
     configASSERT(depth);
-    if (!--depth && pending) {
+    if (--depth) return;
+    if (clock_pending) {
+        clock_pending = 0;
+        g1_clock();
+    }
+    if (pending) {
         pending = 0;
         g1_yield();
     }
@@ -89,12 +112,12 @@ static struct {
 #else
     uint32_t sp;
 #endif
-} context[TASKS];
+} context[G1_TASKS];
 
 static unsigned current(void)
 {
     TaskHandle_t task = xTaskGetCurrentTaskHandle();
-    for (unsigned i = 0; i < TASKS; i++)
+    for (unsigned i = 0; i < G1_TASKS; i++)
         if ((void *)task == (void *)&tcbs[i]) return i;
     g1_rtos_fault();
 }
@@ -102,9 +125,10 @@ static unsigned current(void)
 #ifndef PLAT_HOST
 static void check_sp(unsigned task, uintptr_t sp, unsigned room)
 {
-    uintptr_t low = task == CONTROL ? (uintptr_t)_ustack_lo : (uintptr_t)stacks.lcd;
-    uintptr_t high = task == CONTROL ? (uintptr_t)_ustack_top : (uintptr_t)(stacks.lcd + LCD_WORDS);
-    configASSERT(task != IDLE && !(sp & 3u) && sp >= low + room && sp < high);
+    uintptr_t low = task == G1_CONTROL ? (uintptr_t)_ustack_lo : (uintptr_t)area[task].data;
+    uintptr_t high = task == G1_CONTROL ? (uintptr_t)_ustack_top :
+                     (uintptr_t)(area[task].data + area[task].words);
+    configASSERT(!(sp & 3u) && sp >= low + room && sp < high);
 }
 #endif
 
@@ -119,7 +143,6 @@ void g1_yield(void)
     vTaskSwitchContext();
     unsigned to = current();
     if (from == to) return;
-    configASSERT(to != IDLE);
 #ifdef PLAT_HOST
     configASSERT(swapcontext(&context[from].machine, &context[to].machine) == 0);
 #else
@@ -135,28 +158,37 @@ void g1_yield(void)
 static void start_task(void)
 {
     unsigned i = current();
-    configASSERT(i == LCD); /* idle means both ends of a handoff blocked */
+    configASSERT(i != G1_CONTROL);
     context[i].entry(context[i].arg);
     g1_rtos_fault();
 }
 
 static void adopted(void *arg) { (void)arg; g1_rtos_fault(); }
 void vPortEndScheduler(void) { g1_rtos_fault(); }
-static void lcd_task(void *arg);
+static unsigned creating;
+
+#ifdef PLAT_HOST
+static void init_machine(unsigned i)
+{
+    ucontext_t *ctx = &context[i].machine;
+    configASSERT(getcontext(ctx) == 0);
+    ctx->uc_stack.ss_sp = area[i].data;
+    ctx->uc_stack.ss_size = area[i].words * sizeof(StackType_t);
+    ctx->uc_stack.ss_flags = 0;
+    ctx->uc_link = NULL;
+    makecontext(ctx, start_task, 0);
+}
+#endif
 
 StackType_t *pxPortInitialiseStack(StackType_t *top, TaskFunction_t entry, void *arg)
 {
     if (entry == adopted) return top; /* never write a synthetic frame over boot */
-    unsigned i = entry == lcd_task ? LCD : IDLE;
+    unsigned i = creating;
+    configASSERT(i > G1_CONTROL && i < G1_TASKS && !context[i].entry);
     context[i].entry = entry;
     context[i].arg = arg;
 #ifdef PLAT_HOST
-    ucontext_t *ctx = &context[i].machine;
-    configASSERT(getcontext(ctx) == 0);
-    ctx->uc_stack.ss_sp = i == LCD ? stacks.lcd : stacks.idle;
-    ctx->uc_stack.ss_size = i == LCD ? sizeof stacks.lcd : sizeof stacks.idle;
-    ctx->uc_link = NULL;
-    makecontext(ctx, start_task, 0);
+    init_machine(i);
 #else
     /* fm1-base ctx.S pops {pc,r15-r4}; top is already aligned by tasks.c. */
     for (unsigned j = 1; j <= 13; j++) top[-(int)j] = (uint32_t)(uintptr_t)start_task;
@@ -168,8 +200,8 @@ StackType_t *pxPortInitialiseStack(StackType_t *top, TaskFunction_t entry, void 
 
 void vApplicationGetIdleTaskMemory(StaticTask_t **tcb, StackType_t **stack, uint32_t *words)
 {
-    *tcb = &tcbs[IDLE];
-    *stack = stacks.idle;
+    *tcb = &tcbs[G1_IDLE];
+    *stack = stacks.idle.data;
     *words = configMINIMAL_STACK_SIZE;
 }
 
@@ -177,18 +209,40 @@ BaseType_t xPortStartScheduler(void)
 {
     /* V10.6.2 returns through vTaskStartScheduler without clearing running.
      * Match its portDISABLE_INTERRUPTS, then resume the existing main loop. */
-    configASSERT(depth == 1 && !pending && current() == CONTROL);
+    configASSERT(depth == 1 && !pending && current() == G1_CONTROL);
     portENABLE_INTERRUPTS();
     return pdTRUE;
+}
+
+static void worker(unsigned i, TaskFunction_t entry, const char *name)
+{
+    creating = i;
+    handles[i] = xTaskCreateStatic(entry, name, area[i].words, NULL, 1, area[i].data, &tcbs[i]);
+    configASSERT(handles[i]);
 }
 
 void app_boot(void)
 {
     last_ms = plat_ms();
 #ifdef PLAT_HOST
-    if (control) {
-        /* Simulated power cycles reuse this process and its blocked LCD task. */
-        configASSERT(state == READY && current() == CONTROL);
+    advanced = 0;
+    if (handles[G1_CONTROL]) {
+        configASSERT(current() == G1_CONTROL && !depth && !pending && !clock_pending &&
+                     xTaskGetSchedulerState() == taskSCHEDULER_RUNNING);
+        check_stacks();
+        /* V10.6.2 suspend removes even indefinite notification waits and
+         * recomputes the next deadline. Keep kernel time and the live Control
+         * stack; no old worker continuation may run after this point. */
+        for (unsigned i = G1_LCD; i < G1_IDLE; i++) vTaskSuspend(handles[i]);
+        for (unsigned i = G1_CONTROL; i < G1_IDLE; i++) {
+            (void)xTaskNotifyStateClear(handles[i]);
+            (void)ulTaskNotifyValueClear(handles[i], UINT32_MAX);
+        }
+        for (unsigned i = G1_LCD; i < G1_TASKS; i++) {
+            paint(i);
+            init_machine(i);
+            if (i != G1_IDLE) vTaskResume(handles[i]);
+        }
         return;
     }
     StackType_t *main_stack = host_main;
@@ -197,64 +251,84 @@ void app_boot(void)
     StackType_t *main_stack = (StackType_t *)(void *)_ustack_lo;
     unsigned words = ((uintptr_t)_ustack_top - (uintptr_t)_ustack_lo) / sizeof *main_stack;
 #endif
-    for (unsigned i = 0; i < 2; i++)
-        stacks.guard_idle[i] = stacks.guard_lcd[i] = MARK;
-    for (unsigned i = 0; i < LCD_WORDS; i++) stacks.lcd[i] = MARK;
-    g1_stack_floor((uintptr_t)stacks.idle);
-    display = xTaskCreateStatic(lcd_task, "LCD", LCD_WORDS, NULL, 1, stacks.lcd, &tcbs[LCD]);
-    control = xTaskCreateStatic(adopted, "Control", words, NULL, 2, main_stack, &tcbs[CONTROL]);
-    configASSERT(display && control);
+    for (unsigned i = G1_LCD; i < G1_TASKS; i++) paint(i);
+    g1_stack_floor((uintptr_t)stacks.idle.data);
+    worker(G1_LCD, g1_lcd_task, "LCD");
+    worker(G1_STORAGE, g1_storage_task, "Storage");
+    worker(G1_COMMS, g1_comms_task, "Comms");
+    /* V10.6.2 selects the last equal-priority task created before start. */
+    handles[G1_CONTROL] = xTaskCreateStatic(adopted, "Control", words, NULL, 1,
+                                            main_stack, &tcbs[G1_CONTROL]);
+    configASSERT(handles[G1_CONTROL]);
+    creating = G1_IDLE;
     vTaskStartScheduler();
-    configASSERT(xTaskGetSchedulerState() == taskSCHEDULER_RUNNING && current() == CONTROL && !depth);
+    configASSERT(xTaskGetSchedulerState() == taskSCHEDULER_RUNNING && current() == G1_CONTROL && !depth);
 }
 
-void app_loop(void)
+static uint32_t elapsed_ms(void)
 {
     uint32_t elapsed = plat_ms() - last_ms;
-    /* Bound backlog per pass; unsigned subtraction also handles wrap. */
+#ifdef PLAT_HOST
+    /* Do not count the simulator catching up with Idle twice. */
+    uint32_t paid = elapsed < advanced ? elapsed : advanced;
+    advanced -= paid;
+    last_ms += paid;
+    elapsed -= paid;
+#endif
+    return elapsed;
+}
+
+void g1_clock(void)
+{
+    if (depth) {
+        clock_pending = 1;
+        return;
+    }
+    uint32_t elapsed = elapsed_ms();
     if (elapsed > 32) elapsed = 32;
     last_ms += elapsed;
     while (elapsed--) (void)xTaskIncrementTick();
 }
 
-static void wait_peer(void)
+/* The cooperative kernel yields on each Idle iteration. Keep interrupts
+ * enabled and leave watchdog feeding to the platform's Control loop. */
+void vApplicationIdleHook(void)
 {
-    configASSERT(ulTaskNotifyTake(pdTRUE, portMAX_DELAY) == 1);
-}
-
-static void lcd_task(void *arg)
-{
-    (void)arg;
-    for (;;) {
-        wait_peer();
-        configASSERT(state == SEND);
-        last_band = plat_ms();
-        g1_lcd_frame();
-        state = DONE; /* includes final DMA sync or SPI recovery */
-        xTaskNotifyGive(control);
+#ifdef PLAT_HOST
+    /* The simulator's millisecond driver is itself blocked in Control. */
+    if (!elapsed_ms()) {
+        ++advanced;
+        (void)xTaskIncrementTick();
+        return;
     }
+#endif
+    g1_clock();
 }
 
-void g1_band_sent(void)
+void g1_pass(void)
 {
-    uint32_t now = plat_ms();
-    if (state != SEND || now == last_band) return;
-    last_band = now;
-    state = BAND;
-    xTaskNotifyGive(control);
-    wait_peer();
-    configASSERT(state == SEND);
+    g1_clock();
+    taskYIELD();
 }
 
-void g1_send_frame(void)
+void g1_wake(enum G1Task task)
 {
-    configASSERT(state == READY && current() == CONTROL);
-    do {
-        state = SEND;
-        xTaskNotifyGive(display);
-        wait_peer();
-        configASSERT(state == BAND || state == DONE);
-        if (state == BAND) g1_midi_slice();
-    } while (state == BAND);
-    state = READY;
+    configASSERT((unsigned)task < G1_IDLE && handles[task]);
+    configASSERT(xTaskNotify(handles[task], 1, eSetBits) == pdPASS);
+}
+
+unsigned g1_wait(uint32_t ms)
+{
+    configASSERT(!depth && current() != G1_IDLE);
+    if (ms && ms != portMAX_DELAY) {
+        /* A relative timeout starts now, not at the last foreground poll.
+         * Include unpumped ticks without flushing a long backlog in one pass. */
+        uint32_t debt = elapsed_ms();
+        while (debt >= portMAX_DELAY - ms) {
+            g1_clock();
+            debt = elapsed_ms();
+        }
+        ms += debt;
+    }
+    return ulTaskNotifyTake(pdTRUE, ms) != 0;
 }
