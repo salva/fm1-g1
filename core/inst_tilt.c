@@ -954,6 +954,9 @@ SMALL static const uint8_t *walls(const uint8_t *wp, int keep)
     return wp + 1;
 }
 
+#if G1_FORTH
+#include "forth/tilt.inc"
+#else
 SMALL static void tilt_draw(const Vis *vis)
 {
     Ball *ball = g_art.tilt.ball;
@@ -1269,6 +1272,7 @@ SMALL static void tilt_draw(const Vis *vis)
         mosaic(iclamp(q, 2, 5));
 }
 
+#endif
 const InstDef inst_tilt = {
     "TILT",
     {255, 150, 48},

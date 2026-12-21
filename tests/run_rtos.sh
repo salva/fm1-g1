@@ -21,10 +21,16 @@ for test in control panic snapshots; do
     "${CC:-cc}" -std=c99 -O2 -ffp-contract=off core/*.c "tests/$test.c" -lm -o "build/rtos-$test"
     "build/rtos-$test"
 done
-./build.sh --freertos --host
-out=build/freertos-host/app/build/host
+variant=freertos
+if [ "${G1_FORTH:-0}" = 1 ]; then
+    variant=freertos-forth
+    ./build.sh --freertos --forth --host
+else
+    ./build.sh --freertos --host
+fi
+out=build/$variant-host/app/build/host
 if [ "${FM1B_CPU2:-1}" = 0 ]; then
-    out=build/freertos-host-single/app/build/host
+    out=build/$variant-host-single/app/build/host
 fi
 python3 tests/migrate.py "$out/g1_host"
 python3 tests/g1.py "$out/g1_host"

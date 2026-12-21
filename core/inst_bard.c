@@ -544,6 +544,9 @@ static void creature(int kind, f32 gy, const Vis *vis, f32 lev)
     }
 }
 
+#if G1_FORTH
+#include "forth/bard.inc"
+#else
 static SMALL void bard_draw(const Vis *vis)
 {
     Neume *nm = g_art.bard;
@@ -834,6 +837,7 @@ static SMALL void bard_draw(const Vis *vis)
     g_dim(1.0f);
 }
 
+#endif
 const InstDef inst_bard = {
     "BARD",
     {240, 198, 116},

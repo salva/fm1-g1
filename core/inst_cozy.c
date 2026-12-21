@@ -394,6 +394,9 @@ static APART void pot(const Vis *vis)
     }
 }
 
+#if G1_FORTH
+#include "forth/cozy.inc"
+#else
 static SMALL void cozy_draw(const Vis *vis)
 {
     f32 *lit = g_art.cozy.lit;
@@ -606,6 +609,7 @@ static SMALL void cozy_draw(const Vis *vis)
     }
 }
 
+#endif
 const InstDef inst_cozy = {
     "COZY",
     {255, 176, 138},
