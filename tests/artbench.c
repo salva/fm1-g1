@@ -7,7 +7,7 @@
 #include <time.h>
 #include "../core/internal.h"
 
-enum { FRAMES = 128 };
+enum { FRAMES = ART_FRAMES };
 static uint16_t panel[FB_W * FB_H];
 static f32 scope[SCOPE_N];
 static uint32_t ms, rng = 0x9e3779b9u;
@@ -61,7 +61,7 @@ static void advance(int f, int a, int count)
         v.enter = 0;
         v.algo = v.algo_prev = a;
         v.algo_t = 1;
-    } else if (f == FRAMES / 2) {
+    } else if (f == 64) {
         v.algo_prev = a;
         v.algo = (a + 1) % count;
         v.algo_t = 0;
@@ -84,7 +84,8 @@ static void advance(int f, int a, int count)
     }
     /* Quiet entry, repeated hand notes, sequenced chords, chromatic run,
      * a burst of hard hits across the kit during the crossfade, then decay. */
-    if (f >= 4 && f < 32 && !(f % 2))   /* enough repeats to knock COZY's pot off */
+    /* Extended trace: repeat after >3 s idle so the pot must rearm. */
+    if (((f >= 4 && f < 32) || (f >= 300 && f < 328)) && !(f % 2))
         strike(60, 90, 0);
     if (f == 33 || f == 44) {
         strike(43, 1, 1);
@@ -231,9 +232,10 @@ int main(int argc, char **argv)
                 if (g_previous != frame || h1_present_left()) return 2;
                 if (!timing) trace(in, a, f);
             }
-            if (cues != (expected >= 0)) {
+            int wanted = (expected >= 0) + (FRAMES > 128 && in == &inst_cozy);
+            if (cues != wanted) {
                 fprintf(stderr, "%s start=%d: got %d posts of cue %d, expected %d\n",
-                        in->name, a, cues, expected, expected >= 0);
+                        in->name, a, cues, expected, wanted);
                 return 1;
             }
             if (timing) {

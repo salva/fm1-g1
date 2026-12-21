@@ -29,12 +29,12 @@ def telemetry(elf, dump, scheduled, require_loop=True):
             raise ValueError(f'{symbol} outside RAM dump')
         return struct.unpack_from('<I', ram, offset)[0]
 
-    names = ['pf_blocks', 'pf_audio_max', 'pf.2', 'loop_gen', 'ev_overflows', 'fm1_lcd_timeouts']
+    names = ['pf_blocks', 'pf_audio_max', 'pf.0', 'pf.2', 'cur_i', 'loop_gen', 'ev_overflows', 'fm1_lcd_timeouts']
     if scheduled:
         names.append('control.4')
     stats = {name: word(name) for name in names}
     print(stats)
-    if (not stats['pf_blocks'] or (require_loop and not stats['loop_gen'])
+    if (not stats['pf_blocks'] or not stats['pf.0'] or (require_loop and not stats['loop_gen'])
             or stats['ev_overflows'] or stats['fm1_lcd_timeouts']):
         raise ValueError('Missing workload or firmware error; inspect the RAM dump')
     if scheduled:

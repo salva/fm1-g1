@@ -21,7 +21,7 @@ EXPECTED = {(name, a): 128 for name in ("COZY", "BARD", "TILT") for a in range(8
 
 
 def build(exe, forth):
-    cmd = [*CC, *FLAGS, f"-DEXPECT_VM={int(forth)}"]
+    cmd = [*CC, *FLAGS, f"-DEXPECT_VM={int(forth)}", f"-DART_FRAMES={next(iter(EXPECTED.values()))}"]
     if forth:
         cmd += ["-DG1_FORTH=1", "-Wl,--wrap=art_run"]
     subprocess.run([*cmd, *sorted((ROOT / "core").glob("*.c")),
@@ -79,8 +79,8 @@ def compare(exes):
     for key, n in EXPECTED.items():
         if counts.get(key) != n:
             raise ValueError(f"{key}: got {counts.get(key, 0)} frames, expected {n}")
-    print("PASS: 24 starts × 128 frames; packed pixels, palette, visible RGB565, "
-          "RNG, active g_art and EV_CUE exact (8 COZY, 8 TILT)")
+    print(f"PASS: 24 starts × {next(iter(EXPECTED.values()))} frames; packed pixels, palette, "
+          "visible RGB565, RNG, active g_art and EV_CUE exact")
 
 
 def measure(exe):
@@ -109,7 +109,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--native-vs-native", action="store_true")
     parser.add_argument("--runs", type=int, default=3)
+    parser.add_argument("--long", action="store_true", help="512 frames per start, including idle rearm")
     args = parser.parse_args()
+    if args.long:
+        EXPECTED.update(dict.fromkeys(EXPECTED, 512))
     if args.runs < 1:
         parser.error("--runs must be positive")
     label = "native2" if args.native_vs_native else "G1_FORTH=1"
@@ -121,7 +124,7 @@ def main():
             list(pool.map(build, exes, [False, not args.native_vs_native]))
         compare(exes)
         if not args.native_vs_native:
-            print("PASS: 3,072 candidate VM entries, one per draw")
+            print(f"PASS: {sum(EXPECTED.values()):,} candidate VM entries, one per draw")
         # Fresh processes reset file statics. Alternate order, never time
         # concurrent draws or include comparison, trace I/O or startup.
         samples = [[], []]
