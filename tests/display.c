@@ -12,6 +12,7 @@ static int frozen;
 static void lcd_complete(void);
 uint32_t plat_ms(void) { return clock_ms; }
 void g1_stack_floor(uintptr_t low) { assert(low); }
+void g1_render_task(void *arg) { (void)arg; for (;;) g1_wait(UINT32_MAX); }
 void g1_storage_task(void *arg)
 {
     (void)arg;
@@ -52,8 +53,8 @@ static void lcd_cmd(uint8_t cmd)
 static uint16_t bands[2][H1_W * H1_PRESENT_MAX_HEIGHT];
 #ifdef G1_FREERTOS
 #define lcd_busy pending
-static int ready;
-#define FM1_LCD_SPI_CON (ready ? 0x8000u : 0u)
+static int ready = 1;
+#define FM1_LCD_SPI_CON (ready && transfers != fail_at ? 0x8000u : 0u)
 #endif
 static void lcd_data(const void *pixels, uint32_t bytes)
 {
@@ -250,6 +251,36 @@ int main(void)
     h1_present_invalidate();
     frame(24, 0);
     assert(transfers == full);
+    /* With no clock progress, stall until the BSP sync fallback for
+     * the first DMA, then release the final DMA after several passes. */
+    h1_present_invalidate();
+    h1_frame(26);
+    transfers = ready = 0;
+    g1_lcd_submit();
+    g1_pass();
+    assert(pending && transfers == 1);
+    int waits = 0;
+    while (transfers == 1) {
+        waits++;
+        assert(waits < 100);
+        g1_pass();
+    }
+    assert(waits > 2 && pending && g1_lcd_pending());
+    frozen = 0;  /* hand off immediately after each subsequent launch */
+    ready = 1;
+    while (transfers < full) {
+        assert(g1_lcd_pending());
+        g1_pass();
+    }
+    frozen = 1;
+    ready = 0;
+    for (int i = 0; i < 3; i++) {
+        g1_pass();
+        assert(g1_lcd_pending() && pending && transfers == full);
+    }
+    ready = 1;
+    g1_pass();
+    assert(!pending && !g1_lcd_pending());
     frozen = 0;
     /* A direct backup frame neither yields to a ready peer nor reports
      * scheduled completion. Its last DMA must still be synchronized. */
@@ -264,7 +295,7 @@ int main(void)
     assert(storage_runs == 1);
     h1_present_invalidate();
     h1_frame(29);
-    transfers = 0;
+    transfers = ready = 0;
     g1_lcd_submit();
     g1_pass();
     assert(pending && transfers == 1);
@@ -276,6 +307,8 @@ int main(void)
     h1_frame_dedicated(30, band_poll);
     assert(tx.full && transfers == 1 && h1_framebuffer() != old);
     assert(!memcmp(source, retained, width * height * 2));
+    g1_pass();  /* LCD yields with a staged band; draw can submit it. */
+    assert(tx.full && transfers == 1 && pending);
     ready = 1;
     band_poll();
     assert(transfers == 2);

@@ -29,6 +29,9 @@ static struct {
     uint16_t be[H1_PALETTE_SIZE];
     const uint8_t *pixels;
     unsigned next, full, active;
+#if defined(G1_FREERTOS) && !defined(PLAT_HOST)
+    unsigned waits;
+#endif
     int x, y, w, h;
     uint32_t timeouts;
 } tx;
@@ -71,6 +74,9 @@ static int band_step(int block)
     lcd_cmd(0x2c);
     if (fm1_lcd_timeouts != timeouts) return 0;
     lcd_data(band, (uint32_t)(w * h * 2));
+#ifdef G1_FREERTOS
+    tx.waits = 0;
+#endif
 #if FM1B_MIRROR
     if (mirror_on)
         mirror_blit(x, y, w, h, band);
@@ -112,7 +118,23 @@ static void present_picture(void)
     for (i = 0; i < H1_PALETTE_SIZE; i++)
         tx.be[i] = (uint16_t)((pal[i] >> 8) | (pal[i] << 8));
     tx.active = 1;
-    while (band_step(1)) {
+    for (;;) {
+#if defined(G1_FREERTOS) && !defined(PLAT_HOST)
+        /* Bound each DMA even with a frozen clock, then let lcd_sync
+         * enforce the BSP timeout. A draw poll can consume the staged
+         * band and launch another DMA during any pass, so start afresh. */
+        int block = !g1_lcd_pending() || tx.waits >= 32;
+        if (!band_step(block)) {
+            if (block || fm1_lcd_timeouts != timeouts || !lcd_busy)
+                break;
+            if (!tx.full && hw_panel_done()) break;  /* final DMA */
+            tx.waits++;
+            g1_pass();
+            continue;
+        }
+#else
+        if (!band_step(1)) break;
+#endif
 #ifdef G1_FREERTOS
         /* Let Control use the first DMA immediately, then at least once
          * per four bands even with a frozen clock. Backup is synchronous. */
