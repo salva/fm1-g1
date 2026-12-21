@@ -6,6 +6,7 @@ requires one input and replaces it. Main enters empty. Slots and scratch are
 shared, not call frames. Only depths are checked: types, initialization,
 addresses, C expressions and valid C arithmetic operands are the producer's job.
 """
+from itertools import accumulate
 import re
 
 
@@ -18,6 +19,7 @@ OPS = {name: i for i, name in enumerate("""
     idx4 idx1 .load4 .load1 .muladd .mulsub .field .inc
 """.split())}
 OPS.update({'@f': OPS['@i'], '!f': OPS['!i'], '!s': OPS['!b']})
+OPS.update({'.br8': 254, '.bz8': 255})
 # Ranked by occurrence count * bytes saved in bard/cozy/tilt .fs, excluding
 # the arithmetic -1..12 encoding. tests/artforth.py checks every VM entry.
 LITERALS = (
@@ -31,7 +33,6 @@ LITERALS = (
     0x3ca3d70a, 0x3ee66666, 0x3cf5c28f, 0x41600000, 0x434f0000, 0x3fe66666,
     0x42a40000, 0x41700000, 0x41a00000, 0x4059999a, 0x41800000, 0x3f733333,
     0x3ebd70a4, 0x43700000, 0x43300000, 0x434d0000, 0x42b80000, 0x3df5c28f,
-    0x40b00000, 0x3f8ccccd,
 )
 SPECIAL = {n: 194 + i for i, n in enumerate(LITERALS)}
 SPECIAL.update({n & 0xffffffff: 161 + n for n in range(-1, 13)})
@@ -113,6 +114,38 @@ def _pair(t, following):
         return [OPS['.field'], *_operand(t[1:], 2)], 1, 1
 
 
+def _scratch(t, index):
+    if re.fullmatch(r'a\d+', t) and re.fullmatch(r'#[+-]?\d+', index):
+        base, k = int(t[1:]), int(index[1:])
+        if base <= 255 and 0 <= base + k <= 255:
+            return [OPS['.scratch'], base + k], 0, 1
+
+
+def _layout(code, branches, calls, starts):
+    # Instruction indices stay stable. Start short and widen until every
+    # remaining displacement fits, including across other widened branches.
+    while True:
+        offsets = list(accumulate(map(len, code), initial=0))
+        if offsets[-1] > 65536:
+            raise ValueError('program exceeds 64 KiB')
+        changed = False
+        for pc, dest in branches:
+            op = code[pc][0]
+            if op in (OPS['.br8'], OPS['.bz8']):
+                delta = offsets[dest] - offsets[pc + 1]
+                if -128 <= delta <= 127:
+                    code[pc][1] = delta & 255
+                    continue
+                op = OPS['.br'] if op == OPS['.br8'] else OPS['.bz']
+                changed = True
+            code[pc] = [op, *_bytes(offsets[dest], 2)]
+        if not changed:
+            break
+    for pc, name in calls:
+        code[pc][1:] = _bytes(offsets[starts[name]], 2)
+    return offsets
+
+
 def assemble(words, natives):
     """Return C byte initializers, peak data cells and peak return addresses."""
     native = {}
@@ -133,7 +166,7 @@ def assemble(words, natives):
         bodies[name] = words[pos + 2:end]
         pos = end + 1
 
-    code, starts, calls, graphs = [], {}, [], {}
+    code, starts, calls, graphs, targets = [], {}, [], {}, []
     for name, body in [(None, words[pos:]), *bodies.items()]:
         starts[name] = len(code)
         labels, branches, graph = {}, [], {}
@@ -155,32 +188,36 @@ def assemble(words, natives):
                 data, pop, push = [OPS['.call'], 0, 0], 0, 0
             elif t.startswith(('bz:', 'br:')):
                 branches.append((pc, t[3:]))
-                data, pop, push = [OPS['.' + t[:2]], 0, 0], int(t.startswith('bz:')), 0
+                data, pop, push = [OPS['.' + t[:2] + '8'], 0], int(t.startswith('bz:')), 0
             elif t in native:
                 data, pop, push = native[t]
             else:
                 # Fuse only adjacent source tokens: a label must always remain
                 # a branch target, even between otherwise fusible instructions.
                 following = body[i + 1] if i + 1 < len(body) else None
-                pair = None if following in native or following in bodies else _pair(t, following)
-                if pair:
+                plain = following not in native and following not in bodies
+                folded = (plain and i + 2 < len(body) and body[i + 2] == 'idx4'
+                          and 'idx4' not in native and _scratch(t, following))
+                pair = plain and _pair(t, following)
+                if folded:
+                    next(tokens)
+                    next(tokens)
+                    data, pop, push = folded
+                elif pair:
                     next(tokens)
                     data, pop, push = pair
                 else:
                     data, pop, push = _instruction(t)
-            code.extend(data)
-            graph[pc] = (pop, push, callee, [] if data[0] == OPS['.br'] else [len(code)])
+            code.append(data)
+            graph[pc] = (pop, push, callee, [] if data[0] == OPS['.br8'] else [len(code)])
         graph[len(code)] = (0, 0, None, [])
-        code.append(OPS['.stop' if name is None else '.ret'])
+        code.append([OPS['.stop' if name is None else '.ret']])
         for pc, label in branches:
             if label not in labels:
                 raise ValueError(f'unknown label: {label}')
             graph[pc][3].append(labels[label])
-            code[pc + 1:pc + 3] = _bytes(labels[label], 2)
-    if len(code) > 65536:
-        raise ValueError('program exceeds 64 KiB')
-    for pc, name in calls:
-        code[pc + 1:pc + 3] = _bytes(starts[name], 2)
+            targets.append((pc, labels[label]))
+    offsets = _layout(code, targets, calls, starts)
 
     summaries = {}
 
@@ -216,7 +253,7 @@ def assemble(words, natives):
                     depths[dest] = depth
                     todo.append(dest)
                 elif depths[dest] != depth:
-                    raise ValueError(f'inconsistent stack at byte {dest}')
+                    raise ValueError(f'inconsistent stack at byte {offsets[dest]}')
         if name is None and need:
             raise ValueError('main stack underflow')
         if need + peak > 32 or returns > 32:
@@ -227,4 +264,4 @@ def assemble(words, natives):
     for name in graphs:
         verify(name, [])
     _, peak, returns = summaries[None]
-    return list(map(str, code)), peak, returns
+    return [str(byte) for instruction in code for byte in instruction], peak, returns

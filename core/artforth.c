@@ -18,7 +18,8 @@ enum {
     ADD, SUB, MUL, DIV, MOD, UDIV, UMOD, NEG, LT, GT, LE, GE, EQ, NE, ULT, UGT,
     ZERO, AND, OR, XOR, SHL, SHR,
     INDEX4, INDEX1, LOAD4, LOAD1, MULADD, MULSUB, FIELD, INC,
-    LOCAL_GET = 72, LOCAL_SET = 120, GLOBAL_GET = 144, SMALL_LIT = 160, NATIVE = 174, LITERAL = 194
+    LOCAL_GET = 72, LOCAL_SET = 120, GLOBAL_GET = 144, SMALL_LIT = 160, NATIVE = 174, LITERAL = 194,
+    BR8 = 254, BZ8
 };
 
 /* Exact bit patterns; see LITERALS in tools/artforth.py. */
@@ -33,7 +34,6 @@ static const uint32_t literals[] = {
     0x3ca3d70a, 0x3ee66666, 0x3cf5c28f, 0x41600000, 0x434f0000, 0x3fe66666,
     0x42a40000, 0x41700000, 0x41a00000, 0x4059999a, 0x41800000, 0x3f733333,
     0x3ebd70a4, 0x43700000, 0x43300000, 0x434d0000, 0x42b80000, 0x3df5c28f,
-    0x40b00000, 0x3f8ccccd,
 };
 
 static struct {
@@ -53,7 +53,12 @@ void art_run(const uint8_t *code, const Vis *vis, void *const *globals, ArtNativ
     for (;;) {
         unsigned op = *pc++;
         if (op >= LITERAL) {
-            (s++)->u = literals[op - LITERAL];
+            if (op < BR8) {
+                (s++)->u = literals[op - LITERAL];
+            } else {
+                int delta = (int8_t)*pc++;
+                if (op == BR8 || !(--s)->u) pc += delta;
+            }
         } else if (op >= NATIVE) {
             op -= NATIVE;
             s -= op >> 1;

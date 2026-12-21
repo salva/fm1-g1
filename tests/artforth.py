@@ -8,15 +8,41 @@ import tempfile
 
 root = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(root / 'tools'))
-from artforth import LITERALS, assemble
+from artforth import LITERALS, OPS, assemble
 
 
 def chain(n):
     return ' '.join(f': w{i} w{i+1} ;' for i in range(n - 1)) + f' : w{n-1} ; w0'
 
 
+def encoded(src):
+    return list(map(int, assemble(src.split(), {})[0]))
+
+
+def padding(n):
+    if n % 2:
+        return '#13 drop ' + padding(n - 3)
+    return '#0 drop ' * (n // 2)
+
+
 def verify():
-    assert len(set(LITERALS)) == 62
+    assert len(set(LITERALS)) == 60
+    for op, cond in [('br', ''), ('bz', '#0 ')]:
+        short, long = OPS['.' + op + '8'], OPS['.' + op]
+        start = int(bool(cond))
+        for n in (127, 128):
+            code = encoded(f'{cond}{op}:end {padding(n)}end:')
+            assert code[start:-n-1] == ([short, 127] if n == 127 else [long, start + 131, 0])
+        for n in (126, 127):
+            code = encoded(f'loop: {padding(n - start)}{cond}{op}:loop')
+            assert code[n:-1] == ([short, 128] if n == 126 else [long, 0, 0])
+    # Widening the inner jump pushes the outer one past +127.
+    code = encoded(f'br:a br:b {padding(125)}a: {padding(3)}b:')
+    assert code[:6] == [OPS['.br'], 131, 0, OPS['.br'], 134, 0]
+    assert encoded('a2 #253 idx4 @i drop') == encoded('a255 @i drop')
+    assert encoded('a2 #-2 idx4 drop') == encoded('a0 drop')
+    for addr in ('a255 #1 idx4', 'a0 #-1 idx4', 'a1 here: #1 idx4', 'a1 #1 here: idx4'):
+        assert encoded(addr + ' drop')[3] == OPS['idx4']
     for n in LITERALS:
         assert len(assemble([f'#{n}', 'drop'], {})[0]) == 3
     assert assemble('#1 #1 + drop'.split(), {})[1:] == (1, 0)
@@ -33,7 +59,7 @@ def verify():
         ': x y ; : y x ;', ': x #1 ;', ': x drop ;', ': x swap ; #1 x drop',
         '#1 + drop', '#1 #2 f* f+ drop', 'g0 idx4 @f drop',
         '#1 bz:end #2 end:', 'loop: #1 br:loop', 'br:missing', 'x: x:',
-        'l@256 drop', 'a256 drop', 'g256 drop', '#4294967296 drop',
+        'l@256 drop', 'a256 drop', 'a256 #-1 idx4 drop', 'g256 drop', '#4294967296 drop',
         '#-2147483649 drop', 'vis +65536 drop', 'vis #0 idx256 drop',
         ': x dup drop ; ' + '#1 ' * 32 + 'x ' + 'drop ' * 32, chain(33),
     ]:
@@ -65,6 +91,8 @@ def run():
         #128 #256 or #255 and #255 xor #127 check
         #0 0= #1 check #12 u>f fneg f>i #-12 check
         a0 #2 idx4 #42 !i a0 #2 idx4 @i #42 check a0 +8 @f #42 check
+        a2 br:index a0 index: #0 idx4 @i #42 check
+        a0 #2 br:load a0 #0 load: idx4 @i #42 check
         g16 #3 idx1 #97 !b g16 #3 idx1 @b #97 check
         #5 #1 + #6 check #-1 #1 + #0 check
         #5 #3 br:join #1 join: + #8 check
@@ -72,6 +100,9 @@ def run():
         #10 i>f #2 i>f #3 i>f f* f- f>i #4 check
         #1065353216 #1065353217 #1065353214 f* f- #0 check
     """
+    for n in (0, 130):
+        src += f' #0 l!1 again{n}: l@1 #1 + l!1 {padding(n)}l@1 #2 = bz:again{n} '
+        src += f' #0 bz:end{n} {padding(n)}#0 l!1 end{n}: l@1 #2 check '
     src += ' '.join(f'#{n} literal' for n in LITERALS)
     for prefix in ('', 'f'):
         convert = 'i>f' if prefix else ''
