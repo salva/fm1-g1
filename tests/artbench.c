@@ -13,6 +13,29 @@ static f32 scope[SCOPE_N];
 static uint32_t ms, rng = 0x9e3779b9u;
 static Vis v;
 
+/* GNU ld wraps external calls from the instruments and VM builtins. Keep
+ * the real event queue and VM in the path, including during timing runs. */
+static int cue, posts, entries;
+void __real_eng_post(int type, int a);
+void __wrap_eng_post(int type, int a)
+{
+    if (type == EV_CUE) {
+        posts++;
+        cue = a;
+    }
+    __real_eng_post(type, a);
+}
+
+#if EXPECT_VM
+#include "../core/artforth.h"
+void __real_art_run(const uint8_t *, const Vis *, void *const *, ArtNative);
+void __wrap_art_run(const uint8_t *code, const Vis *vis, void *const *globals, ArtNative native)
+{
+    entries++;
+    __real_art_run(code, vis, globals, native);
+}
+#endif
+
 static void strike(int note, int vel, int seq)
 {
     VVoice *p = &v.v[v.notes % NVOICE];
@@ -61,7 +84,7 @@ static void advance(int f, int a, int count)
     }
     /* Quiet entry, repeated hand notes, sequenced chords, chromatic run,
      * a burst of hard hits across the kit during the crossfade, then decay. */
-    if (f >= 4 && f < 32 && !(f % 3))
+    if (f >= 4 && f < 32 && !(f % 2))   /* enough repeats to knock COZY's pot off */
         strike(60, 90, 0);
     if (f == 33 || f == 44) {
         strike(43, 1, 1);
@@ -145,8 +168,8 @@ static void trace(const InstDef *in, int a, int f)
     } else {
         n = sizeof art.cozy;
     }
-    printf("%s %d %d %d %d %d %d %zu\n", in->name, a, f, v.algo,
-           FB_W, H1_FB_BYTES, H1_PALETTE_SIZE, n);
+    printf("%s %d %d %d %d %d %d %zu %d\n", in->name, a, f, v.algo,
+           FB_W, H1_FB_BYTES, H1_PALETTE_SIZE, n, cue);
     emit(pixels, H1_FB_BYTES);
     emit(pal, H1_PALETTE_SIZE * sizeof *pal);
     emit(&rng, sizeof rng);
@@ -168,7 +191,9 @@ int main(int argc, char **argv)
         st.inst = i;
         const InstDef *in = insts[i];
         for (int a = 0; a < NALGOS(i); a++) {
-            uint64_t elapsed = 0;
+            int expected = in == &inst_cozy ? CUE_COZY : in == &inst_tilt ? CUE_TILT : -1;
+            int cues = 0;
+            uint64_t elapsed[FRAMES];
             for (int f = 0; f < FRAMES; f++) {
                 advance(f, a, NALGOS(i));
                 st.ip[i].algo = v.algo;
@@ -182,9 +207,22 @@ int main(int argc, char **argv)
                 g_mode(G_MAX);
                 g_origin(0, 0);
                 g_dim(0.3f + 0.7f * smooth01((v.enter + v.dt - 0.55f) / 0.4f));
+                entries = posts = 0;
+                cue = -1;
                 uint64_t start = timing ? cpu_ns() : 0;
                 in->draw(&v);
-                if (timing) elapsed += cpu_ns() - start;
+                if (timing) elapsed[f] = cpu_ns() - start;
+                if (entries != EXPECT_VM) {
+                    fprintf(stderr, "%s start=%d frame=%d: art_run entries=%d expected=%d\n",
+                            in->name, a, f, entries, EXPECT_VM);
+                    return 1;
+                }
+                if (posts && (posts != 1 || expected < 0 || cue != expected)) {
+                    fprintf(stderr, "%s start=%d frame=%d: %d EV_CUE posts, last=%d expected=%d\n",
+                            in->name, a, f, posts, cue, expected);
+                    return 1;
+                }
+                cues += posts;
                 g_dim(1);
                 g_mode(G_MAX);
                 g_origin(0, 0);
@@ -193,7 +231,16 @@ int main(int argc, char **argv)
                 if (g_previous != frame || h1_present_left()) return 2;
                 if (!timing) trace(in, a, f);
             }
-            if (timing) printf("%s %d %d %llu\n", in->name, a, FRAMES, (unsigned long long)elapsed);
+            if (cues != (expected >= 0)) {
+                fprintf(stderr, "%s start=%d: got %d posts of cue %d, expected %d\n",
+                        in->name, a, cues, expected, expected >= 0);
+                return 1;
+            }
+            if (timing) {
+                printf("%s %d", in->name, a);
+                for (int f = 0; f < FRAMES; f++) printf(" %llu", (unsigned long long)elapsed[f]);
+                putchar('\n');
+            }
         }
     }
     return fflush(stdout) != 0;
