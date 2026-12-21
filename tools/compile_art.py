@@ -12,6 +12,7 @@ import re
 import struct
 import subprocess
 from pathlib import Path
+from artpaths import bard_paths
 
 ROOT = Path(__file__).resolve().parents[1]
 MODULES = ('cozy', 'bard', 'tilt')
@@ -68,7 +69,7 @@ class Draw:
         path = f'core/inst_{module}.c'
         self.source = (ROOT / path).read_bytes()
         tree = json.loads(subprocess.check_output(
-            ['clang-19', '-std=c99', '-DG1_FORTH=0', '-fsyntax-only',
+            ['clang-19', '-std=c99', '-DG1_FORTH=0', '-DG1_ART_PATHS=1', '-fsyntax-only',
              '-Xclang', '-ast-dump=json', path], cwd=ROOT))
         self.enums = {}
         self.words, self.tables = [], []
@@ -424,20 +425,26 @@ def main():
     parser.add_argument('--check', action='store_true', help='fail on stale generated files')
     parser.add_argument('--listing', type=Path, help='also dump the intermediate Forth programs')
     args = parser.parse_args()
-    draws = [Draw(m) for m in MODULES]
-    if args.listing:
-        args.listing.mkdir(parents=True, exist_ok=True)
-        for d in draws:
-            (args.listing / (d.module + '.fs')).write_text(' '.join(d.words) + '\n')
     dest = ROOT / 'core/forth'
     dest.mkdir(exist_ok=True)
-    for name, lines in generate(draws):
+
+    def output(name, lines):
         path, text = dest / name, '\n'.join(lines) + '\n'
         if args.check:
             if not path.exists() or path.read_text() != text:
                 raise SystemExit(f'Stale {path}: run python3 tools/compile_art.py')
         else:
             path.write_text(text)
+
+    # Clang must see the same assets as the native bindings.
+    output('paths.inc', bard_paths())
+    draws = [Draw(m) for m in MODULES]
+    if args.listing:
+        args.listing.mkdir(parents=True, exist_ok=True)
+        for d in draws:
+            (args.listing / (d.module + '.fs')).write_text(' '.join(d.words) + '\n')
+    for name, lines in generate(draws):
+        output(name, lines)
 
 
 if __name__ == '__main__':
