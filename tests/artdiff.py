@@ -5,9 +5,9 @@ import sys
 
 def bard_error(where, changed, error, count):
     fraction, mae = changed / count, error / (12 * count)
-    if fraction > 0.04 or mae > 0.015:
-        raise ValueError(f"{where}: changed={fraction:.4%} (limit 4%), "
-                         f"index MAE/12={mae:.4%} (limit 1.5%)")
+    if fraction > 0.006 or mae > 0.0015:
+        raise ValueError(f"{where}: changed={fraction:.4%} (limit 0.6%), "
+                         f"index MAE/12={mae:.4%} (limit 0.15%)")
     return fraction, mae
 
 

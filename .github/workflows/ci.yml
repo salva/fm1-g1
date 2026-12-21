@@ -43,7 +43,10 @@ jobs:
           sudo apt-get install -y -qq clang-19
           python3 tools/compile_art.py --check
           python3 tests/artforth.py
+          cc -Icore -DG1_FORTH=1 core/artpath.c tests/artpath.c -o build/test-artpath
+          build/test-artpath
           python3 tests/artbench.py --runs 1
+          G1_FORTH=1 sh tests/run_rtos.sh
       # any saved state and any panel input, with the compiler's address and undefined-behaviour checkers on
       - name: The crash hunt (tests/fuzz.c)
         run: sh tests/run_fuzz.sh 8

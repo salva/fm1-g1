@@ -1,8 +1,9 @@
 # Art Forth: animaciones sobre FreeRTOS
 
 `experiment/forth-animations` parte de `ad653ba`. **Mantener el dibujo
-nativo por defecto.** El prototipo ahorra 12 392 B en el equipo de dos
-núcleos, pero el máximo de dibujo sube de 33,03 a 39,93 ms en el emulador.
+nativo por defecto.** El prototipo vectorial ahorra 11 692 B en el equipo
+de dos núcleos. En la prueba de BARD pasa de 85 a 106 fotogramas frente
+a los 115 del dibujo nativo en la misma ventana de 5,6 segundos.
 El límite de audio y la respuesta a los controles son requisitos distintos.
 
 ## Qué se ejecuta
@@ -18,6 +19,8 @@ entre multiplicación y suma (`-ffp-contract=off`).
 
 `tools/artforth.py` verifica profundidades en saltos, uniones y llamadas,
 empaqueta constantes frecuentes y combina instrucciones adyacentes.
+Los saltos relativos cortos se amplían hasta estabilizar las distancias.
+Los índices constantes de arrays temporales se incorporan a la dirección.
 El compilador de destino resuelve `offsetof` y los pasos de arrays. Las
 celdas admiten punteros del host sin truncarlos; en PI32v2 ocupan 32 bits.
 Las tablas de `core/forth/` se compilan en flash y no se descomprimen.
@@ -25,14 +28,35 @@ No hay diccionario, intérprete de texto ni asignación dinámica en el FM-1.
 
 | Programa | Bytes | Locales | FP32 temporales | Pila / retornos |
 |---|---:|---:|---:|---:|
-| COZY: weather, glass, pot | 5788 | 180 | 68 | 10 / 1 |
-| BARD: leaf, vine, cr_update, creature | 7549 | 185 | 208 | 9 / 2 |
-| TILT: draw_drum, draw_ball | 5244 | 92 | 8 | 10 / 1 |
+| COZY: weather, glass, pot | 5469 | 176 | 68 | 10 / 1 |
+| BARD: leaf, vine, cr_update, creature | 6157 | 167 | 120 | 10 / 2 |
+| TILT: draw_drum, draw_ball | 4683 | 88 | 8 | 9 / 1 |
 
-`art_run` usa una zona estática de 1620 B exclusiva de Control. No es
+`art_run` usa una zona estática de 1232 B exclusiva de Control. No es
 reentrante. La física de TILT, el mosaico, las primitivas, el sondeo de
 hardware, la presentación y el audio siguen siendo nativos. No se toca el
 lienzo de exportación, el área persistente ni la partición de expansión.
+
+## Un solo tipo de curva
+
+`tools/artpaths.py` genera cuatro motivos de BARD de 111 B en total.
+La espiral se convierte fuera del equipo en diez Bézier cúbicas. El trazo
+de la pluma es otra cúbica. Las hojas y el doble recuadro reutilizan
+polígonos. `art_path` recibe la dirección del motivo, un origen, dos
+vectores de base, grosor y tinta. Así se gira, escala o refleja cada
+instancia sin pila de transformaciones global. Las coordenadas locales
+son pares de bytes con signo. El grosor se expresa en píxeles de pantalla.
+
+`core/artpath.c` subdivide las curvas ya transformadas con un límite de
+error de cuerda de 0,4 píxeles respecto a la cúbica cuantizada. El máximo
+son seis niveles, 64 puntos y 688 B estáticos. Si se supera el límite se
+omite el motivo entero. Sólo se rellenan polígonos convexos de 3–8 puntos
+validados al generar. La trama no admite datos externos.
+
+Los bucles de notación y tallos, ventanas de COZY y paredes y selección
+de profundidad de TILT se ejecutan por lotes en C. La ondulación de cada
+tallo conserva su fase y ruido. `strands` necesita un array automático de
+272 B. Las guardas de las tareas auxiliares no miden la pila de Control.
 
 Sólo se admite este subconjunto revisado de C. El verificador comprueba
 profundidades, no tipos, índices dinámicos ni terminación. Las direcciones
@@ -47,54 +71,52 @@ incluyen tablas, funciones que siguen en C, enlaces y VM.
 
 | Variante | Imagen nativa → VM (B) | SRAM nativa → VM (B) |
 |---|---:|---:|
-| Dos núcleos | 566324 → 553932 | 391648 → 393328 |
-| Un núcleo | 564192 → 551784 | 388080 → 389760 |
+| Dos núcleos | 566324 → 554632 | 391648 → 393616 |
+| Un núcleo | 564192 → 552500 | 388080 → 390048 |
 
-En dos núcleos quedan 27 632 B de ejecutable y 73 616 B de SRAM después
-de la reserva. El primer intento con sólo las tres entradas y adaptadores
-compilados para tamaño ahorró 28 B: gran parte del código estaba en los
-auxiliares. Ahora `art_run` ocupa 1076 B y `art_builtin` 1026 B. Los tres
-adaptadores privados incluyen código nativo integrado (546, 108 y 6556 B).
-
-Extrapolación **optimista**: si los otros 77 416 B de funciones `*_draw`
-ahorrasen la misma proporción marginal que los 31 782 B seleccionados,
-contando una sola vez esos dos símbolos compartidos, resultarían
-`12392 + 77416 × (12392 + 2102) / 31782 ≈ 47700 B`. No es una previsión
-fiable: los tres casos incluyen auxiliares fuera de esos símbolos y los
-costes de enlace dependen del instrumento. Los 40 KiB no están demostrados.
+En dos núcleos quedan 26 932 B de ejecutable y 73 328 B de SRAM después
+de la reserva. Frente a `d24fbd0`, el bytecode baja de 18 581 a 16 309 B
+pero la imagen crece 700 B y la SRAM 288 B. El coste de los lotes nativos
+y las curvas supera el ahorro en instrucciones. `art_run` ocupa 1100 B,
+`art_builtin` 1026 B y `art_path` 660 B. Los 40 KiB no están demostrados.
 
 GCC 15.2, Linux, tres pasadas: mediana de la media por pasada y percentil
 99 de los tiempos individuales de CPU, en µs por dibujo.
 
 | Escena | Media nativa → VM | p99 nativo → VM |
 |---|---:|---:|
-| COZY | 347 → 428 | 553 → 651 |
-| BARD | 525 → 720 | 758 → 1338 |
-| TILT | 642 → 724 | 1016 → 1250 |
-| Conjunto | 505 → 624 | 934 → 1261 |
+| COZY | 367 → 427 | 582 → 760 |
+| BARD | 562 → 638 | 909 → 1007 |
+| TILT | 700 → 739 | 1257 → 1312 |
+| Conjunto | 545 → 604 | 1147 → 1190 |
 
-Las 24 combinaciones iniciales × 128 fotogramas coinciden en píxeles
+Con `G1_ART_PATHS=1` en C y en la VM las 24 combinaciones iniciales
+× 128 fotogramas coinciden en píxeles
 empaquetados, paleta, RGB565, RNG, área activa de `g_art` y momento de
 los avisos sonoros (8 COZY, 8 TILT). Una entrada en la VM por dibujo.
 También se comprobó con ASan y UBSan. No se compara cada variable estática
-privada ni se deduce de ello identidad de audio a tiempo real.
+privada ni se deduce de ello identidad de audio a tiempo real. Frente al
+original, COZY y TILT siguen siendo exactos y BARD cambia como máximo
+el 0,401 % de los píxeles en la prueba corta. Sólo BARD permite diferencias
+de píxeles; los demás campos se comparan sin tolerancia.
 La prueba larga añade reposo y otra serie de golpes tras el rearme de la
-maceta. Coincidieron los 12 288 dibujos (512 por combinación).
+maceta. Coincidieron los 12 288 dibujos con el C vectorial (512 por
+combinación). El peor cambio respecto al original fue 0,4167 % de
+píxeles y el mayor error absoluto medio de índice dividido por 12 fue
+0,1056 %. Se exigen límites de 0,6 % y 0,15 % por fotograma.
 
 `fm1-live` 0.6.0 estricto, secuencia estándar de 6,8 s, máximos en µs:
 
 | Núcleos | Audio nativo → VM | Dibujo nativo → VM | Intervalo Control nativo → VM |
 |---|---:|---:|---:|
-| 2 | 2577 → 2788 | 33030 → 39930 | 69008 → 78618 |
-| 1 | 2950 → 3124 | 34081 → 40220 | 75464 → 80729 |
+| 2 | 2577 → 2596 | 33030 → 35150 | 69008 → 71359 |
+| 1 | 2950 → 2870 | 34081 → 38078 | 75464 → 75169 |
 
 Cada ejecución produjo 276 992 fotogramas de audio, sin perder recargas,
 desbordar eventos ni agotar esperas LCD. Guardas de pila intactas. El SPL
 de cuatro sectores y el cargador OTA son idénticos a los de referencia.
-No son mediciones físicas. El coste de primer plano supera el margen del
-10 % en dibujo. Antes de portar otros instrumentos conviene medir qué
-bucles repetitivos merece la pena devolver a primitivas nativas, en especial
-en BARD, y volver a medir el paquete completo.
+No son mediciones físicas. En un núcleo el máximo de dibujo de esta
+secuencia de COZY aún supera el margen del 10 % (+11,7 %).
 
 Dos secuencias adicionales de 5,6 s confirman la pérdida de cadencia.
 `pf.0` cuenta todos los fotogramas de la prueba, incluido el arranque en
@@ -103,8 +125,8 @@ aislados del instrumento ni una comparación de píxeles en el dispositivo.
 
 | Selección final | Núcleos | Fotogramas | Máx. dibujo (µs) | Máx. intervalo Control (µs) |
 |---|---:|---:|---:|---:|
-| BARD (12) | 2 | 115 → 85 | 42696 → 64973 | 76290 → 93459 |
-| TILT (14) | 1 | 121 → 109 | 34560 → 38326 | 79058 → 80795 |
+| BARD (12) | 2 | 115 → 106 | 42696 → 45239 | 76290 → 80130 |
+| TILT (14) | 1 | 121 → 118 | 34560 → 36626 | 79058 → 75582 |
 
 ## Reproducción en Linux
 
@@ -113,7 +135,9 @@ aislados del instrumento ni una comparación de píxeles en el dispositivo.
 python3 tools/compile_art.py --check
 # Para editarlos desde el C: python3 tools/compile_art.py --listing build/ir
 python3 tests/artforth.py
-python3 tests/artbench.py
+cc -Icore -DG1_FORTH=1 core/artpath.c tests/artpath.c -o build/test-artpath
+build/test-artpath
+python3 tests/artbench.py --captures build/path-preview
 python3 tests/artbench.py --long --runs 1
 CC='clang-19 -fsanitize=address,undefined -fno-sanitize-recover=all' python3 tests/artbench.py --runs 1
 G1_FORTH=1 sh tests/run_rtos.sh

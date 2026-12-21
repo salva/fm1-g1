@@ -1,5 +1,6 @@
 /* cc -Icore -DG1_FORTH=1 core/artpath.c tests/artpath.c -o build/test-artpath */
 #include "artpath.h"
+#include "forth/paths.inc"
 #include <assert.h>
 #include <string.h>
 
@@ -59,5 +60,21 @@ int main(void)
     lines[0] = 1;
     art_path(lines, 0,0, 1,0, 0,1, 0,1);
     assert(calls == 5);
+    /* A whole-frame similarity score could miss a dropped small motif.
+     * Exercise both orientations and the actual production scales. */
+    for (int dir = -1; dir <= 1; dir += 2) {
+        int before = calls;
+        art_path(shell_path, 120,208, dir*0.125f,0, 0,0.125f, 1.8f,1);
+        assert(calls == before+1 && count >= 20 && !closed);
+        assert(points[0] == 120-dir*11 && points[1] == 208);
+        assert(points[2*count-2] == 120+dir*0.625f && points[2*count-1] == 209.875f);
+        art_path(leaf_path, 11,88, 0,0.08f, -dir*0.08f,0, 0,1);
+        assert(calls == before+2 && count == 4 && closed == -1);
+    }
+    art_path(quill_path, 0,0, 0.25f,0, 0,0.25f, 1.3f,1);
+    assert(calls == 10 && count >= 3 && !closed);
+    assert(points[2*count-2] == 30 && points[2*count-1] == -22);
+    art_path(frame_path, 20,20, 60,0, 0,60, 2.2f,1);
+    assert(calls == 11 && count == 4 && closed == 1);
     return 0;
 }
