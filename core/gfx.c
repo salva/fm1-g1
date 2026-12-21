@@ -59,10 +59,24 @@ static const uint8_t intensity[16] = {
     0, 255, 0, 0, 21, 43, 64, 85, 106, 128, 149, 170, 191, 213, 234, 255
 };
 
+/* Exact inverse on the byte domain. Keep the table in flash, not the
+ * audio or frame pools. Only ADD can exceed the last entry. */
+#define SHADE(v) ((v) < 11 ? 0 : 3 + ((v) * 12 + 127) / 255)
+#define FOUR(v) SHADE(v), SHADE((v)+1), SHADE((v)+2), SHADE((v)+3)
+#define ROW(v) FOUR(v), FOUR((v)+4), FOUR((v)+8), FOUR((v)+12)
+static const uint8_t shade_index[256] = {
+    ROW(0), ROW(16), ROW(32), ROW(48), ROW(64), ROW(80), ROW(96), ROW(112),
+    ROW(128), ROW(144), ROW(160), ROW(176), ROW(192), ROW(208), ROW(224), ROW(240)
+};
+#undef ROW
+#undef FOUR
+#undef SHADE
+
 /* Blend in intensity space, quantizing only the result. pos is a clipped pixel offset. */
 static inline void ink(uint8_t *fb, int pos, int cov, int mode, int lev)
 {
-    int old = intensity[h1_pixel(fb, pos)], v;
+    int pair = fb[pos >> 1], shift = (pos & 1) << 2;
+    int index = (pair >> shift) & 15, old = intensity[index], v;
     if (cov > 256)
         cov = 256;
     if (mode == G_PAINT) {
@@ -70,11 +84,11 @@ static inline void ink(uint8_t *fb, int pos, int cov, int mode, int lev)
     } else {
         v = (cov * lev) >> 8;
         if (mode == G_ADD)
-            v += old;
-        if (v <= old || old == 255)
+            v = imin(255, v + old);
+        if (v <= old)
             return;
     }
-    g_store_index(fb, pos, g_quant(v));
+    fb[pos >> 1] = (uint8_t)(pair ^ ((index ^ shade_index[v]) << shift));
 }
 
 static inline void put(int x, int y, int cov)
@@ -254,13 +268,17 @@ void g_ring(f32 cx, f32 cy, f32 r, f32 w, f32 a)
             xb = xd;
             xc = xd + 1;
         }
-        for (x = xa; x <= xb; x++) {
-            f32 dx = (f32)x - cx, d = sqrtfx(dx * dx + dy2);
-            put(x, y, cov_of(h - absf(d - r)));
-        }
-        for (x = xc; x <= xd; x++) {
-            f32 dx = (f32)x - cx, d = sqrtfx(dx * dx + dy2);
-            put(x, y, cov_of(h - absf(d - r)));
+        /* Both runs are already clipped. Share the distance and blend
+         * loop even when one arc lies entirely outside the viewport. */
+        for (int arc = 0; arc < 2; arc++) {
+            for (x = xa; x <= xb; x++) {
+                f32 dx = (f32)x - cx, d = sqrtfx(dx * dx + dy2);
+                int c = cov_of(h - absf(d - r));
+                if (c)
+                    ink(g_fb, y * FB_W + x, c, gm, glevel);
+            }
+            xa = xc;
+            xb = xd;
         }
     }
 }
@@ -734,11 +752,11 @@ static const uint8_t BAYER[16] = {0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7,
 /* one pixel of soft ink, v = 0..65535. MAX and ADD as for lines; PAINT darkens what is there. */
 static inline void put_soft(uint8_t *fb, int x, int y, int v)
 {
-    int pos = y * FB_W + x, old, step, bias;
+    static const uint8_t steps[16] = {0, 12, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12};
+    int pos = y * FB_W + x, step, bias;
     if (v <= 0)
         return;
-    old = h1_pixel(fb, pos);
-    step = old == 1 ? 12 : imax(0, old - 3);
+    step = steps[h1_pixel(fb, pos)];
     bias = (BAYER[(y & 3) * 4 + (x & 3)] << 12) + 2048;
     if (gm == G_PAINT) {
         step = (step * (65536 - v) + bias) >> 16;
