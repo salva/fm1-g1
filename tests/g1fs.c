@@ -9,6 +9,9 @@ static uint8_t flash[1048576], checkpoint[1048576], data[24576];
 static unsigned ops, cut, prefix, erases[256];
 #ifdef G1_FREERTOS
 static void check_io(int erase);
+static uint32_t ticks;
+static uint32_t plat_ticks24(void) { return ticks; }
+#define US(t) ((t) / 24u)
 #endif
 static jmp_buf power;
 static const uint8_t *plat_data(unsigned off) { assert(off >= 0xA3000 && off < 0xC8000); return flash + off; }
@@ -18,6 +21,7 @@ static int plat_data_write(unsigned off, const void *buf, unsigned n)
     assert(n == 256 && off % 256 == 0 && off % 4096 != 3840 && ring_blank(plat_data(off), n));
 #ifdef G1_FREERTOS
     check_io(0);
+    ticks += 24u * 310;
 #endif
     ++ops;
     for (unsigned i = 0; i < n && (cut != ops || i < prefix); i++) flash[off+i] &= src[i];
@@ -29,6 +33,7 @@ static int plat_data_erase(unsigned off)
     assert(plat_data(off) && off % 4096 == 0);
 #ifdef G1_FREERTOS
     check_io(1);
+    ticks += 24u * 38000;
 #endif
     erases[off / 4096]++;
     ++ops; memset(flash + off, 255, ops == cut ? prefix * 16 : 4096);
@@ -75,7 +80,70 @@ static void fault_test(void (*fn)(void))
     memcpy(flash, checkpoint, sizeof flash); assert(!fs_mount());
 }
 #ifdef G1_FREERTOS
+/* Inject a render during Control's comparison, after the worker sleeps. */
+static int compare_irq(const void *, const void *, size_t);
+#define memcmp compare_irq
 #include "storage.h"
+#undef memcmp
+static unsigned inject;
+static int compare_irq(const void *a, const void *b, size_t n)
+{
+    if (inject && storage.done && b == work_image.state) {
+        --inject;
+        ++pf_blocks;
+    }
+    return memcmp(a, b, n);
+}
+static void completion_test(void)
+{
+    /* retry_test ended with a successful collection on the dense volume. */
+    assert(storage.free < FS_KEEP + FS_WORK_PAGES && dirty);
+    assert(storage.erase_max_us == 38000 && storage.program_max_us == 310);
+    quiet = 1;
+    now += 16;
+    work_service();
+    assert(posted && storage.op == WORK_SAVE);
+    run_job();
+
+    memset(flash, 255, sizeof flash);
+    ticks = UINT32_MAX - 100;
+    work_boot(0);
+    assert(storage.program_max_us == 310 && !storage.erase_max_us);
+    for (unsigned copy = 0; copy <= 1; ++copy) {
+        unsigned saved = acks;
+        dirty = asked = 1;
+        state_bytes[0]++;
+        if (copy) {
+            project = 1;
+            assert(!project_submit(WORK_COPY));
+        } else {
+            now += 16;
+            work_service();
+        }
+        assert(posted);
+        worker = 1;
+        between = passes = 0;
+        if (!setjmp(blocked)) g1_storage_task(NULL);
+        worker = 0;
+        assert(storage.done && storage.durable);
+        unsigned writes = ops;
+        interrupted = 1; /* any recapture would consume this */
+        inject = 2;
+        for (unsigned i = 0; i < 2; ++i) {
+            now += 16;
+            work_service();
+            assert(storage.done && work_busy() && !posted && dirty && acks == saved);
+        }
+        if (copy) song[0]++;
+        now += 16;
+        work_service();
+        assert(!work_busy() && !posted && interrupted && ops == writes && !inject);
+        assert(copy ? (dirty && saved == acks && project_exists(1)) :
+                      (!dirty && saved + 1 == acks));
+        interrupted = 0;
+    }
+    puts("Storage: GC admission turn, flash timing and interrupted SAVE/COPY comparisons OK");
+}
 #endif
 int main(void)
 {
@@ -116,6 +184,7 @@ int main(void)
     assert(hi * FS_N * 2 <= 3 * sum);
 #ifdef G1_FREERTOS
     storage_test();
+    completion_test();
 #endif
     return 0;
 }

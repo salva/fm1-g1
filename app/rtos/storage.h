@@ -4,10 +4,19 @@
 static struct {
     enum WorkOp op;
     unsigned slot, size, song_at, done, durable, waiting, stalled, reclaim, free;
-    unsigned paused, parked, retry, asked;
+    unsigned paused, parked, retry, asked, after_gc;
+    /* Debugger-visible high water marks since work_boot, including IRQ time. */
+    volatile uint32_t program_max_us, erase_max_us;
     uint32_t slots, scan;
     int status;
 } storage;
+
+static void fs_timing(int erase, uint32_t elapsed)
+{
+    volatile uint32_t *peak = erase ? &storage.erase_max_us : &storage.program_max_us;
+    uint32_t us = US(elapsed);
+    if (us > *peak) *peak = us;
+}
 
 static int work_busy(void) { return storage.op || storage.reclaim || project_save; }
 static int project_exists(unsigned k) { return (storage.slots >> (k - 1)) & 1u; }
@@ -171,15 +180,20 @@ static void storage_complete(void)
 {
     enum WorkOp op = storage.op;
     int rc = storage.status;
+    int same = storage.durable ? work_compare() : 0;
+    /* Keep the completed mailbox and loop save token through an IRQ.
+     * Only Control retries the comparison; Storage stays asleep. */
+    if (same < 0) return;
     storage.op = WORK_NONE;
     storage.done = 0;
+    storage.after_gc = op == WORK_GC && rc == FS_OK;
     if (op == WORK_GC) {
         storage.stalled = rc == FS_SPACE;
         if (rc == FS_OK) work_pending = 0;
         else if (rc != FS_SPACE) h1_toast("G1FS SAVE ERROR");
         return;
     }
-    if (storage.durable && work_compare() == 1) {
+    if (same) {
         if (h1_state_asked() && op == WORK_SAVE) h1_toast("SAVED");
         h1_loop_saved();
         h1_state_saved();
@@ -227,7 +241,11 @@ static void work_service(void)
         return;
     }
     int idle = work_idle();
-    if (storage.reclaim || (!storage.stalled && storage.free < FS_KEEP + FS_WORK_PAGES + 14)) {
+    /* Give a dirty image one admission turn between victims. A durable
+     * reclaim intent always takes precedence, even over an explicit SAVE. */
+    int save_turn = storage.after_gc && (h1_loop_dirty() || h1_state_dirty());
+    storage.after_gc = 0;
+    if (storage.reclaim || (!save_turn && !storage.stalled && storage.free < FS_KEEP + FS_WORK_PAGES + 14)) {
         if (idle && erase_quiet()) { storage_post(WORK_GC, 0); return; }
         if (storage.reclaim) return;
     }

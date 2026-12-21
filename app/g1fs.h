@@ -23,6 +23,7 @@ enum { FS_OK, FS_BUSY, FS_SPACE, FS_BAD, FS_IO };
 /* No-ops during synchronous boot. Never switch inside a platform call. */
 static void fs_checkpoint(void);
 static void fs_erase_permission(void);
+static void fs_timing(int erase, uint32_t elapsed);
 #else
 #define fs_checkpoint() ((void)0)
 #define fs_erase_permission() ((void)0)
@@ -73,7 +74,14 @@ static int fs_program(unsigned page, uint8_t *p)
 {
     if (fs.blocked || page >= FS_N * 16 || page % 16 == 15 || !ring_blank(fs_at(page), 256)) return -1;
     wr32(p + 20, fs_crc(p));
-    if (plat_data_write(FS_BASE + page * 256, p, 256) || memcmp(fs_at(page), p, 256)) return -1;
+#ifdef G1_FREERTOS
+    uint32_t start = plat_ticks24();
+#endif
+    int rc = plat_data_write(FS_BASE + page * 256, p, 256);
+#ifdef G1_FREERTOS
+    fs_timing(0, plat_ticks24() - start);
+#endif
+    if (rc || memcmp(fs_at(page), p, 256)) return -1;
     fs_checkpoint();
     return 0;
 }
@@ -174,6 +182,7 @@ static int fs_find(const uint8_t *desc, uint16_t pos[8], int avoid)
     if (!count || count > 8) return -1;
     memset(pos, 0, 16);
     for (s = 0; s < FS_N; s++) {
+        if (s && !(s & 7u)) fs_checkpoint();
         if ((int)s == avoid) continue;
         for (i = 1; i <= fs.used[s]; i++) if (fs.valid[s] & (1u << i)) {
             const uint8_t *p = fs_at(16 * s + i);
@@ -185,7 +194,7 @@ static int fs_find(const uint8_t *desc, uint16_t pos[8], int avoid)
         }
     }
     for (i = 0; i < count; i++) if (!pos[i]) return -1;
-    fs_checkpoint(); /* at most one 37-sector descriptor search */
+    fs_checkpoint(); /* finish the last partial group before decoding */
     return 0;
 }
 static int fs_gather(const uint16_t pos[8], unsigned count, int mark)
@@ -335,7 +344,14 @@ static int fs_finish_gc(void)
     unsigned v = rd32(r + 24);
     if (!ring_blank(fs_at(v * 16), 4096)) {
         fs_erase_permission();
-        if (plat_data_erase(FS_BASE + v * 4096)) return fs_fail();
+#ifdef G1_FREERTOS
+        uint32_t start = plat_ticks24();
+#endif
+        int rc = plat_data_erase(FS_BASE + v * 4096);
+#ifdef G1_FREERTOS
+        fs_timing(1, plat_ticks24() - start);
+#endif
+        if (rc) return fs_fail();
         fs_checkpoint();
     }
     if (!ring_blank(fs_at(v * 16), 4096) || fs_open_sector(v, fs_id(r + 8), rd32(r + 28))) return fs_fail();
