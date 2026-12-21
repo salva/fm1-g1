@@ -95,12 +95,12 @@ cargador RAM `loader/ota.bin` con la compilación normal.
 
 | Variante 0.2.0 | Imagen (B) | SRAM usada (B) | Libre tras reserva de 8192 B |
 |---|---:|---:|---:|
-| Sin RTOS, doble núcleo | 561568 | 355884 | 111060 |
-| FreeRTOS, doble núcleo | 566164 | 391648 | 75296 |
-| FreeRTOS, un núcleo | 564016 | 388080 | 78864 |
+| Sin RTOS, doble núcleo | 561728 | 355884 | 111060 |
+| FreeRTOS, doble núcleo | 566324 | 391648 | 75296 |
+| FreeRTOS, un núcleo | 564192 | 388080 | 78864 |
 
 Con dos núcleos, el coste frente a la variante normal es 4596 B de imagen
-y 35764 B de SRAM. Quedan 15400 B en el espacio ejecutable de 581564 B.
+y 35764 B de SRAM. Quedan 15240 B en el espacio ejecutable de 581564 B.
 No se toca la reserva de expansión de 64 KiB ni G1FS.
 
 `tests/run_rtos.sh` comprueba cambios de tarea, reloj y desbordamiento,
@@ -124,12 +124,12 @@ FM1_STRICT=1 FM1_BENCH_KEYS='1900:mB07701,2100:REC,2200:REC^,2300:C4@100,2500:E4
 Las tres imágenes produjeron 276992 cuadros reales según el emulador,
 sin mitades de audio tardías, desbordamientos de eventos ni timeouts LCD.
 El emulador contó 19 operaciones de flash con RTOS y 29 sin él. Los
-máximos de `app_render` fueron 2606 µs (RTOS doble), 2959 µs (RTOS simple)
-y 2662 µs (normal) frente a 5805 µs por bloque. Este ensayo no inyecta USB.
+máximos de `app_render` fueron 2577 µs (RTOS doble), 2950 µs (RTOS simple)
+y 2653 µs (normal) frente a 5805 µs por bloque. Este ensayo no inyecta USB.
 
 El máximo entre pasadas de Control, sin incluir el borrado inicial de
-pantalla, fue 68717 µs con dos núcleos y 73495 µs con uno. En el doble,
-el máximo de dibujo fue 33017 µs. **Sigue pendiente la latencia de entrada**:
+pantalla, fue 69008 µs con dos núcleos y 75464 µs con uno. En el doble,
+el máximo de dibujo fue 33030 µs. **Sigue pendiente la latencia de entrada**:
 no confundir un plazo de audio cumplido con respuesta inmediata al panel.
 Los contadores se leen en `ram.bin` mediante los símbolos del ELF de cada
 variante (`readelf -sW`, dirección menos `0x1c00000`). En ambos casos
