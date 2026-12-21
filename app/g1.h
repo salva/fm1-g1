@@ -13,7 +13,7 @@ static void g1_crc7(uint8_t *out, uint32_t crc)
         out[i] = (uint8_t)(crc & 127u);
 }
 
-static void g1_reply(const uint8_t *p, uint8_t status, const uint8_t *data, uint32_t n)
+static int g1_reply(const uint8_t *p, uint8_t status, const uint8_t *data, uint32_t n)
 {
     uint8_t *w = g1.wire;
     uint32_t i, crc, end;
@@ -26,13 +26,21 @@ static void g1_reply(const uint8_t *p, uint8_t status, const uint8_t *data, uint
     end = 13u + ex_pack(w+13, data, n);
     g1_crc7(w+end, ~crc);
     w[end+5] = 0xF7;
-    (void)plat_sysex_send(w, end+6);
+    if (g1.token && plat_usb_session() != g1.usb)
+        return 0;
+#ifndef PLAT_HOST
+    /* A full ring must not block Control or the watchdog. Hosts retry the
+     * outstanding request. The script simulator drains inside send itself. */
+    if (plat_sysex_room() < end+6)
+        return 0;
+#endif
+    return plat_sysex_send(w, end+6) == 0;
 }
 
 static int g1_live(void)
 {
     uint32_t now = plat_ms();
-    if (g1.token && (plat_usb_session() != g1.usb || now-g1.progress > 5000u ||
+    if (g1.token && (!g1.usb || plat_usb_session() != g1.usb || now-g1.progress > 5000u ||
                      now-g1.started > 300000u))
         g1.token = 0;
     return g1.token != 0;
@@ -62,7 +70,7 @@ static int g1_request(const uint8_t *p, uint32_t n)
     } else if (op == 'B') {
         if (g1.token) {
             g1_reply(p, g1.token == token && !g1.next ? 0 : 1, 0, 0);
-        } else if (fs.tx.busy || fs.reclaim || ex.state || keys_was || btn_was ||
+        } else if (work_busy() || ex.usb || keys_was || btn_was ||
                    plat_ms()-g1_activity < 2000u || !h1_loop_quiet() ||
                    h1_voices_active() || h1_loop_dirty() || h1_state_dirty()) {
             g1_reply(p, 1, 0, 0);
@@ -72,7 +80,8 @@ static int g1_request(const uint8_t *p, uint32_t n)
             g1.crc = 0xFFFFFFFFu;
             g1.next = 0;
             g1.token = token;
-            g1_reply(p, 0, 0, 0);
+            if (!g1_reply(p, 0, 0, 0))
+                g1.token = 0;
         }
     } else if (token != g1.token) {
         g1_reply(p, 2, 0, 0);
@@ -92,13 +101,14 @@ static int g1_request(const uint8_t *p, uint32_t n)
             g1.next++;
             g1.progress = plat_ms();
         }
+        /* Even on a failed send the previous page stays cached for retry. */
         g1_reply(p, 0, g1.page, 256);
     } else if (op == 'E' && g1.next == G1_PAGES) {
         uint8_t result[8];
         wr32(result, G1_PAGES*256u);
         wr32(result+4, ~g1.crc);
-        g1_reply(p, 0, result, sizeof result);
-        g1.token = 0;
+        if (g1_reply(p, 0, result, sizeof result))
+            g1.token = 0; /* else retry END within the original deadline */
     } else if (op == 'A') {
         g1.token = 0;
         g1_reply(p, 0, 0, 0);
@@ -108,31 +118,44 @@ static int g1_request(const uint8_t *p, uint32_t n)
     return 1;
 }
 
-/* After the dispatcher releases BEGIN, keep USB/audio interrupts running
- * but exclude panel edits, storage, crash clear and OTA. The simulator
- * delivers requests from its script between calls instead. */
+#ifndef PLAT_HOST
+/* Run BEFORE platform dispatch: even unrelated frames must be consumed
+ * here, never passed to crash clear, OTA or another flash user. */
+static int comms_exclusive(void)
+{
+    const uint8_t *p;
+    uint32_t n;
+    if (!g1.token)
+        return 0;
+    if (usb.ota_req || usb.uboot_req)
+        g1.token = 0;
+    else if (g1_live() && ota_frame_get(&p, &n)) {
+        (void)app_sysex(p, n);
+        ota_frame_done();
+    }
+    if (!g1_live())
+        h1_toast("G1");
+    return 1;
+}
+#endif
+
+/* BEGIN has been released by the platform. Control owns presentation.
+ * The simulator supplies subsequent requests between calls. */
 static int g1_hold(void)
 {
     if (!g1_live())
         return 0;
 #ifndef PLAT_HOST
+#ifdef G1_FREERTOS
+    g1_lcd_fence();
+#endif
     h1_toast("G1 USB BACKUP");
     h1_frame(plat_ms());
     present_picture();
-    while (g1_live()) {
-        const uint8_t *p;
-        uint32_t n;
+#ifndef G1_FREERTOS
+    while (comms_exclusive())
         fm1_wdt_feed();
-        if (usb.ota_req || usb.uboot_req) {
-            g1.token = 0;
-            break;
-        }
-        if (ota_frame_get(&p, &n)) {
-            g1_request(p, n);
-            ota_frame_done();
-        }
-    }
-    h1_toast("G1");
+#endif
 #endif
     return 1;
 }

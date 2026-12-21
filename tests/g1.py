@@ -2,6 +2,7 @@
 from pathlib import Path
 import struct
 import subprocess
+import sys
 import tempfile
 import zlib
 
@@ -43,11 +44,20 @@ with tempfile.TemporaryDirectory() as tmp:
     send("I")
     send("R", status=2)
     send("B")
+    send("B")
+    send("B", token=99, status=1)
+    lines.append("sysex f0 7d 68 31 4c f7")  # exclusive: neither send nor defer export
+    send("I")
     send("R", 2, 3)
     send("E", status=3)
     send("R", token=99, status=2)
     send("R", 4096, 3)
     send("A")
+    lines.append("wait 100")
+    send("B")
+    send("R", 0)
+    lines.extend(["usb unplug", "usb plug"])
+    send("R", 1, status=2)
     send("B")
     lines.append("wait 5200")
     send("R", status=2)
@@ -59,15 +69,33 @@ with tempfile.TemporaryDirectory() as tmp:
     send("E")
     send("R", status=2)
     lines.append("sysex_log off")
+    # Export owns the link until it completes or the USB session changes.
+    # Depending on scheduling, a header can already be queued before unplug.
+    lines.extend(["wait 100", "sysex_log out:mixed.syx", "sysex f0 7d 68 31 4c f7"])
+    mixed = len(calls)
+    send("B", status=1)
+    lines.extend(["usb unplug", "sysex_log out:replug.syx", "usb plug", "wait 100"])
+    send("B")
+    send("A")
+    lines.append("sysex_log off")
     script = root / "g1.txt"
     script.write_text("\n".join(lines)+"\n")
-    subprocess.run(["app/build/host/g1_host", str(script), tmp], check=True)
+    host = sys.argv[1] if len(sys.argv) > 1 else "app/build/host/g1_host"
+    subprocess.run([host, str(script), tmp], check=True)
     frames = (root / "g1.syx").read_bytes().split(b"\xf7")
-    assert frames.pop() == b"" and len(frames) == len(calls)
+    assert frames.pop() == b"" and len(frames) == mixed
     replies = [response(f, *call) for f, call in zip(frames, calls)]
     assert replies[0].startswith(b"G1 ") and replies[0].endswith(b" 1 1048576 256 2 READ")
     assert replies[start-1] == replies[start]
     image = b"".join(replies[start:start+4096])
     assert image == bytes((i ^ (i >> 8) ^ (i >> 16)) & 255 for i in range(1 << 20))
     assert replies[-2] == struct.pack("<II", len(image), zlib.crc32(image))
-    print("G1: identity, timeout, abort, ordering, retransmission, 1 MiB and CRC OK")
+    frames = (root / "mixed.syx").read_bytes().split(b"\xf7")
+    assert frames.pop() == b""
+    busy = [f for f in frames if not f.startswith(b"\xf0\x7dh1")]
+    assert len(busy) == 1 and response(busy[0], *calls[mixed]) == b""
+    frames = (root / "replug.syx").read_bytes().split(b"\xf7")
+    assert frames.pop() == b"" and len(frames) == 2  # no stale export after reconnect
+    for frame, call in zip(frames, calls[mixed+1:]):
+        assert response(frame, *call) == b""
+    print("G1: identity, exclusivity, disconnect, timeout, abort, ordering, retransmission, 1 MiB and CRC OK")
