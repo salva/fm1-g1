@@ -18,8 +18,8 @@ enum {
     ADD, SUB, MUL, DIV, MOD, UDIV, UMOD, NEG, LT, GT, LE, GE, EQ, NE, ULT, UGT,
     ZERO, AND, OR, XOR, SHL, SHR,
     INDEX4, INDEX1, LOAD4, LOAD1, MULADD, MULSUB, FIELD, INC,
-    ADDRESS, LOADH, STOREH, NIL, WIDE_NATIVE,
-    LOCAL_GET = 77, LOCAL_SET = 120, GLOBAL_GET = 144, SMALL_LIT = 160, NATIVE = 174, LITERAL = 194,
+    ADDRESS, LOADH, STOREH, NIL, WIDE_NATIVE, OFFSET8, FIELD8,
+    LOCAL_GET = 79, LOCAL_SET = 120, GLOBAL_GET = 144, SMALL_LIT = 160, NATIVE = 174, LITERAL = 194,
     BR8 = 254, BZ8
 };
 
@@ -95,6 +95,8 @@ void art_run(const uint8_t *code, const Vis *vis, void *const *globals, ArtNativ
         case LOADH: s[-1].i = *(const int16_t *)s[-1].p; break;
         case STOREH: s -= 2; *(int16_t *)s->p = (int16_t)s[1].i; break;
         case OFFSET: s[-1].p = (unsigned char *)s[-1].p + half(pc); pc += 2; break;
+        case OFFSET8: s[-1].p = (unsigned char *)s[-1].p + *pc++; break;
+        case FIELD8: s[-1].p = (unsigned char *)s[-1].p + *pc++; goto load32;
         case FIELD: s[-1].p = (unsigned char *)s[-1].p + half(pc); pc += 2; goto load32;
         case INDEX4: case LOAD4:
             --s;

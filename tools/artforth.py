@@ -16,7 +16,7 @@ OPS = {name: i for i, name in enumerate("""
     @i !i @b !b @s @p !p dup drop swap over
     f+ f- f* f/ fneg f< f> f<= f>= f= f<> i>f u>f f>i f>u
     + - * / mod u/ umod negate < > <= >= = <> u< u> 0= and or xor lshift rshift
-    idx4 idx1 .load4 .load1 .muladd .mulsub .field .inc .address @h !h null .native
+    idx4 idx1 .load4 .load1 .muladd .mulsub .field .inc .address @h !h null .native .offset8 .field8
 """.split())}
 OPS.update({'@f': OPS['@i'], '!f': OPS['!i'], '!s': OPS['!b']})
 OPS.update({'.br8': 254, '.bz8': 255})
@@ -69,6 +69,16 @@ def _operand(expr, size):
     return [low] if size == 1 else [low, f'(({expr})>>8)']
 
 
+def _offset(expr, op):
+    # These small record layouts fit on host and target. _operand also
+    # checks the exact target offset at C compile time, including padding.
+    short = expr.startswith(tuple('offsetof(' + name + ',' for name in (
+        'VVoice', 'Shape', 'Ghost', 'ArtParticle', 'Ball', 'LavaBlob', 'ArtSpark',
+        'Fish', 'Neume', 'TurboObject', 'OrbitFly', 'TwangString', 'UrchinEcho',
+        'Rip', 'PlunkRing', 'StringMotion', 'Sky', 'KAlgo', 'FishKind', 'Col')))
+    return [OPS[op + ('8' if short else '')], *_operand(expr, 1 if short else 2)]
+
+
 def _instruction(t):
     """Return encoding, inputs, outputs for a non-control instruction."""
     if t in OPS and not t.startswith('.'):
@@ -87,12 +97,12 @@ def _instruction(t):
         kind, n = m[1], int(m[2])
         if n > 255:
             raise ValueError(f'slot out of range: {t}')
-        op, base, count = {'l@': ('.get', 77, 43), 'l!': ('.set', 120, 24), 'l&': ('.address', 0, 0),
+        op, base, count = {'l@': ('.get', 79, 41), 'l!': ('.set', 120, 24), 'l&': ('.address', 0, 0),
                            'g': ('.global', 144, 16), 'a': ('.scratch', 0, 0)}[kind]
         data = [base + n] if n < count else [OPS[op], n]
         return data, int(kind == 'l!'), int(kind != 'l!')
     if t.startswith('+') and len(t) > 1:
-        return [OPS['.offset'], *_operand(t[1:], 2)], 1, 1
+        return _offset(t[1:], '.offset'), 1, 1
     if t.startswith('idx') and len(t) > 3:
         return [OPS['.index'], *_operand(t[3:], 1)], 2, 1
     raise ValueError(f'unknown word: {t}')
@@ -111,7 +121,7 @@ def _pair(t, following):
         op, pop = pair
         return [OPS[op]], pop, 1
     if t.startswith('+') and len(t) > 1 and following in ('@i', '@f'):
-        return [OPS['.field'], *_operand(t[1:], 2)], 1, 1
+        return _offset(t[1:], '.field'), 1, 1
 
 
 def _scratch(t, index):
