@@ -9,15 +9,32 @@ addresses, C expressions and valid C arithmetic operands are the producer's job.
 import re
 
 
-# Opcodes 0..63 in VM order. Internal names start with '.'.
+# Opcodes 0..71 in VM order. Internal names start with '.'.
 OPS = {name: i for i, name in enumerate("""
     .stop .ret .call .br .bz .byte .short .high .long .get .set .global .scratch vis .offset .index
     @i !i @b !b @s @p !p dup drop swap over
     f+ f- f* f/ fneg f< f> f<= f>= f= f<> i>f u>f f>i f>u
     + - * / mod u/ umod negate < > <= >= = <> u< u> 0= and or xor lshift rshift
+    idx4 idx1 .load4 .load1 .muladd .mulsub .field .inc
 """.split())}
 OPS.update({'@f': OPS['@i'], '!f': OPS['!i'], '!s': OPS['!b']})
-SPECIAL = [0xffffffff, *range(13), 0x3f000000, 0x3f800000]
+# Ranked by occurrence count * bytes saved in bard/cozy/tilt .fs, excluding
+# the arithmetic -1..12 encoding. tests/artforth.py checks every VM entry.
+LITERALS = (
+    0x3f800000, 0x3f000000, 0x3f666666, 0x3f99999a, 0x40000000, 0x3f19999a,
+    0x3ecccccd, 0x3fcccccd, 0x40800000, 0x40400000, 0x3e99999a, 0x40a00000,
+    0x3f4ccccd, 0x41000000, 0x40e00000, 0x3f333333, 0x40c00000, 0x3fc00000,
+    0x43160000, 0x3f59999a, 0x3e4ccccd, 0x43620000, 0x42c40000, 0x41100000,
+    0x41c00000, 0x3fb33333, 0x400ccccd, 0x3f0ccccd, 0x41300000, 0x41f00000,
+    0x41400000, 0x40200000, 0x3fa66666, 0x41200000, 0x3dcccccd, 0x3e800000,
+    0x3f400000, 0x41880000, 0x3eb33333, 0x40266666, 0x41d00000, 0x000000ff,
+    0x3ca3d70a, 0x3ee66666, 0x3cf5c28f, 0x41600000, 0x434f0000, 0x3fe66666,
+    0x42a40000, 0x41700000, 0x41a00000, 0x4059999a, 0x41800000, 0x3f733333,
+    0x3ebd70a4, 0x43700000, 0x43300000, 0x434d0000, 0x42b80000, 0x3df5c28f,
+    0x40b00000, 0x3f8ccccd,
+)
+SPECIAL = {n: 194 + i for i, n in enumerate(LITERALS)}
+SPECIAL.update({n & 0xffffffff: 161 + n for n in range(-1, 13)})
 
 
 def _bytes(n, size):
@@ -29,7 +46,7 @@ def _literal(n):
         raise ValueError(f'literal out of range: {n}')
     n &= 0xffffffff
     if n in SPECIAL:
-        return [160 + SPECIAL.index(n)]
+        return [SPECIAL[n]]
     if n < 256:
         return [OPS['.byte'], n]
     if n < 65536:
@@ -51,10 +68,8 @@ def _operand(expr, size):
     return [low] if size == 1 else [low, f'(({expr})>>8)']
 
 
-def _instruction(t, natives):
+def _instruction(t):
     """Return encoding, inputs, outputs for a non-control instruction."""
-    if t in natives:
-        return natives[t]
     if t in OPS and not t.startswith('.'):
         if t == 'vis':
             return [OPS[t]], 0, 1
@@ -71,7 +86,7 @@ def _instruction(t, natives):
         kind, n = m[1], int(m[2])
         if n > 255:
             raise ValueError(f'slot out of range: {t}')
-        op, base, count = {'l@': ('.get', 64, 48), 'l!': ('.set', 112, 32),
+        op, base, count = {'l@': ('.get', 72, 48), 'l!': ('.set', 120, 24),
                            'g': ('.global', 144, 16), 'a': ('.scratch', 0, 0)}[kind]
         data = [base + n] if n < count else [OPS[op], n]
         return data, int(kind == 'l!'), int(kind != 'l!')
@@ -82,13 +97,29 @@ def _instruction(t, natives):
     raise ValueError(f'unknown word: {t}')
 
 
+PAIRS = {
+    ('idx4', '@f'): ('.load4', 2), ('idx4', '@i'): ('.load4', 2),
+    ('idx1', '@b'): ('.load1', 2), ('#1', '+'): ('.inc', 1),
+    ('f*', 'f+'): ('.muladd', 3), ('f*', 'f-'): ('.mulsub', 3),
+}
+
+
+def _pair(t, following):
+    pair = PAIRS.get((t, following))
+    if pair:
+        op, pop = pair
+        return [OPS[op]], pop, 1
+    if t.startswith('+') and len(t) > 1 and following in ('@i', '@f'):
+        return [OPS['.field'], *_operand(t[1:], 2)], 1, 1
+
+
 def assemble(words, natives):
     """Return C byte initializers, peak data cells and peak return addresses."""
     native = {}
     for i, (name, (argc, results)) in enumerate(natives.items()):
-        if i > 255 or not 0 <= argc <= 32 or results not in (0, 1):
+        if i > 255 or not 0 <= argc <= 9 or results not in (0, 1):
             raise ValueError(f'invalid native: {name}')
-        native[name] = ([176 + 2 * argc + results, i], argc, results)
+        native[name] = ([174 + 2 * argc + results, i], argc, results)
 
     bodies = {}
     pos = 0
@@ -107,7 +138,8 @@ def assemble(words, natives):
         starts[name] = len(code)
         labels, branches, graph = {}, [], {}
         graphs[name] = graph
-        for t in body:
+        tokens = enumerate(body)
+        for i, t in tokens:
             pc = len(code)
             if t in (':', ';'):
                 raise ValueError('definitions must precede main and cannot nest')
@@ -124,8 +156,18 @@ def assemble(words, natives):
             elif t.startswith(('bz:', 'br:')):
                 branches.append((pc, t[3:]))
                 data, pop, push = [OPS['.' + t[:2]], 0, 0], int(t.startswith('bz:')), 0
+            elif t in native:
+                data, pop, push = native[t]
             else:
-                data, pop, push = _instruction(t, native)
+                # Fuse only adjacent source tokens: a label must always remain
+                # a branch target, even between otherwise fusible instructions.
+                following = body[i + 1] if i + 1 < len(body) else None
+                pair = None if following in native or following in bodies else _pair(t, following)
+                if pair:
+                    next(tokens)
+                    data, pop, push = pair
+                else:
+                    data, pop, push = _instruction(t)
             code.extend(data)
             graph[pc] = (pop, push, callee, [] if data[0] == OPS['.br'] else [len(code)])
         graph[len(code)] = (0, 0, None, [])

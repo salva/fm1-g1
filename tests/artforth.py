@@ -8,7 +8,7 @@ import tempfile
 
 root = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(root / 'tools'))
-from artforth import assemble
+from artforth import LITERALS, assemble
 
 
 def chain(n):
@@ -16,10 +16,22 @@ def chain(n):
 
 
 def verify():
+    assert len(set(LITERALS)) == 62
+    for n in LITERALS:
+        assert len(assemble([f'#{n}', 'drop'], {})[0]) == 3
+    assert assemble('#1 #1 + drop'.split(), {})[1:] == (1, 0)
+    assert assemble(['#1'] * 9 + ['nine', 'drop'], {'nine': (9, 1)})[1:] == (9, 0)
+    try:
+        assemble([], {'ten': (10, 0)})
+    except ValueError:
+        pass
+    else:
+        raise AssertionError('native arity overlaps literal opcodes')
     assert assemble(chain(32).split(), {})[1:] == (0, 32)
     assert assemble(['#1'] * 32 + ['drop'] * 32, {})[1:] == (32, 0)
     for bad in [
         ': x y ; : y x ;', ': x #1 ;', ': x drop ;', ': x swap ; #1 x drop',
+        '#1 + drop', '#1 #2 f* f+ drop', 'g0 idx4 @f drop',
         '#1 bz:end #2 end:', 'loop: #1 br:loop', 'br:missing', 'x: x:',
         'l@256 drop', 'a256 drop', 'g256 drop', '#4294967296 drop',
         '#-2147483649 drop', 'vis +65536 drop', 'vis #0 idx256 drop',
@@ -52,23 +64,34 @@ def run():
         #1 negate #2 u> #1 check #1 #2 u< #1 check
         #128 #256 or #255 and #255 xor #127 check
         #0 0= #1 check #12 u>f fneg f>i #-12 check
+        a0 #2 idx4 #42 !i a0 #2 idx4 @i #42 check a0 +8 @f #42 check
+        g16 #3 idx1 #97 !b g16 #3 idx1 @b #97 check
+        #5 #1 + #6 check #-1 #1 + #0 check
+        #5 #3 br:join #1 join: + #8 check
+        #10 i>f #2 i>f #3 i>f f* f+ f>i #16 check
+        #10 i>f #2 i>f #3 i>f f* f- f>i #4 check
+        #1065353216 #1065353217 #1065353214 f* f- #0 check
     """
+    src += ' '.join(f'#{n} literal' for n in LITERALS)
     for prefix in ('', 'f'):
         convert = 'i>f' if prefix else ''
         for op, result in zip(('<', '>', '<=', '>=', '=', '<>'), (1, 0, 1, 0, 0, 1)):
             src += f' #-1 {convert} #1 {convert} {prefix}{op} #{result} check'
     src += ' #8 i>f #2 i>f f/ #1 i>f f- f>i #3 check'
-    code, data, ret = assemble(src.split(), {'seed': (0, 1), 'add': (2, 1), 'check': (2, 0)})
+    code, data, ret = assemble(src.split(), {'seed': (0, 1), 'add': (2, 1), 'check': (2, 0),
+                                            'literal': (1, 0)})
     assert (data, ret) == (3, 2)
     c = r'''
 #include "artforth.h"
 #include <assert.h>
-static unsigned checks;
+static unsigned checks, seen;
+static const uint32_t expected[] = {LITERALS};
 static void native(unsigned id, ArtCell *s) {
     switch (id) {
     case 0: s->i = 7; break;
     case 1: s->i += s[1].i; break;
     case 2: assert(s->u == s[1].u); ++checks; break;
+    case 3: assert(s->u == expected[seen++]); break;
     default: assert(0);
     }
 }
@@ -79,13 +102,16 @@ int main(void) {
     void *p, *globals[] = {&p, [16] = buf};
     art_run(code, &vis, globals, native);
     assert(checks == COUNT);
+    assert(seen == sizeof expected / sizeof expected[0]);
     return 0;
 }
 '''.replace('CODE', ','.join(code)).replace('COUNT', str(src.split().count('check')))
+    c = c.replace('LITERALS', ','.join(map(str, LITERALS)))
     with tempfile.TemporaryDirectory() as tmp:
         exe = Path(tmp) / 'test'
         subprocess.run([os.environ.get('CC', 'cc'), '-std=c11', '-O2', '-ffp-contract=off',
-                        '-Wall', '-Wextra', '-Werror', '-DG1_FORTH=1', '-Icore', 'core/artforth.c',
+                        '-Wall', '-Wextra', '-Werror', '-DG1_FORTH=1', '-DART_STANDALONE',
+                        '-Icore', 'core/artforth.c',
                         '-x', 'c', '-', '-o', exe], input=c, text=True, cwd=root, check=True)
         subprocess.run([exe], check=True, timeout=5)
 
