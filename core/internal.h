@@ -371,5 +371,5 @@ int scale_snap(int note);
 
 /* ui.c */
 void ui_init(void);
-void ui_frame(uint32_t now_ms);
+void ui_frame(uint32_t now_ms, void (*dedicated_step)(void));
 int ui_page(void);

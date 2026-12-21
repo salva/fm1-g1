@@ -56,17 +56,14 @@ it is switched off. A misread inside a job's own data is not checked. The timing
 
 ## Sine lookup
 
-`dsp_init()` generates 513 unsigned 16-bit values from zero through π/2 inclusive. `tsin()`
+`dsp_init()` generates 513 FP32 values from zero through π/2 inclusive. `tsin()`
 reflects the interval in odd quadrants and changes sign in the second half.
 It preserves the original 2,048 intervals per turn and interpolation order.
-The table costs 1,026 bytes instead of 8,196. The R3 compiler converts both
-samples with `utof`, interpolates in FP32, then multiplies by a constant
-1/65535 so both endpoints are exact. No runtime division is needed.
-
-In a 32-second host comparison (key 9 held 1.5 s then released 0.5 s on
-each instrument), the RMS difference was 86.97 dB below the FP32 signal
-(76.54 dB for FP16). Maximum absolute difference: 3 PCM16 counts versus
-10 for FP16. `build/sine-test --bench` compares the lookup with alternative
+The table costs 2,052 bytes instead of 8,196. Do not clamp the polynomial
+peak or quantize the entries: feedback in BONK TIN and JUNK amplifies small
+errors. The FP32 quarter wave matched H1's full table bit for bit in the
+four-turn lookup sweep and in a host chord test across all 129 algorithms.
+`build/sine-test --bench` compares the lookup with alternative
 encodings on the host. Check the FM-1's audio load separately, especially
 with KNOT (five lookups per voice per sample).
 
@@ -88,6 +85,20 @@ System colours follow screen brightness. The normal drawing API still takes cont
 intensities: blend in intensity space and quantize on write. System indices are categorical,
 not the three faintest shades. Keep them out of intensity effects. Animation and ordinary
 UI drawing share black and the twelve ink shades. No per-pixel layer or third buffer is needed.
+
+Fully covered runs in rectangles, polygons, discs and filled ellipses use
+`solid_span`. PAINT overwrites eight aligned pixels per word. MAX and ADD
+can do the same on black. For nonempty pairs MAX compares ink indices,
+preserving white; ADD blends in intensity space before rounding. Antialiased
+edges with varying coverage and unpaired endpoints still use the scalar blend.
+Horizontal and vertical strokes reuse the fixed-point scan's coverage
+along each straight run. Horizontal runs use the packed span writer;
+vertical runs keep one nibble mask and step by the row stride. Partial
+PAINT still weights the destination. The original projection test decides
+which pixels belong to the rounded caps, including at clipped endpoints.
+`tests/ink.c`
+checks alignment, system colours and all 256 source levels.
+
 Each buffer has its own palette. The dirty pass compares the new index through
 `h1_palette()` with the previous index through `h1_panel_palette()`. XOR compares
 eight indices at once. A 16-bit change mask identifies recoloured entries; if only
@@ -107,18 +118,24 @@ An unused palette change needs no transfer. Startup forces a complete repaint.
 4. `h1_present_next()` takes horizontal runs, combining two rows when the entire run
    continues below. A dry run on a local bitmap copy provides totals before iteration.
    The simulator charges 200 bytes of setup per rectangle in addition to RGB565 pixels.
-5. `app/display.h` expands A into two alternating 240 × 20 RGB565 bands inside B.
-   Each rectangle is 8 or 16 lines tall. Conversion overlaps the preceding DMA.
-   Synchronize before launching another transfer and after the last one. On timeout
-   stop SPI, restore its configuration, cancel iteration and force a full repaint.
-6. Only now may drawing clear B. The next frame reverses the roles. Drawing and
-   transmission are sequential, so budget for **both** times. A full repaint uses
+5. `app/display.h` expands A into two dedicated 240 × 16 RGB565 bands (15,360 B).
+   Each rectangle is 8 or 16 lines tall. While DMA reads one band the other
+   can hold a staged rectangle. Synchronize before changing the window. On
+   timeout stop SPI, restore its configuration, cancel iteration and repaint.
+6. On FreeRTOS hardware, once A is immutable, `h1_frame_dedicated()` draws B.
+   Its non-yielding poll advances the same transfer as the cooperative LCD task.
+   Fence the final DMA before swapping again, changing SPI speed or handing the
+   display to another owner. An empty iterator alone does not release a staged
+   band or an in-flight DMA. The synchronous port drains before drawing again.
+   A full repaint uses
    15 transfers and 115,200 pixel bytes (about 21 ms at 44 Mbit/s before setup).
 
 Before the first draw, G1FS borrows the draw target for up to 18,748 contiguous
 bytes of loop and SONG. `ui_init()` must preserve them while loading the state.
 `tests/display.c` models delayed DMA and timeouts at each full-screen transfer
 and each LCD window setup phase. PERF reports planned traffic even on timeout.
+With overlap, DRAW includes polls and SEND measures elapsed time from submission
+to completion; adding them double-counts concurrent work.
 
 `tests/panel.py` compares the simulated LCD after actual dirty transfers against the panel
 snapshot across all instruments. For visual comparisons use `python3 tests/panel.py
@@ -330,7 +347,8 @@ G1's packed pool:
 
 | Buffer | Bytes |
 |---|---|
-| Two frames including palettes and shared DMA storage | 57,664 |
+| Two frames including palettes | 57,664 |
+| Separate DMA bands (outside the pool) | 15,360 |
 | String delay lines (8 voices, 2 each) | 65,536 |
 | Echo | 65,536 |
 | Reverb | 48,024 |

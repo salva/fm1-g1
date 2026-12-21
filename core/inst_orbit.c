@@ -10,6 +10,7 @@
  */
 #include "internal.h"
 #include "dsp.h"
+#include "artpath.h"
 
 /* ---- sound ------------------------------------------------------------------------------ */
 static struct {
@@ -218,6 +219,9 @@ static APART void spawn(int kind, f32 ang, uint32_t *rng)
     fly[best].seed = rng_f(rng);
 }
 
+#if G1_ART_PATHS
+#define half_ellipse art_half_ellipse
+#else
 static void half_ellipse(f32 cx, f32 cy, f32 rx, f32 ry, f32 w, f32 a)
 {
     f32 xy[2 * 13];
@@ -228,6 +232,33 @@ static void half_ellipse(f32 cx, f32 cy, f32 rx, f32 ry, f32 w, f32 a)
         xy[2 * i + 1] = cy + sin_turns(u) * ry;
     }
     g_poly(xy, 13, 0, w, a);
+}
+#endif
+
+/* Both comets use this frame's time; keep the native call to nine cells. */
+static SMALL void comet(f32 x, f32 y, f32 r, f32 dx, f32 dy, f32 len, f32 bend, f32 a, f32 seed)
+{
+    g_comet(x, y, r, dx, dy, len, bend, a, comet_t, seed);
+}
+
+static SMALL void polygon(f32 x, f32 y, f32 r, f32 rot, int n, f32 w, f32 a)
+{
+    f32 xy[2 * 12];
+    for (int i = 0; i < n; i++) {
+        f32 an = (f32)i / (f32)n + rot;
+        xy[2 * i] = x + cos_turns(an) * r;
+        xy[2 * i + 1] = y + sin_turns(an) * r;
+    }
+    g_poly(xy, n, 1, w, a);
+}
+
+/* Corners of the probe's box and panels, from their two half-axes. */
+static void corners(f32 *xy, f32 x, f32 y, f32 bx, f32 by, f32 px, f32 py)
+{
+    xy[0] = x - bx - px; xy[1] = y - by - py;
+    xy[2] = x + bx - px; xy[3] = y + by - py;
+    xy[4] = x + bx + px; xy[5] = y + by + py;
+    xy[6] = x - bx + px; xy[7] = y - by + py;
 }
 
 static APART void body(int kind, f32 x, f32 y, f32 r, f32 rot, f32 seed, f32 a, f32 ang)
@@ -262,21 +293,17 @@ static APART void body(int kind, f32 x, f32 y, f32 r, f32 rot, f32 seed, f32 a, 
         half_ellipse(x, y, r * 1.9f, r * 0.5f, 1.0f + r * 0.05f, a);
         break;
     case COMET:                                  /* its tail streams back the way it came, and lags as it is swung round */
-        g_comet(x, y, r * 0.8f, -cos_turns(ang), -sin_turns(ang), r * 6.5f, r * 1.6f * (seed - 0.5f), a, comet_t, seed);
+        comet(x, y, r * 0.8f, -cos_turns(ang), -sin_turns(ang), r * 6.5f, r * 1.6f * (seed - 0.5f), a, seed);
         break;
     case PROBE: {                                /* a box, two panels, a dish */
         f32 bx = c * r * 0.35f, by = s * r * 0.35f, px = -s, py = c;
         for (i = -1; i <= 1; i += 2) {
             f32 ox = c * r * 1.05f * (f32)i, oy = s * r * 1.05f * (f32)i, hw = r * 0.55f, hh = r * 0.3f;
-            xy[0] = x + ox - c * hw - px * hh; xy[1] = y + oy - s * hw - py * hh;
-            xy[2] = x + ox + c * hw - px * hh; xy[3] = y + oy + s * hw - py * hh;
-            xy[4] = x + ox + c * hw + px * hh; xy[5] = y + oy + s * hw + py * hh;
-            xy[6] = x + ox - c * hw + px * hh; xy[7] = y + oy - s * hw + py * hh;
+            corners(xy, x + ox, y + oy, c * hw, s * hw, px * hh, py * hh);
             g_poly(xy, 4, 1, 1.0f, a);
             g_line(x + ox - px * hh, y + oy - py * hh, x + ox + px * hh, y + oy + py * hh, 1.0f, a * 0.7f);
         }
-        xy[0] = x - bx - px * r * 0.4f; xy[1] = y - by - py * r * 0.4f; xy[2] = x + bx - px * r * 0.4f; xy[3] = y + by - py * r * 0.4f;
-        xy[4] = x + bx + px * r * 0.4f; xy[5] = y + by + py * r * 0.4f; xy[6] = x - bx + px * r * 0.4f; xy[7] = y - by + py * r * 0.4f;
+        corners(xy, x, y, bx, by, px * r * 0.4f, py * r * 0.4f);
         g_fill(xy, 4, a);
         g_line(x, y, x - px * r * 0.95f, y - py * r * 0.95f, 1.0f, a);
         g_arc(x - px * r * 1.15f, y - py * r * 1.15f, r * 0.35f, rot - 0.02f, rot + 0.52f, 1.2f, a);
@@ -294,19 +321,26 @@ static APART void body(int kind, f32 x, f32 y, f32 r, f32 rot, f32 seed, f32 a, 
         break;
     }
     case GATE:
-        for (i = 0; i < 6; i++) {
-            f32 an = (f32)i / 6.0f + rot;
-            xy[2 * i] = x + cos_turns(an) * r;
-            xy[2 * i + 1] = y + sin_turns(an) * r;
-        }
-        g_poly(xy, 6, 1, 1.0f + r * 0.08f, a);
+        polygon(x, y, r, rot, 6, 1.0f + r * 0.08f, a);
         break;
     }
 }
 
+static SMALL void dust(f32 cx, f32 cy, f32 S, f32 lev, f32 a, f32 t)
+{
+    int i, k;
+    for (k = 0; k < 2; k++)
+        for (i = 0; i < 46; i++) {
+            f32 u = (f32)i / 45.0f, an = u * 1.15f + (f32)k * 0.5f + turn * 0.4f, r = (5.0f + u * 62.0f) * (S * (1.0f / 30.0f));
+            f32 jx = (hsh((uint32_t)(i * 2 + k)) - 0.5f) * 9.0f * u, jy = (hsh((uint32_t)(i * 2 + k) + 99u) - 0.5f) * 6.0f * u;
+            g_disc(cx + cos_turns(an) * r + jx, cy + sin_turns(an) * r * 0.5f + jy, 0.7f + 1.6f * hsh((uint32_t)i + 7u) * (1.0f - 0.5f * u) + lev,
+                   a * (1.0f - 0.6f * u) * (0.6f + 0.4f * sin_turns(t * 0.3f + (f32)i * 0.21f)));
+        }
+}
+
 static APART void centre(int algo, f32 a, const Vis *vis, f32 S, f32 lev)
 {
-    f32 t = vis->t, cx = 120.0f + 5.0f * sin_turns(t * 0.05f), cy = 120.0f + 4.0f * sin_turns(t * 0.037f + 0.2f), xy[2 * 13];
+    f32 t = vis->t, cx = 120.0f + 5.0f * sin_turns(t * 0.05f), cy = 120.0f + 4.0f * sin_turns(t * 0.037f + 0.2f), xy[6];
     int i, k;
     if (a < 0.02f)
         return;
@@ -347,13 +381,7 @@ static APART void centre(int algo, f32 a, const Vis *vis, f32 S, f32 lev)
         g_ring(cx, cy, 8.0f + S * 0.3f + 30.0f * fractf(turn * 4.0f), 1.0f, a * 0.6f * (1.0f - fractf(turn * 4.0f)));
         break;
     case 2:                                      /* NEBULA: a wheel of dust */
-        for (k = 0; k < 2; k++)
-            for (i = 0; i < 46; i++) {
-                f32 u = (f32)i / 45.0f, an = u * 1.15f + (f32)k * 0.5f + turn * 0.4f, r = (5.0f + u * 62.0f) * (S * (1.0f / 30.0f));
-                f32 jx = (hsh((uint32_t)(i * 2 + k)) - 0.5f) * 9.0f * u, jy = (hsh((uint32_t)(i * 2 + k) + 99u) - 0.5f) * 6.0f * u;
-                g_disc(cx + cos_turns(an) * r + jx, cy + sin_turns(an) * r * 0.5f + jy, 0.7f + 1.6f * hsh((uint32_t)i + 7u) * (1.0f - 0.5f * u) + lev,
-                       a * (1.0f - 0.6f * u) * (0.6f + 0.4f * sin_turns(t * 0.3f + (f32)i * 0.21f)));
-            }
+        dust(cx, cy, S, lev, a, t);
         g_disc(cx, cy, 3.0f + S * 0.12f, a);
         g_ellipse(cx, cy, S * 0.5f, S * 0.25f, 1.0f, a * 0.5f);
         break;
@@ -363,7 +391,7 @@ static APART void centre(int algo, f32 a, const Vis *vis, f32 S, f32 lev)
         dx *= il; dy *= il;
         g_glow(cx, cy, 9.0f + 3.0f * lev, a * 0.5f);         /* the star it goes round */
         g_disc(cx, cy, 2.2f, a);
-        g_comet(hx, hy, 3.6f + S * 0.1f + 1.5f * lev, dx, dy, 40.0f + S * 1.7f, (18.0f + S * 0.3f) * sin_turns(an + 0.15f), a, t, 0.37f);
+        comet(hx, hy, 3.6f + S * 0.1f + 1.5f * lev, dx, dy, 40.0f + S * 1.7f, (18.0f + S * 0.3f) * sin_turns(an + 0.15f), a, 0.37f);
         break;
     }
     case 4:                                      /* QUASAR: a disc of light falling in, and two jets getting out */
@@ -392,12 +420,7 @@ static APART void centre(int algo, f32 a, const Vis *vis, f32 S, f32 lev)
     case 6:                                      /* WARP: a tunnel of rings coming up at you */
         for (k = 0; k < 7; k++) {
             f32 u = ((f32)k + fractf(turn * 1.6f)) / 7.0f, r = 5.0f * exp2fx(u * 5.0f) * (0.7f + S * (1.0f / 60.0f));
-            for (i = 0; i < 12; i++) {
-                f32 an = (f32)i / 12.0f + ((k & 1) ? turn : -turn) * 0.3f;
-                xy[2 * i] = cx + cos_turns(an) * r;
-                xy[2 * i + 1] = cy + sin_turns(an) * r;
-            }
-            g_poly(xy, 12, 1, 1.0f + 1.6f * u, a * sat(u * 3.0f) * (1.0f - 0.4f * u));
+            polygon(cx, cy, r, ((k & 1) ? turn : -turn) * 0.3f, 12, 1.0f + 1.6f * u, a * sat(u * 3.0f) * (1.0f - 0.4f * u));
         }
         break;
     case 7:                                      /* HOLE: nothing, with a bright edge */
@@ -469,55 +492,26 @@ static APART void saucer(const Vis *vis)
         g_disc(x - 14.0f + 7.0f * (f32)i, y + 1.0f - (i == 0 || i == 4 ? 1.5f : 0.0f), 1.5f, ((int)(t * 9.0f) + i) % 5 ? 0.3f : 1.0f);
 }
 
-static SMALL void orbit_draw(const Vis *vis)
+static SMALL void seed_stars(void)
 {
     OrbitStar *star = g_art.orbit.star;
-    OrbitFly *fly = g_art.orbit.fly;
-    f32 dt = vis->dt, t = vis->t, sweep = vis->k[0], spin = vis->k[1], shimmer = vis->k[2], grav = vis->k[3], mt = smooth01(vis->algo_t);
-    f32 lev = sat(vis->level * 3.0f), speed, rate = 0.02f + 0.5f * spin * spin, S, cr, sr;
-    int i, ns = 22 + (int)(shimmer * 42.0f), algo = ORDER[vis->algo];
+    int i;
+    uint32_t s = 0x51A45u;
+    for (i = 0; i < NS; i++) {
+        star[i].x = rng_s(&s); star[i].y = rng_s(&s); star[i].z = 0.08f + 0.92f * rng_f(&s);
+    }
+}
 
-    if (!ready || vis->fresh) {
-        uint32_t s = 0x51A45u;
-        for (i = 0; i < NS; i++) {
-            star[i].x = rng_s(&s); star[i].y = rng_s(&s); star[i].z = 0.08f + 0.92f * rng_f(&s);
-        }
-        for (i = 0; i < NF; i++)
-            fly[i].on = 0;
-        for (i = 0; i < 4; i++)
-            ping[i] = 1.0f;
-        seen = vis->notes;
-        pop = popv = ufo = 0.0f;
-        idle_t = 1.0f;
-        ready = 1;
-    }
-    if (vis->notes != seen) {
-        int pc = ((int)(vis->last_pitch + 0.5f) % 12 + 12) % 12, best = 0;
-        seen = vis->notes;
-        popv += 3.0f;
-        spawn(FLYKIND[algo][vis->notes & 3u], (f32)pc / 12.0f - 0.25f, vis->rng);
-        for (i = 1; i < 4; i++)
-            if (ping[i] > ping[best]) best = i;
-        ping[best] = 0.0f;
-        ping_a[best] = (f32)pc / 12.0f - 0.25f;
-        idle_t = 3.0f;
-    }
-    idle_t -= dt;
-    if (idle_t < 0.0f) {                         /* and things go by whether you play or not */
-        idle_t = 2.2f + 2.5f * rng_f(vis->rng);
-        spawn(FLYKIND[algo][rng_next(vis->rng) & 3u], rng_f(vis->rng), vis->rng);
-    }
-    for (i = 0; i < 4; i++)
-        ping[i] = minf(1.0f, ping[i] + dt * 0.7f);
-    spring_z(&pop, &popv, 0.0f, 16.0f, 0.35f, dt);
-    roll = fractf(roll + dt * rate * 0.12f);
-    turn += dt * (0.05f + rate);
-    if (turn > 4096.0f) turn -= 4096.0f;
-    lens += ((grav * 34.0f + (algo == 7 ? 16.0f : 0.0f)) - lens) * minf(1.0f, dt * 5.0f);
-    big += ((16.0f + 24.0f * sweep) - big) * minf(1.0f, dt * 6.0f);
-    S = big * (1.0f + 0.12f * pop);
-    comet_t = t;
-    speed = 0.1f + 0.45f * lev + (algo == 6 ? 0.5f : 0.0f);
+static SMALL void idle_spawn(int algo, const Vis *vis)
+{
+    spawn(FLYKIND[algo][rng_next(vis->rng) & 3u], rng_f(vis->rng), vis->rng);
+}
+
+static SMALL void stars(const Vis *vis, f32 speed)
+{
+    OrbitStar *star = g_art.orbit.star;
+    f32 dt = vis->dt, t = vis->t, shimmer = vis->k[2], cr, sr;
+    int i, ns = 22 + (int)(shimmer * 42.0f);
     cr = cos_turns(roll); sr = sin_turns(roll);
 
     /* the stars: each a short streak along its way out */
@@ -548,6 +542,58 @@ static SMALL void orbit_draw(const Vis *vis)
             g_line(x1, y1 - r, x1, y1 + r, 1.0f, a * tw);
         }
     }
+}
+
+#if G1_FORTH
+#include "forth/orbit.inc"
+#else
+static SMALL void orbit_draw(const Vis *vis)
+{
+    OrbitFly *fly = g_art.orbit.fly;
+    f32 dt = vis->dt, t = vis->t, sweep = vis->k[0], spin = vis->k[1], grav = vis->k[3], mt = smooth01(vis->algo_t);
+    f32 lev = sat(vis->level * 3.0f), speed, rate = 0.02f + 0.5f * spin * spin, S;
+    int i, algo = ORDER[vis->algo];
+
+    if (!ready || vis->fresh) {
+        seed_stars();
+        for (i = 0; i < NF; i++)
+            fly[i].on = 0;
+        for (i = 0; i < 4; i++)
+            ping[i] = 1.0f;
+        seen = vis->notes;
+        pop = popv = ufo = 0.0f;
+        idle_t = 1.0f;
+        ready = 1;
+    }
+    if (vis->notes != seen) {
+        int pc = ((int)(vis->last_pitch + 0.5f) % 12 + 12) % 12, best = 0;
+        f32 angle = (f32)pc / 12.0f - 0.25f;
+        seen = vis->notes;
+        popv += 3.0f;
+        spawn(FLYKIND[algo][vis->notes & 3u], angle, vis->rng);
+        for (i = 1; i < 4; i++)
+            if (ping[i] > ping[best]) best = i;
+        ping[best] = 0.0f;
+        ping_a[best] = angle;
+        idle_t = 3.0f;
+    }
+    idle_t -= dt;
+    if (idle_t < 0.0f) {                         /* and things go by whether you play or not */
+        idle_t = 2.2f + 2.5f * rng_f(vis->rng);
+        idle_spawn(algo, vis);
+    }
+    for (i = 0; i < 4; i++)
+        ping[i] = minf(1.0f, ping[i] + dt * 0.7f);
+    spring_z(&pop, &popv, 0.0f, 16.0f, 0.35f, dt);
+    roll = fractf(roll + dt * rate * 0.12f);
+    turn += dt * (0.05f + rate);
+    if (turn > 4096.0f) turn -= 4096.0f;
+    lens += ((grav * 34.0f + (algo == 7 ? 16.0f : 0.0f)) - lens) * minf(1.0f, dt * 5.0f);
+    big += ((16.0f + 24.0f * sweep) - big) * minf(1.0f, dt * 6.0f);
+    S = big * (1.0f + 0.12f * pop);
+    comet_t = t;
+    speed = 0.1f + 0.45f * lev + (algo == 6 ? 0.5f : 0.0f);
+    stars(vis, speed);
     if (lens > 3.0f)                             /* GRAVITY: the ring the bent light makes */
         g_ring(120.0f, 120.0f, lens, 1.0f, 0.35f * sat((lens - 3.0f) * 0.1f));
 
@@ -558,24 +604,26 @@ static SMALL void orbit_draw(const Vis *vis)
 
     /* what goes by */
     for (i = 0; i < NF; i++) {
+        OrbitFly *f = &fly[i];
         f32 r, x, y;
-        if (!fly[i].on)
+        if (!f->on)
             continue;
-        fly[i].z -= dt * (0.5f + 0.9f * lev) * (0.4f + fly[i].z * 0.5f);
-        fly[i].rot += fly[i].rotv * dt * (0.5f + 4.0f * spin);
-        fly[i].ang += dt * grav * 0.22f / (0.3f + fly[i].z);              /* the mass swings them round */
-        r = 36.0f / fly[i].z;
-        x = 120.0f + cos_turns(fly[i].ang) * r;
-        y = 120.0f + sin_turns(fly[i].ang) * r;
-        if (fly[i].z < 0.16f || x < -70.0f || x > 310.0f || y < -70.0f || y > 310.0f) {
-            fly[i].on = 0;
+        f->z -= dt * (0.5f + 0.9f * lev) * (0.4f + f->z * 0.5f);
+        f->rot += f->rotv * dt * (0.5f + 4.0f * spin);
+        f->ang += dt * grav * 0.22f / (0.3f + f->z);              /* the mass swings them round */
+        r = 36.0f / f->z;
+        x = 120.0f + cos_turns(f->ang) * r;
+        y = 120.0f + sin_turns(f->ang) * r;
+        if (f->z < 0.16f || x < -70.0f || x > 310.0f || y < -70.0f || y > 310.0f) {
+            f->on = 0;
             continue;
         }
-        body(fly[i].kind, x, y, 5.5f / fly[i].z, fly[i].rot, fly[i].seed, sat((3.2f - fly[i].z) * 2.0f), fly[i].ang);
+        body(f->kind, x, y, 5.5f / f->z, f->rot, f->seed, sat((3.2f - f->z) * 2.0f), f->ang);
     }
     saucer(vis);
 }
 
+#endif
 const InstDef inst_orbit = {
     "ORBIT",
     {206, 224, 255},

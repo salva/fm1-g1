@@ -954,10 +954,55 @@ SMALL static const uint8_t *walls(const uint8_t *wp, int keep)
     return wp + 1;
 }
 
+static inline SMALL void draw_walls(void)
+{
+    int j;
+    for (j = 0; j < nseg; j++) {
+        const uint8_t *g = g_art.tilt.seg[j];
+        f32 z = g[4] & W_LOW ? 2.0f : 4.0f;
+        if (g[4] & W_KICK)
+            continue;
+        if (g[4] & W_PEG) {
+            tline((f32)g[0], (f32)g[1], 0.0f, (f32)g[0], (f32)g[1], 6.0f, 1.6f, 0.8f);
+            tell((f32)g[0], (f32)g[1], 6.0f, 1.3f, 0.0f, 0.4f + 0.6f * maxf(M.e[CLAP], M.e[SNARE]));
+            continue;
+        }
+        fline((f32)g[0], (f32)g[1], (f32)g[2], (f32)g[3], 1.0f, 0.3f);
+        tline((f32)g[0], (f32)g[1], z, (f32)g[2], (f32)g[3], z, 1.8f, 0.8f);
+        if (g[4] & W_LOW)                        /* a post where a low rail begins */
+            tell((f32)g[0], (f32)g[1], 2.0f, 1.2f, 0.0f, 1.0f);
+        if (g[4] & W_RAIL)                       /* the cabinet's own side: the outer edge of its wood */
+            tline(50.5f + ((f32)g[0] - 50.5f) * 1.07f, 42.0f + ((f32)g[1] - 42.0f) * (g[1] < 42 ? 1.09f : 1.0f), z,
+                  50.5f + ((f32)g[2] - 50.5f) * 1.07f, 42.0f + ((f32)g[3] - 42.0f) * (g[3] < 42 ? 1.09f : 1.0f), z, 1.6f, 0.55f);
+    }
+}
+
+static inline SMALL f32 object_y(int j)
+{
+    if (j < 0) return 1e9f;                      /* draw all remaining balls */
+    return j < 4 ? M.dy[j] : (j == 4 ? CYM_Y : (j == 5 ? 26.0f : (j == 6 ? BELL_Y : 82.0f)));
+}
+
+static inline SMALL int next_object(int done)
+{
+    int j, k = -1;
+    f32 y = object_y(k);
+    for (j = 0; j < 8; j++) {
+        f32 oy = object_y(j);
+        if (!(done & (1 << j)) && oy < y) {
+            y = oy;
+            k = j;
+        }
+    }
+    return k;
+}
+
+#if G1_FORTH
+#include "forth/tilt.inc"
+#else
 SMALL static void tilt_draw(const Vis *vis)
 {
     Ball *ball = g_art.tilt.ball;
-    uint8_t (*seg)[5] = g_art.tilt.seg;
     f32 dt = vis->dt, tune = vis->k[0], decay = vis->k[1], bounce = vis->k[2], bits = vis->k[3];
     f32 size = 1.25f - 0.5f * tune, rad = 2.9f - 1.1f * tune, glow_k = 1.0f / (0.1f + 0.8f * decay * decay);
     f32 pulse = (1.0f - vis->beat) * (1.0f - vis->beat), tail = 8.0f - 6.6f * decay, c, sn, yp, strobe;
@@ -1114,25 +1159,7 @@ SMALL static void tilt_draw(const Vis *vis)
         fline(x + 1.6f, y + 1.2f, x, y - 1.2f, 1.3f, 0.25f + 0.75f * e);
     }
 
-    /* the walls */
-    for (j = 0; j < nseg; j++) {
-        const uint8_t *g = seg[j];
-        f32 z = g[4] & W_LOW ? 2.0f : 4.0f;
-        if (g[4] & W_KICK)
-            continue;
-        if (g[4] & W_PEG) {
-            tline((f32)g[0], (f32)g[1], 0.0f, (f32)g[0], (f32)g[1], 6.0f, 1.6f, 0.8f);
-            tell((f32)g[0], (f32)g[1], 6.0f, 1.3f, 0.0f, 0.4f + 0.6f * maxf(M.e[CLAP], M.e[SNARE]));
-            continue;
-        }
-        fline((f32)g[0], (f32)g[1], (f32)g[2], (f32)g[3], 1.0f, 0.3f);
-        tline((f32)g[0], (f32)g[1], z, (f32)g[2], (f32)g[3], z, 1.8f, 0.8f);
-        if (g[4] & W_LOW)                        /* a post where a low rail begins */
-            tell((f32)g[0], (f32)g[1], 2.0f, 1.2f, 0.0f, 1.0f);
-        if (g[4] & W_RAIL)                       /* the cabinet's own side: the outer edge of its wood */
-            tline(50.5f + ((f32)g[0] - 50.5f) * 1.07f, 42.0f + ((f32)g[1] - 42.0f) * (g[1] < 42 ? 1.09f : 1.0f), z,
-                  50.5f + ((f32)g[2] - 50.5f) * 1.07f, 42.0f + ((f32)g[3] - 42.0f) * (g[3] < 42 ? 1.09f : 1.0f), z, 1.6f, 0.55f);
-    }
+    draw_walls();
     /* what moves */
     if (M.mt == MV_STEP)
         box(M.ax, M.ay, 2.6f, 3.0f, pulse, 0.3f, 0);
@@ -1181,16 +1208,11 @@ SMALL static void tilt_draw(const Vis *vis)
     for (i = 0; i < NBALL; i++)
         ball[i].drawn &= 2;
     for (;;) {
-        f32 y = 1e9f, X, Y, s, e;
-        int k = -1;
+        f32 y, X, Y, s, e;
+        int k;
         G_POLL();
-        for (j = 0; j < 8; j++) {
-            f32 oy = j < 4 ? M.dy[j] : (j == 4 ? CYM_Y : (j == 5 ? 26.0f : (j == 6 ? BELL_Y : 82.0f)));
-            if (!(done & (1 << j)) && oy < y) {
-                y = oy;
-                k = j;
-            }
-        }
+        k = next_object(done);
+        y = object_y(k);
         for (i = 0; i < NBALL; i++)
             if (ball[i].on && !(ball[i].drawn & 1) && ball[i].y < y)
                 draw_ball(&ball[i], rad, tails, algo, vis->t);
@@ -1269,6 +1291,7 @@ SMALL static void tilt_draw(const Vis *vis)
         mosaic(iclamp(q, 2, 5));
 }
 
+#endif
 const InstDef inst_tilt = {
     "TILT",
     {255, 150, 48},

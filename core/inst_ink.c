@@ -124,7 +124,7 @@ static f32 hs(uint32_t i)
     return (f32)((i ^ (i >> 22)) >> 8) * (1.0f / 16777216.0f);
 }
 
-static f32 pitch_y(f32 p) { return clampf(204.0f - (p - 41.0f) * 3.3f, 14.0f, 222.0f); }
+static SMALL f32 pitch_y(int i) { return clampf(204.0f - (ink_pitch[i] - 41.0f) * 3.3f, 14.0f, 222.0f); }
 
 /* one pixel column of one stroke: centre y, width w, in the algorithm's hand. cn = which column
  * of the scroll (it stays with the ink as it moves), id = which stroke, age in columns. */
@@ -187,12 +187,61 @@ static void ink_col(int style, int x, f32 y, f32 w, uint32_t cn, uint32_t id, f3
     }
 }
 
+static SMALL void ink_stamp(void)
+{
+    Col *h = &g_art.ink[head];
+    int i;
+    for (i = 0; i < NVOICE; i++) {
+        h->y[i] = (int16_t)(cur_y[i] * 64.0f);
+        h->w[i] = (uint8_t)clampf(cur_w[i] * 8.0f, 0.0f, 255.0f);
+        h->id[i] = cur_id[i];
+    }
+}
+
+/* Walk one voice's scroll in native code: each pair of columns can fan out into many spans. */
+static SMALL void ink_stroke(int i, int style, f32 dry, f32 press, f32 dim)
+{
+    const Col *hist = g_art.ink;
+    int c, x;
+    f32 y1 = cur_y[i], w1 = cur_w[i], x1 = PEN;
+    uint8_t id1 = cur_id[i];
+    for (c = 0; c < HN; c++) {
+        const Col *h = &hist[(head - c + HN) % HN];
+        f32 y0 = (f32)h->y[i] * (1.0f / 64.0f), w0 = (f32)h->w[i] * 0.125f, x0 = PEN - scroll - 2.0f * (f32)c, fade;
+        uint32_t cn = col_n - (uint32_t)c;
+        if (x0 < -3.0f)
+            break;
+        fade = sat((x0 + 4.0f) * (1.0f / 60.0f)) * dim;              /* the ink fades as it leaves */
+        if (w0 > 0.2f && w1 > 0.2f && h->id[i] == id1) {
+            int xa = (int)x0 + 1, xb = (int)x1;
+            for (x = xa; x <= xb; x++) {
+                f32 u = x1 > x0 ? ((f32)x - x0) / (x1 - x0) : 0.0f, yy = lerpf(y0, y1, u), ww = lerpf(w0, w1, u);
+                f32 lo = minf(y0, y1), hi = maxf(y0, y1);
+                if (hi - lo > ww)            /* a leap: the stroke stands up */
+                    g_vspan(x, lo - ww * 0.3f, hi + ww * 0.3f, fade * 0.9f);
+                else
+                    ink_col(style, x, yy, ww, cn * 2u + (uint32_t)(x & 1), h->id[i], (f32)c, dry, press, fade);
+            }
+        } else if (w0 > 0.6f && w1 <= 0.2f && press > 0.3f) {      /* where a stroke began: blots */
+            int k;
+            for (k = 0; k < 4; k++) {
+                f32 r = hs(cn * 11u + (uint32_t)k);
+                g_disc(x0 + 3.0f + r * 14.0f * press, y0 + (hs(cn * 23u + (uint32_t)k) - 0.5f) * 30.0f * press, 0.8f + 2.0f * r * press, fade * 0.85f);
+            }
+        }
+        x1 = x0; y1 = y0; w1 = w0; id1 = h->id[i];
+    }
+}
+
+#if G1_FORTH
+#include "forth/ink.inc"
+#else
 static SMALL void ink_draw(const Vis *vis)
 {
     Col *hist = g_art.ink;
     f32 dt = vis->dt, t = vis->t, shake = vis->k[1], press = vis->k[2], dry = vis->k[3], mt = smooth01(vis->algo_t);
     f32 speed = 18.0f + 0.26f * (f32)st.glo[0], dim = 0.2f + 0.8f * absf(2.0f * mt - 1.0f), bw = (3.0f + 29.0f * press * (0.4f + 0.6f * press));
-    int i, c, x, style = mt < 0.5f ? vis->algo_prev : vis->algo, any = 0;
+    int i, c, style = mt < 0.5f ? vis->algo_prev : vis->algo, any = 0;
 
     if (vis->fresh) {
         for (c = 0; c < HN; c++)
@@ -216,7 +265,7 @@ static SMALL void ink_draw(const Vis *vis)
                 cur_id[i] = (uint8_t)(v->serial * 8u + (uint32_t)i);     /* a new stroke, not a legato one */
         }
         if (v->on && v->env > 0.004f) {
-            y = pitch_y(ink_pitch[i]);
+            y = pitch_y(i);
             w = bw * sqrtfx(v->env) * (0.75f + 0.25f * sat(v->age * 6.0f));
             w /= 1.0f + absf(y - cur_y[i]) * 0.12f;                      /* a fast stroke is a thin one */
             if (cur_w[i] < 0.05f)
@@ -235,11 +284,7 @@ static SMALL void ink_draw(const Vis *vis)
         scroll -= 2.0f;
         head = (head + 1) % HN;
         col_n++;
-        for (i = 0; i < NVOICE; i++) {
-            hist[head].y[i] = (int16_t)(cur_y[i] * 64.0f);
-            hist[head].w[i] = (uint8_t)clampf(cur_w[i] * 8.0f, 0.0f, 255.0f);
-            hist[head].id[i] = cur_id[i];
-        }
+        ink_stamp();
     }
 
     /* the paper: a rule every beat's worth, going by */
@@ -252,34 +297,7 @@ static SMALL void ink_draw(const Vis *vis)
 
     /* the strokes, newest first */
     for (i = 0; i < NVOICE; i++) {
-        f32 y1 = cur_y[i], w1 = cur_w[i], x1 = PEN;
-        uint8_t id1 = cur_id[i];
-        for (c = 0; c < HN; c++) {
-            const Col *h = &hist[(head - c + HN) % HN];
-            f32 y0 = (f32)h->y[i] * (1.0f / 64.0f), w0 = (f32)h->w[i] * 0.125f, x0 = PEN - scroll - 2.0f * (f32)c, fade;
-            uint32_t cn = col_n - (uint32_t)c;
-            if (x0 < -3.0f)
-                break;
-            fade = sat((x0 + 4.0f) * (1.0f / 60.0f)) * dim;              /* the ink fades as it leaves */
-            if (w0 > 0.2f && w1 > 0.2f && h->id[i] == id1) {
-                int xa = (int)x0 + 1, xb = (int)x1;
-                for (x = xa; x <= xb; x++) {
-                    f32 u = x1 > x0 ? ((f32)x - x0) / (x1 - x0) : 0.0f, yy = lerpf(y0, y1, u), ww = lerpf(w0, w1, u);
-                    f32 lo = minf(y0, y1), hi = maxf(y0, y1);
-                    if (hi - lo > ww)            /* a leap: the stroke stands up */
-                        g_vspan(x, lo - ww * 0.3f, hi + ww * 0.3f, fade * 0.9f);
-                    else
-                        ink_col(style, x, yy, ww, cn * 2u + (uint32_t)(x & 1), h->id[i], (f32)c, dry, press, fade);
-                }
-            } else if (w0 > 0.6f && w1 <= 0.2f && press > 0.3f) {      /* where a stroke began: blots */
-                int k;
-                for (k = 0; k < 4; k++) {
-                    f32 r = hs(cn * 11u + (uint32_t)k);
-                    g_disc(x0 + 3.0f + r * 14.0f * press, y0 + (hs(cn * 23u + (uint32_t)k) - 0.5f) * 30.0f * press, 0.8f + 2.0f * r * press, fade * 0.85f);
-                }
-            }
-            x1 = x0; y1 = y0; w1 = w0; id1 = h->id[i];
-        }
+        ink_stroke(i, style, dry, press, dim);
         if (cur_w[i] > 0.4f)                     /* the wet tip */
             g_disc(PEN, cur_y[i], cur_w[i] * 0.5f + 1.2f, dim);
     }
@@ -341,6 +359,7 @@ static SMALL void ink_draw(const Vis *vis)
     }
 }
 
+#endif
 const InstDef inst_ink = {
     "INK",
     {255, 232, 196},

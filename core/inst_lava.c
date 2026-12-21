@@ -15,6 +15,7 @@
  */
 #include "internal.h"
 #include "dsp.h"
+#include "artpath.h"
 
 /* ---- sound ------------------------------------------------------------------------------ */
 static struct {
@@ -113,8 +114,7 @@ static void lava_render(Voice *v, const Blk *b, f32 *out, int n)
 }
 
 /* ---- picture ---------------------------------------------------------------------------- */
-#define CELL 6
-#define GN (240 / CELL + 1)
+#define GN 41
 #define NRES 4
 #define NBLOB (NVOICE + NRES + 1)
 _Static_assert(ART_COUNT(g_art.lava.field) == GN * GN && ART_COUNT(g_art.lava.bl) == NBLOB, "lava workspace");
@@ -142,30 +142,84 @@ static inline f32 nearness(int algo, f32 dx, f32 dy, f32 ir)
 
 /* how far along a cell's edge, in pixels, the level is crossed, from the corner worth a to the one worth b
  * (an edge it does not cross, with both corners the same, is never drawn: any number will do, but a real one) */
-static f32 cross(f32 a, f32 b)
+static f32 cross(f32 a, f32 b, f32 cell)
 {
     f32 d = a - b;
-    return d != 0.0f ? (f32)CELL * a / d : 0.0f;
+    return d != 0.0f ? cell * a / d : 0.0f;
 }
 
-static void contour(f32 level, f32 w, f32 a)
+#if G1_ART_PATHS
+/* Keep one pending midpoint per column plus the one to the left.
+ * The top/left crossings are guaranteed by the same two field values
+ * in the previous cell. Keep a snapshot for two-segment saddle cells. */
+_Static_assert(GN <= 64, "contour scratch");
+static SMALL void contour_span(int p, int q, const f32 *x, const f32 *y,
+                               const ArtPoint *incoming, int i, int j, int cells, f32 w, f32 a)
+{
+    ArtPoint mid = {(x[p]+x[q])*0.5f, (y[p]+y[q])*0.5f};
+    for (int k = 0; k < 2; k++) {
+        int edge = k ? q : p;
+        ArtPoint at = {x[edge], y[edge]};
+        if ((edge == 0 && !j) || (edge == 1 && i == cells-1) ||
+            (edge == 2 && j == cells-1) || (edge == 3 && !i))
+            g_line(at.x, at.y, mid.x, mid.y, w, a);
+        else if (edge == 0 || edge == 3)
+            art_join(incoming[edge == 3], at, mid, w, a);
+        else
+            art_scratch.points[edge == 1 ? GN-1 : i] = mid;
+    }
+}
+#endif
+
+/* A row of grid vertices above the contour. Adjacent words share the
+ * boundary vertex; a crossing on the seam belongs to both cells. */
+enum { RUN = 20 };
+_Static_assert(GN - 1 == 2 * RUN && RUN < 31, "two contour masks per row");
+static inline uint32_t level_mask(const f32 *row, f32 level, int n)
+{
+    uint32_t bits = 0;
+    for (int i = 0; i <= n; i++)
+        bits |= (uint32_t)(row[i] > level) << i;
+    return bits;
+}
+
+static void contour(f32 level, f32 w, f32 a, int cells)
 {
     f32 *field = g_art.lava.field;
-    int i, j;
-    for (j = 0; j < GN - 1; j++) {
+    f32 cell = 240.0f / (f32)cells;
+    uint32_t above[2] = {level_mask(field, level, RUN), level_mask(field + RUN, level, cells - RUN)};
+    int j;
+    for (j = 0; j < cells; j++) {
         const f32 *r0 = &field[j * GN], *r1 = r0 + GN;
-        for (i = 0; i < GN - 1; i++) {
+        uint32_t top = 0, bottom = 0, active = 0;
+        int base = -RUN;
+        /* Visit only cells with a sign change, in the same left-to-right
+         * order as the spline scratch. Three connected edges suffice. */
+        while (active || base < RUN) {
+            if (!active) {
+                base += RUN;
+                int n = imin(RUN, cells - base);
+                top = above[base / RUN];
+                bottom = above[base / RUN] = level_mask(r1 + base, level, n);
+                active = ((top ^ bottom) | (top ^ (top >> 1)) | (bottom ^ (bottom >> 1))) & ((1u << n) - 1);
+                if (!active) continue;
+            }
+            int bit = __builtin_ctz(active), i = base + bit;
+            active &= active - 1;
+            int m = ((top >> bit) & 3) | (((bottom >> bit) & 1) << 3) | (((bottom >> bit) & 2) << 1);
             f32 fa = r0[i] - level, fb = r0[i + 1] - level, fc = r1[i + 1] - level, fd = r1[i] - level;
-            int m = (fa > 0.0f) | ((fb > 0.0f) << 1) | ((fc > 0.0f) << 2) | ((fd > 0.0f) << 3);
-            f32 x0 = (f32)(i * CELL), y0 = (f32)(j * CELL), ex[4], ey[4];
-            if (m == 0 || m == 15)
-                continue;
+            f32 x0 = (f32)i * cell, y0 = (f32)j * cell, ex[4], ey[4];
             /* where the line crosses each edge: top, right, bottom, left */
-            ex[0] = x0 + cross(fa, fb); ey[0] = y0;
-            ex[1] = x0 + (f32)CELL; ey[1] = y0 + cross(fb, fc);
-            ex[2] = x0 + cross(fd, fc); ey[2] = y0 + (f32)CELL;
-            ex[3] = x0; ey[3] = y0 + cross(fa, fd);
+            if ((fa > 0) != (fb > 0)) { ex[0] = x0 + cross(fa, fb, cell); ey[0] = y0; }
+            if ((fb > 0) != (fc > 0)) { ex[1] = x0 + cell; ey[1] = y0 + cross(fb, fc, cell); }
+            if ((fd > 0) != (fc > 0)) { ex[2] = x0 + cross(fd, fc, cell); ey[2] = y0 + cell; }
+            if ((fa > 0) != (fd > 0)) { ex[3] = x0; ey[3] = y0 + cross(fa, fd, cell); }
+#if G1_ART_PATHS
+            ArtPoint incoming[2] = {art_scratch.points[i], art_scratch.points[GN-1]};
+#define SEG(p, q) contour_span(p, q, ex, ey, incoming, i, j, cells, w, a)
+#else
 #define SEG(p, q) g_line(ex[p], ey[p], ex[q], ey[q], w, a)
+#endif
             switch (m) {
             case 1: case 14: SEG(3, 0); break;
             case 2: case 13: SEG(0, 1); break;
@@ -181,88 +235,27 @@ static void contour(f32 level, f32 w, f32 a)
     }
 }
 
-static void lava_draw(const Vis *vis)
+static SMALL void lava_field(int algo, f32 pool, f32 strata, f32 swirl, f32 heat, int cells)
 {
     f32 *field = g_art.lava.field;
-    LavaBlob *bl = g_art.lava.bl;
-    f32 dt = vis->dt, t = vis->t, fold = vis->k[0], heat = vis->k[1], lean = (vis->k[2] - 0.0f), sub = vis->k[3];
-    f32 speed = 0.35f + 1.6f * heat, nlev = 2.0f + fold * 6.0f, mt = smooth01(vis->algo_t), pool = 2.6f, strata = 0.0f, swirl = 0.0f;
-    int i, j, b, algo = mt < 0.5f ? vis->algo_prev : vis->algo, nb = 0, act[NBLOB];
-    f32 ax[NBLOB], ay[NBLOB], air[NBLOB], as[NBLOB], dim = 0.2f + 0.8f * absf(2.0f * mt - 1.0f);
-
-    if (vis->fresh) {
-        for (i = 0; i < NBLOB; i++) {
-            bl[i].x = 30.0f + (f32)((i * 67) % 180);
-            bl[i].y = 228.0f;
-            bl[i].vy = bl[i].s = bl[i].pop = bl[i].popv = 0.0f;
-            bl[i].r = 22.0f;
-        }
-        for (i = 0; i < NVOICE; i++)
-            seen_s[i] = vis->v[i].serial;
-        lev_s = 0.0f;
-        lean_s = lean;
-    }
-    lev_s += (minf(1.0f, vis->level * 3.0f) - lev_s) * minf(1.0f, dt * 6.0f);
-    lean_s += (lean - lean_s) * minf(1.0f, dt * 6.0f);
-    boil += dt * speed;
-    hoov_turn = fractf(hoov_turn + dt * (0.05f + 0.3f * fold + 0.5f * lev_s));
-
-    /* the notes: each rises to its own height, higher notes higher, and sinks when it is let go */
-    for (i = 0; i < NVOICE; i++) {
-        const VVoice *v = &vis->v[i];
-        f32 want = 0.0f, ty = 232.0f;
-        if (v->serial != seen_s[i]) {
-            seen_s[i] = v->serial;
-            bl[i].popv += 5.0f;
-            if (bl[i].s < 0.05f) {
-                bl[i].y = 222.0f;
-                bl[i].vy = 0.0f;
-            }
-        }
-        if (v->on) {
-            want = v->env;
-            bl[i].x += (key_x(v->pitch) - bl[i].x) * minf(1.0f, dt * 7.0f);
-            if (v->gate)
-                ty = clampf(176.0f - (v->pitch - 36.0f) * 2.3f, 44.0f, 176.0f) + 9.0f * sin_turns(boil * 0.13f + (f32)i * 0.27f);
-        }
-        spring(&bl[i].y, &bl[i].vy, ty, 1.6f + 2.4f * heat, dt);
-        spring_z(&bl[i].pop, &bl[i].popv, 0.0f, 16.0f, 0.3f, dt);
-        bl[i].s += (want - bl[i].s) * minf(1.0f, dt * (want > bl[i].s ? 9.0f : 3.0f));
-        bl[i].r = 21.0f * (0.75f + 0.25f * bl[i].s) * (1.0f + 0.3f * bl[i].pop);
-    }
-    /* the lamp's own blobs, always going up and down, so it is never still */
-    for (i = 0; i < NRES; i++) {
-        b = NVOICE + i;
-        bl[b].x = 40.0f + (f32)i * 54.0f + 22.0f * sin_turns(boil * 0.031f + (f32)i * 0.4f);
-        bl[b].y = 150.0f + 76.0f * sin_turns(boil * (0.021f + 0.006f * (f32)i) + (f32)i * 0.29f);
-        bl[b].s = 0.55f;
-        bl[b].r = 13.0f + 4.0f * (f32)(i & 1);
-    }
-    b = NVOICE + NRES;                           /* SUB: the big one in the deep */
-    bl[b].x = 120.0f + 40.0f * sin_turns(boil * 0.017f);
-    bl[b].y = 196.0f - 22.0f * sub + 8.0f * sin_turns(boil * 0.05f);
-    bl[b].s = sub * (0.6f + 0.6f * lev_s);
-    bl[b].r = 30.0f + 34.0f * sub;
+    const LavaBlob *bl = g_art.lava.bl;
+    f32 ax[NBLOB], ay[NBLOB], air[NBLOB], as[NBLOB];
+    int i, j, b, nb = 0;
 
     for (i = 0; i < NBLOB; i++)
         if (bl[i].s > 0.02f) {
-            act[nb] = i;
             ax[nb] = bl[i].x; ay[nb] = bl[i].y; air[nb] = 1.0f / bl[i].r; as[nb] = bl[i].s;
             nb++;
         }
-    if (algo == 8)                               /* HOOVER: how far round the vortex turns, with the sweep */
-        swirl = (0.22f + 0.5f * fold) * (0.75f + 0.25f * tsin(hoov_turn)) * (0.7f + 0.3f * lev_s) * dim;
-    if (algo == 7) {                             /* QUAKE: the whole screen is ground, in layers */
-        strata = 1.0f;
-        pool = 0.0f;
-    }
 
     /* the field */
-    for (j = 0; j < GN; j++) {
-        f32 y = (f32)(j * CELL), py = pool * smooth01((y - 196.0f) * (1.0f / 40.0f)), shear = (lean_s - 0.0f) * (y - 150.0f) * 0.55f;
+    f32 cell = 240.0f / (f32)cells;
+    for (j = 0; j <= cells; j++) {
+        f32 y = (f32)j * cell, py = pool * smooth01((y - 196.0f) * (1.0f / 40.0f)), shear = (lean_s - 0.0f) * (y - 150.0f) * 0.55f;
         f32 *row = &field[j * GN];
-        for (i = 0; i < GN; i++) {
-            f32 x = (f32)(i * CELL) - shear, yy = y, fsum = py;
+        f32 ripple = heat > 0.02f ? sin_turns(y * 0.016f - boil * 0.13f) : 0.0f;
+        for (i = 0; i <= cells; i++) {
+            f32 x = (f32)i * cell - shear, yy = y, fsum = py;
             if (swirl > 0.0f) {                  /* HOOVER: the lamp drawn down a drain, more the nearer the middle */
                 f32 cx = x - 120.0f, cy = y - 126.0f, an = swirl * 46.0f / (sqrtfx(cx * cx + cy * cy) + 26.0f);
                 f32 c = tsin(an + 0.25f), sn = tsin(an);
@@ -277,10 +270,93 @@ static void lava_draw(const Vis *vis)
             if (strata > 0.0f)
                 fsum = fsum * 0.8f + (y + 14.0f * sin_turns(x * 0.004f + boil * 0.02f)) * (1.0f / 40.0f);
             if (heat > 0.02f)                    /* HEAT: it boils */
-                fsum *= 1.0f + heat * 0.3f * sin_turns(x * 0.013f + boil * 0.16f) * sin_turns(y * 0.016f - boil * 0.13f);
+                fsum *= 1.0f + heat * 0.3f * sin_turns(x * 0.013f + boil * 0.16f) * ripple;
             row[i] = fsum;
         }
     }
+}
+
+#if G1_FORTH
+#include "forth/lava.inc"
+#else
+static void lava_draw(const Vis *vis)
+{
+    LavaBlob *bl = g_art.lava.bl, *deep;
+    f32 dt = vis->dt, fold = vis->k[0], heat = vis->k[1], lean = (vis->k[2] - 0.0f), sub = vis->k[3];
+    f32 speed = 0.35f + 1.6f * heat, nlev = 2.0f + fold * 6.0f, mt = smooth01(vis->algo_t), pool = 2.6f, strata = 0.0f, swirl = 0.0f;
+    int i, algo = mt < 0.5f ? vis->algo_prev : vis->algo;
+    f32 dim = 0.2f + 0.8f * absf(2.0f * mt - 1.0f);
+
+    if (vis->fresh) {
+        for (i = 0; i < NBLOB; i++) {
+            LavaBlob *q = &bl[i];
+            q->x = 30.0f + (f32)((i * 67) % 180);
+            q->y = 228.0f;
+            q->vy = q->s = q->pop = q->popv = 0.0f;
+            q->r = 22.0f;
+        }
+        for (i = 0; i < NVOICE; i++)
+            seen_s[i] = vis->v[i].serial;
+        lev_s = 0.0f;
+        lean_s = lean;
+    }
+    lev_s += (minf(1.0f, vis->level * 3.0f) - lev_s) * minf(1.0f, dt * 6.0f);
+    lean_s += (lean - lean_s) * minf(1.0f, dt * 6.0f);
+    boil += dt * speed;
+    hoov_turn = fractf(hoov_turn + dt * (0.05f + 0.3f * fold + 0.5f * lev_s));
+
+    /* the notes: each rises to its own height, higher notes higher, and sinks when it is let go */
+    for (i = 0; i < NVOICE; i++) {
+        const VVoice *v = &vis->v[i];
+        LavaBlob *q = &bl[i];
+        f32 want = 0.0f, ty = 232.0f;
+        if (v->serial != seen_s[i]) {
+            seen_s[i] = v->serial;
+            q->popv += 5.0f;
+            if (q->s < 0.05f) {
+                q->y = 222.0f;
+                q->vy = 0.0f;
+            }
+        }
+        if (v->on) {
+            want = v->env;
+            q->x += (key_x(v->pitch) - q->x) * minf(1.0f, dt * 7.0f);
+            if (v->gate)
+                ty = clampf(176.0f - (v->pitch - 36.0f) * 2.3f, 44.0f, 176.0f) + 9.0f * sin_turns(boil * 0.13f + (f32)i * 0.27f);
+        }
+        spring(&q->y, &q->vy, ty, 1.6f + 2.4f * heat, dt);
+        spring_z(&q->pop, &q->popv, 0.0f, 16.0f, 0.3f, dt);
+        q->s += (want - q->s) * minf(1.0f, dt * (want > q->s ? 9.0f : 3.0f));
+        q->r = 21.0f * (0.75f + 0.25f * q->s) * (1.0f + 0.3f * q->pop);
+    }
+    /* the lamp's own blobs, always going up and down, so it is never still */
+    for (i = 0; i < NRES; i++) {
+        LavaBlob *q = &bl[NVOICE + i];
+        q->x = 40.0f + (f32)i * 54.0f + 22.0f * sin_turns(boil * 0.031f + (f32)i * 0.4f);
+        q->y = 150.0f + 76.0f * sin_turns(boil * (0.021f + 0.006f * (f32)i) + (f32)i * 0.29f);
+        q->s = 0.55f;
+        q->r = 13.0f + 4.0f * (f32)(i & 1);
+    }
+    deep = &bl[NVOICE + NRES];                           /* SUB: the big one in the deep */
+    deep->x = 120.0f + 40.0f * sin_turns(boil * 0.017f);
+    deep->y = 196.0f - 22.0f * sub + 8.0f * sin_turns(boil * 0.05f);
+    deep->s = sub * (0.6f + 0.6f * lev_s);
+    deep->r = 30.0f + 34.0f * sub;
+
+    if (algo == 8)                               /* HOOVER: how far round the vortex turns, with the sweep */
+        swirl = (0.22f + 0.5f * fold) * (0.75f + 0.25f * tsin(hoov_turn)) * (0.7f + 0.3f * lev_s) * dim;
+    if (algo == 7) {                             /* QUAKE: the whole screen is ground, in layers */
+        strata = 1.0f;
+        pool = 0.0f;
+    }
+
+    /* MOLTEN tolerates a wider grid; keep ACID's thin drips intact.
+     * Switch at the existing dimmed algorithm transition, never on a knob. */
+    int cells = GN - 1;
+#if G1_ART_PATHS
+    if (algo == 0) cells = 36;
+#endif
+    lava_field(algo, pool, strata, swirl, heat, cells);
 
     /* FOLD many contour lines, each higher one brighter */
     for (i = 0; i < 8; i++) {
@@ -291,9 +367,9 @@ static void lava_draw(const Vis *vis)
             level = 0.6f + (f32)i * (6.0f / nlev) * 0.86f;
         else
             level = 0.5f * exp2fx((f32)i * 0.52f);
-        contour(level, 1.3f + 0.9f * u, (0.62f + 0.38f * u) * a * dim);
+        contour(level, 1.3f + 0.9f * u, (0.62f + 0.38f * u) * a * dim, cells);
         if (strata > 0.0f && nlev < 8.0f)        /* (the layers fill the screen however few there are) */
-            contour(level + 3.0f / nlev, 1.2f, 0.4f * a * dim);
+            contour(level + 3.0f / nlev, 1.2f, 0.4f * a * dim, cells);
     }
     /* an ember at the heart of every note */
     for (i = 0; i < NVOICE; i++)
@@ -307,9 +383,9 @@ static void lava_draw(const Vis *vis)
             }
             g_disc(ex + lean_s * (ey - 150.0f) * 0.55f, ey, 1.5f + 3.0f * bl[i].s + 2.0f * maxf(0.0f, bl[i].pop), sat(bl[i].s * 2.0f) * dim);
         }
-    (void)t; (void)act;
 }
 
+#endif
 const InstDef inst_lava = {
     "LAVA",
     {255, 72, 168},

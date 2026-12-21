@@ -10,6 +10,8 @@ words = "words.tsv"
 # one SRAM budget for RAM code, .data/.bss and the pool (base/device/app_packed.ld): h1's pool is big (the
 # framebuffer and its copy, the echo, the reverb, the string lines) and its .data/.bss small
 ram_layout = "packed"
+# H1's isolated SPI completion check; keep the BSP register check elsewhere.
+vendored = ["hw/"]
 # The second core takes every other voice (app.c). Some FM-1s misread memory on the second core; with the
 # fallback, one that does goes on with one core until it is switched off, instead of restarting.
 # FM1B_CPU2=0 ./build.sh makes the build without the second core (CI keeps both).

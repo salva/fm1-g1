@@ -158,7 +158,8 @@ static uint32_t vser[NVOICE];
 static f32 kR, bloom, drop_acc, pad_kick[5];
 static int rip_i, drop_i;
 
-static const struct { uint8_t n; f32 R; } FK[NALGO] = {
+typedef struct FishKind { uint8_t n; f32 R; } FishKind;
+static const FishKind FK[NALGO] = {
     {3, 8.5f}, {5, 6.0f}, {10, 3.0f}, {4, 7.0f}, {2, 9.5f}, {6, 5.5f}, {1, 14.0f}, {4, 7.0f},
 };
 static const f32 PAD[5][4] = {                   /* x, y, radius, where the notch points (turns) */
@@ -198,7 +199,7 @@ static void fish_place(Fish *f, int i, f32 seg)
     f->tr_t = 0.0f; f->tr_i = 0; f->chase = 0;
 }
 
-static void fish_move(Fish *f, int i, int algo, f32 R, f32 lev, f32 dt, uint32_t *rng)
+static SMALL void fish_move(Fish *f, int i, int algo, f32 R, f32 lev, f32 dt, uint32_t *rng)
 {
     Fish *fish = g_art.koi.fish;
     f32 seg = R * 0.8f, hx = f->j[0][0], hy = f->j[0][1], dx, dy, d2, inv, cr, dot, amt, ang, want, base = R < 4.0f ? 30.0f : 15.0f + lev * 10.0f;
@@ -263,7 +264,18 @@ static void fish_move(Fish *f, int i, int algo, f32 R, f32 lev, f32 dt, uint32_t
     }
 }
 
-static void fish_draw(const Fish *f, int i, f32 R, f32 dim, f32 linger)
+/* Share the interpolated spine walk between solid fish and both outline passes. */
+static SMALL void fish_body(f32 D[NJ][2], f32 R, int step, f32 edge, f32 a)
+{
+    int s;
+    for (s = 0; s < 2 * NJ - 1; s += step) {
+        f32 u = (f32)s / (f32)(2 * NJ - 2), x = s & 1 ? (D[s / 2][0] + D[s / 2 + 1][0]) * 0.5f : D[s / 2][0], y = s & 1 ? (D[s / 2][1] + D[s / 2 + 1][1]) * 0.5f : D[s / 2][1];
+        f32 r = R * fish_w(u) + edge;
+        g_disc(x, y, edge < 0.0f ? maxf(0.6f, r) : r, a);
+    }
+}
+
+static SMALL void fish_draw(const Fish *f, int i, f32 R, f32 dim, f32 linger)
 {
     f32 D[NJ][2], Q[NJ][2], a = f->fa * dim, tri[6], sw, bx, by, px, py, fl, live = sat(f->sp * (1.0f / 40.0f));
     int j, s, style = i & 3, small = R < 4.0f, ntr;
@@ -315,15 +327,9 @@ static void fish_draw(const Fish *f, int i, f32 R, f32 dim, f32 linger)
     }
     /* the body */
     if (style == 1 && !small) {                  /* a dark one: an outline, with the water showing through */
-        for (s = 0; s < 2 * NJ - 1; s++) {
-            f32 u = (f32)s / (f32)(2 * NJ - 2), x = s & 1 ? (D[s / 2][0] + D[s / 2 + 1][0]) * 0.5f : D[s / 2][0], y = s & 1 ? (D[s / 2][1] + D[s / 2 + 1][1]) * 0.5f : D[s / 2][1];
-            g_disc(x, y, R * fish_w(u) + 1.1f, a * 0.9f);
-        }
+        fish_body(D, R, 1, 1.1f, a * 0.9f);
         g_mode(G_PAINT);
-        for (s = 0; s < 2 * NJ - 1; s++) {
-            f32 u = (f32)s / (f32)(2 * NJ - 2), x = s & 1 ? (D[s / 2][0] + D[s / 2 + 1][0]) * 0.5f : D[s / 2][0], y = s & 1 ? (D[s / 2][1] + D[s / 2 + 1][1]) * 0.5f : D[s / 2][1];
-            g_disc(x, y, maxf(0.6f, R * fish_w(u) - 0.3f), a * 0.2f);
-        }
+        fish_body(D, R, 1, -0.3f, a * 0.2f);
         g_mode(G_MAX);
         for (j = 0; j < 3; j++) {                /* and its markings are the bright part */
             int jj = 1 + (int)(hsh((uint32_t)(i * 13 + j) + 300u) * 2.99f) + j * 2;
@@ -332,11 +338,7 @@ static void fish_draw(const Fish *f, int i, f32 R, f32 dim, f32 linger)
                 g_disc(D[jj][0] - Q[jj][1] * o, D[jj][1] + Q[jj][0] * o, w * (0.45f + 0.2f * hsh((uint32_t)(i * 13 + j) + 340u)), a);
         }
     } else {
-        int step = small ? 2 : 1;
-        for (s = 0; s < 2 * NJ - 1; s += step) {
-            f32 u = (f32)s / (f32)(2 * NJ - 2), x = s & 1 ? (D[s / 2][0] + D[s / 2 + 1][0]) * 0.5f : D[s / 2][0], y = s & 1 ? (D[s / 2][1] + D[s / 2 + 1][1]) * 0.5f : D[s / 2][1];
-            g_disc(x, y, R * fish_w(u), a * 0.95f);
-        }
+        fish_body(D, R, small ? 2 : 1, 0.0f, a * 0.95f);
         if (!small) {
             g_mode(G_PAINT);
             if (style == 0) {                    /* three patches, where they fell */
@@ -509,6 +511,19 @@ static APART void frog_run(const Vis *vis)
     }
 }
 
+/* Up to thirteen independently scattered drops per live strike. */
+static SMALL void splash(const Rip *r, int i, f32 u, f32 big)
+{
+    int j, nd = 4 + (int)(r->hard * 9.0f);
+    for (j = 0; j < nd; j++) {
+        f32 an = ((f32)j + hsh((uint32_t)(i * 17 + j) + 700u) * 0.7f) / (f32)nd, far = (10.0f + 40.0f * r->hard * (0.5f + 0.5f * hsh((uint32_t)(i * 17 + j) + 720u))) * big * ease_out(u);
+        g_disc(r->x + cos_turns(an) * (4.0f + far), r->y + sin_turns(an) * (4.0f + far), (1.0f + 1.3f * r->hard) * (1.0f - u * 0.6f), (1.0f - u) * (0.5f + 0.5f * r->hard));
+    }
+}
+
+#if G1_FORTH
+#include "forth/koi.inc"
+#else
 static SMALL void koi_draw(const Vis *vis)
 {
     Fish *fish = g_art.koi.fish;
@@ -642,12 +657,8 @@ static SMALL void koi_draw(const Vis *vis)
     for (i = 0; i < NRIP; i++) {
         Rip *r = &rip[i];
         f32 u = r->age * (1.0f / 0.42f), big = algo == 4 ? 1.6f : 1.0f;
-        int nd = 4 + (int)(r->hard * 9.0f);
         if (u >= 1.0f) continue;
-        for (j = 0; j < nd; j++) {
-            f32 an = ((f32)j + hsh((uint32_t)(i * 17 + j) + 700u) * 0.7f) / (f32)nd, far = (10.0f + 40.0f * r->hard * (0.5f + 0.5f * hsh((uint32_t)(i * 17 + j) + 720u))) * big * ease_out(u);
-            g_disc(r->x + cos_turns(an) * (4.0f + far), r->y + sin_turns(an) * (4.0f + far), (1.0f + 1.3f * r->hard) * (1.0f - u * 0.6f), (1.0f - u) * (0.5f + 0.5f * r->hard));
-        }
+        splash(r, i, u, big);
         g_disc(r->x, r->y, 3.0f * (1.0f - u) * big, 1.0f - u);
     }
     /* RAIN: it comes down harder the more you play */
@@ -673,6 +684,7 @@ static SMALL void koi_draw(const Vis *vis)
     }
 }
 
+#endif
 const InstDef inst_koi = {
     "KOI",
     {104, 238, 150},

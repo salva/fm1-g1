@@ -29,7 +29,7 @@ void g1_comms_task(void *arg)
 static uint32_t fm1_lcd_timeouts;
 static int scr_speed, stopped, recovered, fail_at, transfers, pending;
 static const uint16_t *source;
-static uint16_t retained[H1_W * 20], screen[H1_W * H1_H];
+static uint16_t retained[H1_W * H1_PRESENT_MAX_HEIGHT], screen[H1_W * H1_H];
 static unsigned left, top, width, height;
 static uint8_t lcd_small[4], command;
 static int locked, phase, fault, stalled;
@@ -49,6 +49,12 @@ static void lcd_cmd(uint8_t cmd)
     command = cmd;
 }
 
+static uint16_t bands[2][H1_W * H1_PRESENT_MAX_HEIGHT];
+#ifdef G1_FREERTOS
+#define lcd_busy pending
+static int ready;
+#define FM1_LCD_SPI_CON (ready ? 0x8000u : 0u)
+#endif
 static void lcd_data(const void *pixels, uint32_t bytes)
 {
     if (pixels == lcd_small) {
@@ -61,7 +67,7 @@ static void lcd_data(const void *pixels, uint32_t bytes)
     }
     assert(!pending && !stopped && !stalled && command == 0x2c);
     assert(width && height && left + width <= H1_W && top + height <= H1_H);
-    assert(pixels == h1_transfer_band(transfers % 2));
+    assert(pixels == bands[transfers % 2]);
     assert(bytes == width * height * 2 && bytes <= sizeof retained);
     source = pixels;
     memcpy(retained, source, bytes);
@@ -238,7 +244,7 @@ int main(void)
     memset(h1_boot_scratch(), 0x5a, H1_FB_BYTES);
     frame(16, 0);
     int full = transfers;
-    assert(full == 15);
+    assert(full == H1_H / H1_PRESENT_MAX_HEIGHT);
 #ifdef G1_FREERTOS
     frozen = 1;
     h1_present_invalidate();
@@ -256,6 +262,29 @@ int main(void)
     assert(!storage_runs && completions == before && !pending && transfers == full);
     g1_pass();
     assert(storage_runs == 1);
+    h1_present_invalidate();
+    h1_frame(29);
+    transfers = 0;
+    g1_lcd_submit();
+    g1_pass();
+    assert(pending && transfers == 1);
+    const uint8_t *old = h1_panel();
+    h1_while_drawing(band_poll);  /* generic polling cannot authorize overlap */
+    h1_frame(30);
+    h1_while_drawing(0);
+    assert(!tx.full && h1_framebuffer() == old);
+    h1_frame_dedicated(30, band_poll);
+    assert(tx.full && transfers == 1 && h1_framebuffer() != old);
+    assert(!memcmp(source, retained, width * height * 2));
+    ready = 1;
+    band_poll();
+    assert(transfers == 2);
+    g1_lcd_fence();
+    assert(transfers == full);
+    for (unsigned i = 0; i < H1_W * H1_H; i++) {
+        uint16_t v = h1_panel_palette()[h1_pixel(old, i)];
+        assert(screen[i] == (uint16_t)((v << 8) | (v >> 8)));
+    }
 #endif
     for (int i = 1; i <= full; i++) {
         h1_encoder(H1_ENC_PRESET, 1);
@@ -277,6 +306,38 @@ int main(void)
         frame(2616 + 32 * i, 0);
         assert(transfers == full);
     }
+#ifdef G1_FREERTOS
+    h1_frame(3000);
+    for (int k = 0; k < 256; k++) {
+        int inject = k % 17 == 0;
+        if (inject) h1_present_invalidate();
+        transfers = 0;
+        fail_at = inject ? 2 : 0;
+        int recovery_before = recovered;
+        const uint8_t *panel = h1_framebuffer();
+        /* Compare against what was submitted, even if a bad swap or poll
+         * were to change the live panel and the DMA source together. */
+        uint8_t submitted[H1_FB_BYTES];
+        uint16_t colors[H1_PALETTE_SIZE];
+        memcpy(submitted, panel, sizeof submitted);
+        memcpy(colors, h1_palette(), sizeof colors);
+        g1_lcd_submit();
+        g1_pass();
+        if (!(k % 16)) h1_encoder(H1_ENC_PRESET, 1);
+        ready = k % 4 != 3;
+        h1_frame_dedicated(3016 + k * 19, band_poll);
+        assert(h1_framebuffer() != panel && h1_panel() == panel);
+        g1_lcd_fence();
+        assert(recovered == recovery_before + inject);
+        assert(!memcmp(submitted, panel, sizeof submitted));
+        assert(!memcmp(colors, h1_panel_palette(), sizeof colors));
+        if (inject) continue;
+        for (unsigned i = 0; i < H1_W * H1_H; i++) {
+            uint16_t v = colors[h1_pixel(submitted, i)];
+            assert(screen[i] == (uint16_t)((v << 8) | (v >> 8)));
+        }
+    }
+#endif
     puts("display: delayed DMA, window and band timeouts, full recovery passed");
     return 0;
 }

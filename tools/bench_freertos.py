@@ -15,7 +15,7 @@ KEYS = ('1900:mB07701,2100:REC,2200:REC^,2300:C4@100,2500:E4@95,2600:G4@90,'
 SPL = 'f36f2ab8cd6f3ff14e4b4453a15909ff24132fbc9d76f81e70d42e532c0a99be'
 
 
-def telemetry(elf, dump, scheduled):
+def telemetry(elf, dump, scheduled, require_loop=True):
     # PI32v2 release builds split static structs into numbered local symbols.
     # Require the matching layout rather than reporting zero for a missing field.
     tables = subprocess.check_output(['readelf', '-sW', elf], text=True)
@@ -29,12 +29,13 @@ def telemetry(elf, dump, scheduled):
             raise ValueError(f'{symbol} outside RAM dump')
         return struct.unpack_from('<I', ram, offset)[0]
 
-    names = ['pf_blocks', 'pf_audio_max', 'pf.2', 'loop_gen', 'ev_overflows', 'fm1_lcd_timeouts']
+    names = ['pf_blocks', 'pf_audio_max', 'pf.0', 'pf.2', 'cur_i', 'loop_gen', 'ev_overflows', 'fm1_lcd_timeouts']
     if scheduled:
         names.append('control.4')
     stats = {name: word(name) for name in names}
     print(stats)
-    if not stats['pf_blocks'] or not stats['loop_gen'] or stats['ev_overflows'] or stats['fm1_lcd_timeouts']:
+    if (not stats['pf_blocks'] or not stats['pf.0'] or (require_loop and not stats['loop_gen'])
+            or stats['ev_overflows'] or stats['fm1_lcd_timeouts']):
         raise ValueError('Missing workload or firmware error; inspect the RAM dump')
     if scheduled:
         # app/rtos/scheduler.c: each painted region begins with two guard words.
@@ -55,9 +56,21 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('emulator', type=Path, help='path to fm1-live v0.6.0')
     parser.add_argument('--version', default='0.2.0')
+    parser.add_argument('--forth', action='store_true',
+                        help='compare native and Forth FreeRTOS only (FM1B_CPU2=0 for single-core)')
+    parser.add_argument('--keys', default=KEYS, help='FM1_BENCH_KEYS event sequence')
+    parser.add_argument('--duration', type=int, default=6800, help='emulator duration in ms')
     args = parser.parse_args()
-    loader = (ROOT / 'app/build/loader/ota.bin').read_bytes()
-    for variant in ('bare', 'freertos', 'freertos-single'):
+    if args.duration <= 0:
+        parser.error('--duration must be positive')
+    variants = ('bare', 'freertos', 'freertos-single')
+    reference = ROOT
+    if args.forth:
+        suffix = '-single' if os.environ.get('FM1B_CPU2') == '0' else ''
+        variants = ('freertos' + suffix, 'freertos-forth' + suffix)
+        reference = ROOT / 'build' / variants[0]
+    loader = (reference / 'app/build/loader/ota.bin').read_bytes()
+    for variant in variants:
         source = ROOT if variant == 'bare' else ROOT / 'build' / variant
         image = source / 'app/build'
         package = image / f'g1-{args.version}.fwsc'
@@ -69,8 +82,8 @@ def main():
         dump = out / 'ram.bin'
         dump.unlink(missing_ok=True)
         print(variant, flush=True)
-        result = subprocess.run([args.emulator.resolve(), '--fwsc', package, '--bench', '6800'],
-                                cwd=out, env=dict(os.environ, FM1_STRICT='1', FM1_BENCH_KEYS=KEYS,
+        result = subprocess.run([args.emulator.resolve(), '--fwsc', package, '--bench', str(args.duration)],
+                                cwd=out, env=dict(os.environ, FM1_STRICT='1', FM1_BENCH_KEYS=args.keys,
                                                   FM1_DUMPRAM=dump.name, FM1_BENCH_WAV='audio.raw',
                                                   FM1_BENCH_PANEL='panel.ppm'),
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=300)
@@ -79,7 +92,8 @@ def main():
         result.check_returncode()
         if not re.search(r'^starved: 0 audio halves\b', result.stdout, re.M):
             raise ValueError(f'{variant}: missing or late audio refills')
-        telemetry(image / 'g1.elf', dump, variant != 'bare')
+        # A custom workload may play notes without recording a loop.
+        telemetry(image / 'g1.elf', dump, variant != 'bare', require_loop=args.keys == KEYS and args.duration >= 6800)
 
 
 if __name__ == '__main__':

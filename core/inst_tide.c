@@ -9,6 +9,7 @@
  */
 #include "internal.h"
 #include "dsp.h"
+#include "artpath.h"
 
 /* ---- sound ------------------------------------------------------------------------------ */
 static struct {
@@ -135,11 +136,17 @@ static f32 cloud_x(f32 mx, f32 t) { return (f32)ifloor(mx - 14.0f + 8.0f * sin_t
 #define NFAR 18
 #define NNEAR 12
 static f32 rain_lean;
-static void rain_drop(int i, f32 t, f32 cx, f32 *x, f32 *u)
+static void rain_drop(int i, f32 t, f32 cx, f32 *drop)
 {
     f32 h = fractf((f32)i * 0.618f + 0.27f);
-    *u = fractf(h * 5.0f + t * (0.8f + 0.5f * h));
-    *x = cx - 60.0f + fractf((f32)i * 0.381f + 0.5f) * 128.0f;
+    drop[1] = fractf(h * 5.0f + t * (0.8f + 0.5f * h));
+    drop[0] = cx - 60.0f + fractf((f32)i * 0.381f + 0.5f) * 128.0f;
+}
+
+/* Keep the fixed seed out of the nine-argument native call. */
+static SMALL void tide_comet(f32 x, f32 y, f32 r, f32 dx, f32 dy, f32 len, f32 curl, f32 a, f32 t)
+{
+    g_comet(x, y, r, dx, dy, len, curl, a, t, 0.61f);
 }
 
 /* part of an ellipse as a polyline: angles in turns */
@@ -237,8 +244,9 @@ static void sky(int algo, f32 a, const Vis *vis, f32 mx, f32 my, f32 H)
         if (flash > 0.0f)                        /* (the stroke lights it from inside) */
             g_glow(clampf(bolt_x, cx - 50.0f, cx + 56.0f), cy + 4.0f, 30.0f, flash * 0.8f * a);
         for (i = 0; i < NNEAR; i++) {            /* the near rain: each drop a streak with a bright head */
-            f32 x, y, u, len = 13.0f + 9.0f * fractf((f32)i * 0.731f);
-            rain_drop(i, t, cx, &x, &u);
+            f32 drop[2], x, y, u, len = 13.0f + 9.0f * fractf((f32)i * 0.731f);
+            rain_drop(i, t, cx, drop);
+            x = drop[0]; u = drop[1];
             y = base + 4.0f + u * (H - base - 4.0f);
             g_beam(x - rain_lean * (y - len - base), maxf(y - len, base), x - rain_lean * (y - base), y, 1.0f, 1.9f, 0.0f, 0.85f * a * sat(u * 6.0f), 0.0f);
         }
@@ -260,7 +268,7 @@ static void sky(int algo, f32 a, const Vis *vis, f32 mx, f32 my, f32 H)
     case 6: {                                    /* COMET: each note throws it further round */
         f32 an = 0.5f + comet_u * 0.5f, cx = 120.0f + 150.0f * cos_turns(an), cy = H + 10.0f + 118.0f * sin_turns(an);
         f32 tx = sin_turns(an), ty = -cos_turns(an);
-        g_comet(cx, cy, 5.0f + 2.0f * lev, tx, ty, 46.0f + 90.0f * glow + 50.0f * lev, 10.0f + 16.0f * glow, a, t, 0.61f);
+        tide_comet(cx, cy, 5.0f + 2.0f * lev, tx, ty, 46.0f + 90.0f * glow + 50.0f * lev, 10.0f + 16.0f * glow, a, t);
         break;
     }
     case 7:                                      /* ABYSS: a small moon far up; the rest is underwater */
@@ -269,11 +277,96 @@ static void sky(int algo, f32 a, const Vis *vis, f32 mx, f32 my, f32 H)
     }
 }
 
+/* Retain the full grid for the whirlpool and short distant waves.
+ * The row coordinate is constant, so knob motion cannot flip density. */
+static inline int wave_count(f32 u, f32 ab)
+{
+#if G1_ART_PATHS
+    if (ab <= 0.0f && u >= 0.25f) return 37;
+#else
+    (void)u; (void)ab;
+#endif
+    return NPT;
+}
+
+static inline void wave_stroke(const f32 *xy, int n, f32 w, f32 a)
+{
+#if G1_ART_PATHS
+    art_spline(xy, n, w, a);
+#else
+    g_poly(xy, n, 0, w, a);
+#endif
+}
+
+static SMALL int wave_path(f32 *xy, f32 u, f32 y0, f32 amp, f32 dir, f32 surge, f32 drift, f32 ab)
+{
+    int i, j;
+    f32 wl = 1.0f / (46.0f + 70.0f * u), heave = 5.0f * surge * u * sin_turns(sea_ph[0] * 0.5f + u * 0.2f);
+    int count = wave_count(u, ab);
+    f32 step = 258.0f / (f32)(count - 1);
+    for (j = 0; j < count; j++) {
+        f32 x = -9.0f + (f32)j * step, y;
+        y = amp * (sin_turns(x * wl + dir * sea_ph[0] + u * 1.7f) + 0.5f * sin_turns(x * wl * 1.9f - dir * sea_ph[1] + u * 0.6f));
+        if (drift > 0.01f)
+            y += amp * drift * (0.45f * sin_turns(x * wl * 2.7f + sea_ph[2] * 3.0f + u * 2.0f) + 0.3f * sin_turns(x * wl * 4.1f - sea_ph[1] * 4.0f + u));
+        for (i = 0; i < NVOICE; i++)
+            if (swell[i] > 0.01f) {
+                f32 d = (x - swx[i]) / (16.0f + 22.0f * u);
+                if (d > -2.0f && d < 2.0f) {
+                    d = 1.0f - d * d * 0.25f;
+                    y -= swell[i] * (4.0f + 13.0f * u) * d * d;
+                }
+            }
+        xy[2 * j] = x;
+        xy[2 * j + 1] = y0 + y + heave;
+    }
+    if (ab > 0.0f && y0 > hole_ey - 70.0f) { /* ABYSS: the line is bent round the hole, with a point more between two where the bend is tight */
+        f32 *wxy = g_art.tide.wxy;
+        int n = 0;
+        for (j = 0; j < count; j++) {
+            f32 nx = (xy[2 * j] - 120.0f) * (1.0f / 112.0f), ny = (xy[2 * j + 1] - hole_ey) * (1.0f / 60.0f);
+            if (j && nx * nx + ny * ny < 0.5f) {
+                wxy[2 * n] = 0.5f * (xy[2 * j] + xy[2 * j - 2]);
+                wxy[2 * n + 1] = 0.5f * (xy[2 * j + 1] + xy[2 * j - 1]);
+                whirl(&wxy[2 * n], &wxy[2 * n + 1]);
+                n++;
+            }
+            wxy[2 * n] = xy[2 * j];
+            wxy[2 * n + 1] = xy[2 * j + 1];
+            whirl(&wxy[2 * n], &wxy[2 * n + 1]);
+            n++;
+        }
+        wave_stroke(wxy, n, 1.3f + 2.0f * u, 0.3f + 0.7f * u);
+    } else
+        wave_stroke(xy, count, 1.3f + 2.0f * u, 0.3f + 0.7f * u);
+    return count;
+}
+
+static SMALL void glints(const f32 *xy, int k, f32 u, f32 dir, f32 t, f32 cx, f32 half, f32 gl, int count)
+{
+    f32 px = 0.0f, py = 0.0f, pa = 0.0f, x;
+    f32 r1 = 0.022f + 0.003f * (f32)k, r2 = 0.057f - 0.002f * (f32)k, lw2 = 2.9f + 3.3f * u;
+    for (x = cx - half; x <= cx + half + 0.5f; x += 2.5f) {
+        f32 fx = (x + 9.0f) * ((f32)(count-1) / 258.0f), d = (x - cx) / half, yy, m, ga;
+        int j0 = iclamp((int)fx, 0, count - 2);
+        yy = lerpf(xy[2 * j0 + 1], xy[2 * j0 + 3], sat(fx - (f32)j0));
+        m = sin_turns(x * r1 + t * 0.21f * dir + (f32)k * 0.37f) + sin_turns(x * r2 - t * 0.34f * dir + (f32)k * 0.61f);
+        m = smooth01(m * 0.9f + 0.25f);
+        ga = gl * (1.0f - d * d) * m;
+        if (pa > 0.04f && ga > 0.04f)
+            g_line(px, py - 0.5f, x, yy - 0.5f, lw2 * (0.55f + 0.45f * sat(0.5f * (pa + ga) * 1.5f)), sat(0.75f * (pa + ga)));
+        px = x; py = yy; pa = ga;
+    }
+}
+
+#if G1_FORTH
+#include "forth/tide.inc"
+#else
 static void tide_draw(const Vis *vis)
 {
     f32 (*bg)[2] = g_art.tide.bg;
     f32 dt = vis->dt, t = vis->t, glow = vis->k[0], drift = vis->k[2], surge = vis->k[3], mt = smooth01(vis->algo_t);
-    f32 H, mx = 152.0f, my, big, ab, want[NVOICE] = {0};
+    f32 H, mx = 152.0f, my, big, ab;
     int i, j, k;
 
     if (vis->fresh) {
@@ -305,11 +398,12 @@ static void tide_draw(const Vis *vis)
     comet_v -= comet_v * minf(1.0f, dt * 2.5f);
     comet_u = fractf(comet_u + dt * (0.012f + comet_v));
     for (i = 0; i < NVOICE; i++) {
+        f32 want = 0.0f;
         if (vis->v[i].on) {
-            want[i] = vis->v[i].env;
+            want = vis->v[i].env;
             swx[i] = key_x(vis->v[i].pitch);
         }
-        swell[i] += (want[i] - swell[i]) * minf(1.0f, dt * (want[i] > swell[i] ? 5.0f : 2.2f));
+        swell[i] += (want - swell[i]) * minf(1.0f, dt * (want > swell[i] ? 5.0f : 2.2f));
     }
     rain_lean = 0.26f + 0.1f * sin_turns(t * 0.06f) + 0.25f * surge;
     for (i = 0; i < 3; i++)
@@ -348,60 +442,15 @@ static void tide_draw(const Vis *vis)
     big = 0.35f + 0.9f * surge + 0.45f * lev;
     for (k = 0; k < NLINE; k++) {
         f32 u = (f32)k / (f32)(NLINE - 1), y0 = H + 5.0f + u * sqrtfx(u) * (236.0f - H), amp = (1.0f + 7.0f * u) * big, xy[2 * NPT];
-        f32 wl = 1.0f / (46.0f + 70.0f * u), dir = (k & 1) ? 1.0f : -1.0f, heave = 5.0f * surge * u * sin_turns(sea_ph[0] * 0.5f + u * 0.2f);
-        for (j = 0; j < NPT; j++) {
-            f32 x = -9.0f + (f32)j * 6.0f, y;
-            y = amp * (sin_turns(x * wl + dir * sea_ph[0] + u * 1.7f) + 0.5f * sin_turns(x * wl * 1.9f - dir * sea_ph[1] + u * 0.6f));
-            if (drift > 0.01f)
-                y += amp * drift * (0.45f * sin_turns(x * wl * 2.7f + sea_ph[2] * 3.0f + u * 2.0f) + 0.3f * sin_turns(x * wl * 4.1f - sea_ph[1] * 4.0f + u));
-            for (i = 0; i < NVOICE; i++)
-                if (swell[i] > 0.01f) {
-                    f32 d = (x - swx[i]) / (16.0f + 22.0f * u);
-                    if (d > -2.0f && d < 2.0f) {
-                        d = 1.0f - d * d * 0.25f;
-                        y -= swell[i] * (4.0f + 13.0f * u) * d * d;
-                    }
-                }
-            xy[2 * j] = x;
-            xy[2 * j + 1] = y0 + y + heave;
-        }
-        if (ab > 0.0f && y0 > hole_ey - 70.0f) { /* ABYSS: the line is bent round the hole, with a point more between two where the bend is tight */
-            f32 *wxy = g_art.tide.wxy;
-            int n = 0;
-            for (j = 0; j < NPT; j++) {
-                f32 nx = (xy[2 * j] - 120.0f) * (1.0f / 112.0f), ny = (xy[2 * j + 1] - hole_ey) * (1.0f / 60.0f);
-                if (j && nx * nx + ny * ny < 0.5f) {
-                    wxy[2 * n] = 0.5f * (xy[2 * j] + xy[2 * j - 2]);
-                    wxy[2 * n + 1] = 0.5f * (xy[2 * j + 1] + xy[2 * j - 1]);
-                    whirl(&wxy[2 * n], &wxy[2 * n + 1]);
-                    n++;
-                }
-                wxy[2 * n] = xy[2 * j];
-                wxy[2 * n + 1] = xy[2 * j + 1];
-                whirl(&wxy[2 * n], &wxy[2 * n + 1]);
-                n++;
-            }
-            g_poly(wxy, n, 0, 1.3f + 2.0f * u, 0.3f + 0.7f * u);
-        } else
-            g_poly(xy, NPT, 0, 1.3f + 2.0f * u, 0.3f + 0.7f * u);
+        f32 dir = (k & 1) ? 1.0f : -1.0f;
+        int count = wave_path(xy, u, y0, amp, dir, surge, drift, ab);
         /* the light on the water: under the moon the swell itself lights up. The lit stretch of
          * each wave is broken into glints by two slow ripples crossing, so the path shivers
          * instead of blinking, and it widens towards you. */
         if (vis->algo != 3 && vis->algo != 4 && vis->algo != 6 && vis->algo != 7 && my < H - 4.0f) {
             f32 half = (4.0f + 34.0f * u * (0.55f + 0.45f * u)) * (0.6f + 0.8f * glow), gl = (0.35f + 0.65f * glow) * mt;
-            f32 cx = mx + 4.0f * u * sin_turns(t * 0.13f + (f32)k * 0.29f), px = 0.0f, py = 0.0f, pa = 0.0f, x;
-            f32 r1 = 0.022f + 0.003f * (f32)k, r2 = 0.057f - 0.002f * (f32)k, lw2 = 2.9f + 3.3f * u;
-            for (x = cx - half; x <= cx + half + 0.5f; x += 2.5f) {
-                f32 fx = (x + 9.0f) * (1.0f / 6.0f), d = (x - cx) / half, yy, m, ga;
-                int j0 = iclamp((int)fx, 0, NPT - 2);
-                yy = lerpf(xy[2 * j0 + 1], xy[2 * j0 + 3], sat(fx - (f32)j0));
-                m = sin_turns(x * r1 + t * 0.21f * dir + (f32)k * 0.37f) + sin_turns(x * r2 - t * 0.34f * dir + (f32)k * 0.61f);
-                m = smooth01(m * 0.9f + 0.25f);
-                ga = gl * (1.0f - d * d) * m;
-                if (pa > 0.04f && ga > 0.04f)
-                    g_line(px, py - 0.5f, x, yy - 0.5f, lw2 * (0.55f + 0.45f * sat(0.5f * (pa + ga) * 1.5f)), sat(0.75f * (pa + ga)));
-                px = x; py = yy; pa = ga;
-            }
+            f32 cx = mx + 4.0f * u * sin_turns(t * 0.13f + (f32)k * 0.29f);
+            glints(xy, k, u, dir, t, cx, half, gl, count);
             if (k == 0)                          /* where the path meets the horizon it is one bright seam */
                 g_line(mx - 3.0f - 5.0f * glow, H + 2.0f, mx + 3.0f + 5.0f * glow, H + 2.0f, 1.4f, gl * 0.9f);
         }
@@ -410,8 +459,9 @@ static void tide_draw(const Vis *vis)
     if (vis->algo == 4 || (mt < 1.0f && vis->algo_prev == 4)) {      /* STORM: where the near rain lands, a ring on the water */
         f32 a = vis->algo == 4 ? mt : 1.0f - mt, cx = cloud_x(mx, t), base = 67.0f - 14.0f * glow;
         for (i = 0; i < NNEAR; i++) {
-            f32 x, u, d = fractf((f32)i * 0.447f + 0.2f);
-            rain_drop(i, t, cx, &x, &u);
+            f32 drop[2], x, u, d = fractf((f32)i * 0.447f + 0.2f);
+            rain_drop(i, t, cx, drop);
+            x = drop[0]; u = drop[1];
             if (u < 0.3f) {
                 f32 g = u * (1.0f / 0.3f), sx = x - rain_lean * (H - base), sy = H + 5.0f + 44.0f * d * d;
                 g_ellipse(sx, sy, (2.0f + 9.0f * g) * (0.6f + d), (0.7f + 2.2f * g) * (0.6f + d), 1.0f, a * (1.0f - g) * (0.5f + 0.4f * d));
@@ -423,17 +473,16 @@ static void tide_draw(const Vis *vis)
 
     if (ab > 0.0f) {                             /* ABYSS: the hole itself, over the sea that pours into it */
         f32 ex = 120.0f, ey = hole_ey, rx = (54.0f + 6.0f * lev) * ab, ry = rx * 0.47f, lid, xy[2 * 13], ga = (0.55f + 0.45f * glow) * ab;
-        for (k = 0; k < 3; k++)                  /* foam drawn out along the turning water */
-            for (j = 0; j < 1; j++) {
-                f32 a0 = gyre + (f32)k / 3.0f + (f32)j * 0.13f, r0 = 1.12f + 0.2f * (f32)j;
-                for (i = 0; i < 9; i++) {
-                    f32 q = (f32)i / 8.0f, an = a0 - q * 0.3f, rr = r0 + q * (0.55f + 0.2f * (f32)j);
-                    xy[2 * i] = ex + cos_turns(an) * rx * rr;
-                    xy[2 * i + 1] = ey + sin_turns(an) * ry * rr;
-                }
-                g_poly(xy, 5, 0, 2.0f - 0.6f * (f32)j, ga * (0.8f - 0.3f * (f32)j));
-                g_poly(xy + 8, 5, 0, 1.2f, ga * (0.4f - 0.15f * (f32)j));
+        for (k = 0; k < 3; k++) {                /* foam drawn out along the turning water */
+            f32 a0 = gyre + (f32)k / 3.0f;
+            for (i = 0; i < 9; i++) {
+                f32 q = (f32)i / 8.0f, an = a0 - q * 0.3f, rr = 1.12f + q * 0.55f;
+                xy[2 * i] = ex + cos_turns(an) * rx * rr;
+                xy[2 * i + 1] = ey + sin_turns(an) * ry * rr;
             }
+            g_poly(xy, 5, 0, 2.0f, ga * 0.8f);
+            g_poly(&xy[8], 5, 0, 1.2f, ga * 0.4f);
+        }
         g_mode(G_PAINT);
         g_ellipse(ex, ey, rx, ry, 0.0f, 0.0f);
         g_mode(G_MAX);
@@ -483,6 +532,7 @@ static void tide_draw(const Vis *vis)
     }
 }
 
+#endif
 const InstDef inst_tide = {
     "TIDE",
     {128, 212, 255},

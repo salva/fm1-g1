@@ -112,17 +112,18 @@ static void haunt_render(Voice *v, const Blk *b, f32 *out, int n)
 
     for (i = 0; i < n; i++) {
         f32 x, nz = noise_s(&v->u[0]), lo, bp;
+        const f32 harmonic = tsin(p2);           /* same phase for bell, shadow and upper voice */
         switch (algo) {
         default: x = tsin(p0) + 0.8f * tsin(p1); break;
         case 2: fbk = tsin(p0 + 0.19f * fbk); x = 1.3f * fbk + 0.4f * tsin(p1); break;
         case 5:                                  /* (s[10], s[11]: two more of the bell's partials) */
             v->s[10] += d0 * 5.4f; if (v->s[10] >= 1.0f) v->s[10] -= (f32)(int)v->s[10];
             v->s[11] += d0 * 1.19f; if (v->s[11] >= 1.0f) v->s[11] -= 1.0f;
-            x = tsin(p0) + 0.8f * tsin(p1) + bell * (bl2 * tsin(p2) + bl5 * tsin(v->s[10]) + 0.7f * tsin(v->s[11]));
+            x = tsin(p0) + 0.8f * tsin(p1) + bell * (bl2 * harmonic + bl5 * tsin(v->s[10]) + 0.7f * tsin(v->s[11]));
             break;
         case 6: x = 1.4f * tsin(p0 + 0.2f * swell * tsin(p1 * 2.0f)) + 0.8f * tsin(p1); break;
         }
-        x = x * tone * 0.5f + shadow * 0.5f * tsin(p2) * (algo == 5 ? 0.0f : 1.0f) + up * tsin(p2);
+        x = x * tone * 0.5f + shadow * 0.5f * harmonic * (algo == 5 ? 0.0f : 1.0f) + up * harmonic;
         if (algo == 4) {
             f32 src = pulse_bl(p0, d0, 0.3f) + 0.6f * pulse_bl(p1, d1, 0.3f) + shadow * pulse_bl(p2, d2, 0.3f) + H.fog * 0.5f * nz, a1, a2;
             SVF_TICK(fw, &v->s[0], src, lo, a1);
@@ -170,9 +171,11 @@ static f32 key_x(f32 pitch) { return 22.0f + clampf((pitch - 41.0f) / 50.0f, 0.0
  * that eight apparitions cost the frame about what three do. lines is how much of the folds and
  * the hood's rim is drawn over the cloth (0: cloth alone, for what stands behind). cloth 0: no
  * cloth, only its outline. */
-static void shroud(f32 x, f32 top, f32 len, f32 hw, f32 a, f32 t, f32 sway, f32 shiver, uint32_t id, int dir, int style, f32 bend, f32 bx, f32 by, f32 fine, f32 lines, int cloth)
+static SMALL void shroud(f32 x, f32 top, f32 len, f32 hw, f32 a, f32 t, f32 sway, f32 shiver, uint32_t id, int dir, int style, f32 bend, f32 bx, f32 by, f32 fine, f32 lines, int cloth)
 {
-    int k, j, step;
+    static const uint8_t FOLD[4] = {0, NTH - 1, 3, 7};
+    int i, k, j, step, paths;
+    f32 hood[2 * 7];
     uint32_t js = jitter_seed + id * 7919u;
     f32 (*P)[NSEG + 1][2] = g_art.haunt.path;
     if (a <= 0.01f || len < 2.0f)
@@ -190,7 +193,10 @@ static void shroud(f32 x, f32 top, f32 len, f32 hw, f32 a, f32 t, f32 sway, f32 
         }
         return;
     }
-    for (k = 0; k < NTH; k++) {                  /* where every thread runs: the veil is hung on them */
+    /* Cloth needs only the two edges. Compute the inner paths only for visible folds. */
+    paths = lines > 0.0f && cloth && fine > 0.3f ? 4 : 2;
+    for (i = 0; i < paths; i++) {
+        k = FOLD[i];
         f32 u = (f32)k / (f32)(NTH - 1) * 2.0f - 1.0f, au = absf(u);
         f32 hx = x + u * hw, hy = top + (f32)dir * hw * 1.25f * (1.0f - sqrtfx(1.0f - u * u * 0.97f));
         f32 lk = len * (0.6f + 0.4f * hsh(id * 131u + (uint32_t)k)), ph = hsh(id * 17u + (uint32_t)k + 50u);
@@ -230,18 +236,16 @@ static void shroud(f32 x, f32 top, f32 len, f32 hw, f32 a, f32 t, f32 sway, f32 
         g_fillv(q, 4, 0.5f * (q[1] + q[3]), a0, 0.5f * (P[NTH - 1][j1][1] + P[0][j1][1]), a1);
     }
     if (cloth) {                                 /* the top of the hood, over the first piece */
-        f32 q[2 * 7];
         for (k = 0; k < 7; k++) {
             f32 u = ((f32)k / 6.0f) * 2.0f - 1.0f;
-            q[2 * k] = x + u * hw;
-            q[2 * k + 1] = top + (f32)dir * hw * 1.25f * (1.0f - sqrtfx(1.0f - u * u * 0.97f));
+            hood[2 * k] = x + u * hw;
+            hood[2 * k + 1] = top + (f32)dir * hw * 1.25f * (1.0f - sqrtfx(1.0f - u * u * 0.97f));
         }
-        g_fill(q, 7, a * 0.4f);
+        g_fill(hood, 7, a * 0.4f);
     }
     if (lines > 0.0f) {
-        static const uint8_t FOLD[4] = {0, NTH - 1, 3, 7};
-        int i, js2 = cloth ? 1 : 2;              /* (an outline alone is drawn in longer strokes) */
-        for (i = 0; i < (cloth && fine > 0.3f ? 4 : 2); i++) {       /* its two edges, and two folds that a crowd goes without */
+        int js2 = cloth ? 1 : 2;                 /* (an outline alone is drawn in longer strokes) */
+        for (i = 0; i < paths; i++) {
             f32 ak = a * lines * (i < 2 ? 1.0f : 0.85f * fine);
             k = FOLD[i];
             for (j = js2; j <= NSEG + js2 - 1; j += js2) {
@@ -251,15 +255,8 @@ static void shroud(f32 x, f32 top, f32 len, f32 hw, f32 a, f32 t, f32 sway, f32 
                     g_line(P[k][ja][0], P[k][ja][1], P[k][jb][0], P[k][jb][1], 1.3f, al);
             }
         }
-        if (cloth) {                             /* the rim of the hood */
-            f32 q[2 * 7];
-            for (k = 0; k < 7; k++) {
-                f32 u = ((f32)k / 6.0f) * 2.0f - 1.0f;
-                q[2 * k] = x + u * hw;
-                q[2 * k + 1] = top + (f32)dir * hw * 1.25f * (1.0f - sqrtfx(1.0f - u * u * 0.97f));
-            }
-            g_poly(q, 7, 0, 1.4f, a * lines);
-        }
+        if (cloth)                               /* reuse the top of the hood for its rim */
+            g_poly(hood, 7, 0, 1.4f, a * lines);
     }
     if (cloth) {
         g_mode(G_PAINT);                         /* and under the hood, nothing */
@@ -386,6 +383,9 @@ static APART void eyes_run(const Vis *vis)
     }
 }
 
+#if G1_FORTH
+#include "forth/haunt.inc"
+#else
 static SMALL void haunt_draw(const Vis *vis)
 {
     Ghost *gh = g_art.haunt.gh;
@@ -449,10 +449,7 @@ static SMALL void haunt_draw(const Vis *vis)
     case 1:                                      /* CRYPT: arches */
         for (i = 0; i < 3; i++) {
             f32 cx = 44.0f + (f32)i * 76.0f, w = 30.0f, a = (0.22f + 0.1f * sin_turns(t * 0.07f + (f32)i * 0.3f)) * dim;
-            g_line(cx - w, water, cx - w, 96.0f, 1.3f, a);
-            g_line(cx + w, water, cx + w, 96.0f, 1.3f, a);
-            g_arc(cx + w * 0.62f, 96.0f, w * 1.62f, 0.5f, 0.672f, 1.3f, a);
-            g_arc(cx - w * 0.62f, 96.0f, w * 1.62f, -0.172f, 0.0f, 1.3f, a);
+            lancet(cx, water, 96.0f, w, 1.3f, a);
         }
         break;
     case 2:                                      /* WRAITH: a thin moon */
@@ -641,6 +638,7 @@ static SMALL void haunt_draw(const Vis *vis)
     g_ring(wisp_x, wisp_y, 5.0f + 2.0f * sin_turns(t * 0.8f), 1.0f, 0.16f * dim);
 }
 
+#endif
 const InstDef inst_haunt = {
     "HAUNT",
     {150, 255, 214},

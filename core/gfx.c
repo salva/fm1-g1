@@ -53,10 +53,30 @@ static inline void set_level(f32 a)
     glevel = a <= 0.0f ? 0 : (a >= 1.0f ? 255 : (int)(a * 255.0f + 0.5f));
 }
 
+/* Raw system colours 2 and 3 have zero intensity; white stays at 255.
+ * The table avoids a branch and rescaling for every covered pixel. */
+static const uint8_t intensity[16] = {
+    0, 255, 0, 0, 21, 43, 64, 85, 106, 128, 149, 170, 191, 213, 234, 255
+};
+
+/* Exact inverse on the byte domain. Keep the table in flash, not the
+ * audio or frame pools. Only ADD can exceed the last entry. */
+#define SHADE(v) ((v) < 11 ? 0 : 3 + ((v) * 12 + 127) / 255)
+#define FOUR(v) SHADE(v), SHADE((v)+1), SHADE((v)+2), SHADE((v)+3)
+#define ROW(v) FOUR(v), FOUR((v)+4), FOUR((v)+8), FOUR((v)+12)
+static const uint8_t shade_index[256] = {
+    ROW(0), ROW(16), ROW(32), ROW(48), ROW(64), ROW(80), ROW(96), ROW(112),
+    ROW(128), ROW(144), ROW(160), ROW(176), ROW(192), ROW(208), ROW(224), ROW(240)
+};
+#undef ROW
+#undef FOUR
+#undef SHADE
+
 /* Blend in intensity space, quantizing only the result. pos is a clipped pixel offset. */
 static inline void ink(uint8_t *fb, int pos, int cov, int mode, int lev)
 {
-    int old = g_expand(h1_pixel(fb, pos)), v;
+    int pair = fb[pos >> 1], shift = (pos & 1) << 2;
+    int index = (pair >> shift) & 15, old = intensity[index], v;
     if (cov > 256)
         cov = 256;
     if (mode == G_PAINT) {
@@ -64,11 +84,11 @@ static inline void ink(uint8_t *fb, int pos, int cov, int mode, int lev)
     } else {
         v = (cov * lev) >> 8;
         if (mode == G_ADD)
-            v += old;
-        if (v <= old || old == 255)
+            v = imin(255, v + old);
+        if (v <= old)
             return;
     }
-    g_store_index(fb, pos, g_quant(v));
+    fb[pos >> 1] = (uint8_t)(pair ^ ((index ^ shade_index[v]) << shift));
 }
 
 static inline void put(int x, int y, int cov)
@@ -79,29 +99,95 @@ static inline void put(int x, int y, int cov)
 
 static inline int cov_of(f32 c) { return c <= 0.0f ? 0 : (c >= 1.0f ? 256 : (int)(c * 256.0f)); }
 
-/* Fully covered, clipped pixels [p,end). A solid PAINT span needs no
- * destination reads except for the two possible unpaired endpoints. */
-static void solid_span(int p, int end)
+/* Fully covered, clipped pixels [p,end). Eight pixels per aligned word.
+ * On black, MAX and ADD give exactly the same result as PAINT. */
+static void solid_span(int p, int end, int lev)
 {
     uint8_t *fb = g_fb;
-    if (gm == G_PAINT) {
-        int idx = g_quant(glevel);
-        if ((p & 1) && p < end)
-            g_store_index(fb, p++, idx);
+    int mode = gm, idx = shade_index[lev];
+    uint32_t fill = (uint32_t)idx * 0x11111111u;
+    if (mode != G_PAINT && !lev)
+        return;
+    if ((p & 1) && p < end)
+        ink(fb, p++, 256, mode, lev);
+    if (mode == G_PAINT) {
+        for (; (p & 7) && p + 1 < end; p += 2)
+            fb[p >> 1] = (uint8_t)fill;
+        for (; p + 8 <= end; p += 8)
+            g_fb_w[p >> 3] = fill;
         for (; p + 1 < end; p += 2)
-            fb[p / 2] = (uint8_t)(idx * 17);
-        if (p < end)
-            g_store_index(fb, p, idx);
+            fb[p >> 1] = (uint8_t)fill;
     } else {
-        for (; p < end; p++)
-            ink(fb, p, 256, gm, glevel);
+        while (p + 1 < end) {
+            if (!(p & 7) && p + 8 <= end && !g_fb_w[p >> 3]) {
+                g_fb_w[p >> 3] = fill;
+                p += 8;
+                continue;
+            }
+            int pair = fb[p >> 1];
+            if (!pair)
+                fb[p >> 1] = (uint8_t)fill;
+            else if (mode == G_MAX && idx) {
+                /* Ink indices are ordered above black and the two UI
+                 * colours. White (1) is brighter than every ink. */
+                int lo = pair & 15, hi = pair >> 4;
+                if (lo != 1 && lo < idx) lo = idx;
+                if (hi != 1 && hi < idx) hi = idx;
+                fb[p >> 1] = (uint8_t)(lo | (hi << 4));
+            } else {
+                ink(fb, p, 256, mode, lev);
+                ink(fb, p + 1, 256, mode, lev);
+            }
+            p += 2;
+        }
+    }
+    if (p < end)
+        ink(fb, p, 256, mode, lev);
+}
+
+/* Coverage is constant along this clipped row or column. MAX and ADD
+ * scale the source only. Partial PAINT also weights the destination. */
+static void axis_run(int p, int count, int stride, int cov)
+{
+    uint8_t *fb = g_fb;
+    int lev = glevel, mode = gm;
+    if (count <= 0 || cov <= 0)
+        return;
+    if (cov < 256) {
+        if (mode == G_PAINT) {
+            for (; count; count--, p += stride)
+                ink(fb, p, cov, mode, lev);
+            return;
+        }
+        lev = (lev * cov) >> 8;
+    }
+    if (stride == 1) {
+        solid_span(p, p + count, lev);
+        return;
+    }
+    /* Each row starts on the same nibble. Preserve its neighbour. */
+    int shift = (p & 1) << 2, mask = 15 << shift;
+    int value = shade_index[lev] << shift;
+    if (mode != G_PAINT && !lev)
+        return;
+    for (int i = p >> 1; count; count--, i += FB_W / 2) {
+        int pair = fb[i];
+        if (mode != G_PAINT) {
+            int old = intensity[(pair & mask) >> shift];
+            if (mode == G_ADD) {
+                if (old == 255) continue;
+                value = shade_index[imin(255, old + lev)] << shift;
+            } else if (old >= lev)
+                continue;
+        }
+        fb[i] = (uint8_t)((pair & ~mask) | value);
     }
 }
 
 /* a horizontal run from xa to xb (edges, in pixel units), rows weighted by cy (0..256) */
 static void hspan(int y, f32 xa, f32 xb, int cy)
 {
-    int x0, x1, x;
+    int x0, x1;
     if ((unsigned)y >= FB_H || xb <= xa || cy <= 0)
         return;
     if (xa < -0.5f) xa = -0.5f;
@@ -115,11 +201,7 @@ static void hspan(int y, f32 xa, f32 xb, int cy)
         return;
     }
     put(x0, y, (cov_of((f32)x0 + 0.5f - xa) * cy) >> 8);
-    if (cy == 256)
-        solid_span(y * FB_W + x0 + 1, y * FB_W + x1);
-    else
-        for (x = x0 + 1; x < x1; x++)
-            put(x, y, cy);
+    axis_run(y * FB_W + x0 + 1, x1 - x0 - 1, 1, cy);
     put(x1, y, (cov_of(xb - ((f32)x1 - 0.5f)) * cy) >> 8);
 }
 
@@ -173,9 +255,15 @@ void g_disc(f32 cx, f32 cy, f32 r, f32 a)
         xb = imin(FB_W - 1, ifloor(cx + hw) + 1);
         for (x = xa; x <= xb; x++) {
             f32 dx = (f32)x - cx, d2 = dx * dx + dy2;
-            if (d2 <= ri2)
-                put(x, y, 256);
-            else if (d2 < ro2)
+            if (d2 <= ri2) {
+                /* The fully covered pixels form one interval. Find the
+                 * far end with the same FP32 test, even on clipped rows. */
+                int last = xb;
+                while (last > x && ((f32)last - cx) * ((f32)last - cx) + dy2 > ri2)
+                    last--;
+                solid_span(y * FB_W + x, y * FB_W + last + 1, glevel);
+                x = last;
+            } else if (d2 < ro2)
                 put(x, y, cov_of(ro - sqrtfx(d2)));
         }
     }
@@ -215,13 +303,17 @@ void g_ring(f32 cx, f32 cy, f32 r, f32 w, f32 a)
             xb = xd;
             xc = xd + 1;
         }
-        for (x = xa; x <= xb; x++) {
-            f32 dx = (f32)x - cx, d = sqrtfx(dx * dx + dy2);
-            put(x, y, cov_of(h - absf(d - r)));
-        }
-        for (x = xc; x <= xd; x++) {
-            f32 dx = (f32)x - cx, d = sqrtfx(dx * dx + dy2);
-            put(x, y, cov_of(h - absf(d - r)));
+        /* Both runs are already clipped. Share the distance and blend
+         * loop even when one arc lies entirely outside the viewport. */
+        for (int arc = 0; arc < 2; arc++) {
+            for (x = xa; x <= xb; x++) {
+                f32 dx = (f32)x - cx, d = sqrtfx(dx * dx + dy2);
+                int c = cov_of(h - absf(d - r));
+                if (c)
+                    ink(g_fb, y * FB_W + x, c, gm, glevel);
+            }
+            xa = xc;
+            xb = xd;
         }
     }
 }
@@ -254,7 +346,11 @@ void g_ellipse(f32 cx, f32 cy, f32 rx, f32 ry, f32 w, f32 a)
             f32 dx = (f32)x - cx;
             f32 f2 = dx * dx * irx2 + dy * dy * iry2, f, g2, d;
             if (w <= 0.0f && f2 < 0.5f) {      /* well inside a filled one */
-                put(x, y, 256);
+                int last = x1;
+                while (last > x && ((f32)last - cx) * ((f32)last - cx) * irx2 + dy * dy * iry2 >= 0.5f)
+                    last--;
+                solid_span(y * FB_W + x, y * FB_W + last + 1, glevel);
+                x = last;
                 continue;
             }
             if (f2 < 1e-6f)
@@ -319,10 +415,21 @@ static void line_scan(f32 m0, f32 n0, f32 m1, f32 n1, f32 um, f32 un, f32 len, f
             int32_t s = S - (na - nr) * UM20, t = T + (na - nr) * UN16, tb = t + (nb - na) * UN16;
             int p = m * mstride + na * nstride;
             if ((uint32_t)t <= (uint32_t)LEN && (uint32_t)tb <= (uint32_t)LEN) {
-                for (n = na; n <= nb; n++, p += nstride, s -= UM20) {   /* all of it beside the line */
-                    int c = (R20 - (s < 0 ? -s : s)) >> 12;
-                    if (c > 0)
-                        ink(fb, p, c, mode, lev);
+                /* With no minor-axis motion S and nr stay fixed. Batch
+                 * only points whose original fixed-point T is on the
+                 * segment; leave both round caps to the normal path. */
+                if (n0 == n1) {
+                    int extra = imin(mb - m, (LEN - t) / UM16);
+                    for (n = na; n <= nb; n++, p += nstride, s -= UM20)
+                        axis_run(p, extra + 1, mstride, (R20 - (s < 0 ? -s : s)) >> 12);
+                    m += extra;
+                    T += extra * UM16;
+                } else {
+                    for (n = na; n <= nb; n++, p += nstride, s -= UM20) {
+                        int c = (R20 - (s < 0 ? -s : s)) >> 12;
+                        if (c > 0)
+                            ink(fb, p, c, mode, lev);
+                    }
                 }
             } else {
                 for (n = na; n <= nb; n++, p += nstride, s -= UM20, t += UN16) {
@@ -665,7 +772,7 @@ static void fill_poly(const f32 *xy, int n, f32 a, f32 ya, f32 b, f32 yb)
         for (x = a0; x <= a1; x++) {
             f32 d = 1e9f;
             if (x >= i0 && x <= i1) {            /* the inside of the row in one run */
-                solid_span(y * FB_W + x, y * FB_W + i1 + 1);
+                solid_span(y * FB_W + x, y * FB_W + i1 + 1, glevel);
                 x = i1;
                 continue;
             }
@@ -691,11 +798,11 @@ static const uint8_t BAYER[16] = {0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7,
 /* one pixel of soft ink, v = 0..65535. MAX and ADD as for lines; PAINT darkens what is there. */
 static inline void put_soft(uint8_t *fb, int x, int y, int v)
 {
-    int pos = y * FB_W + x, old, step, bias;
+    static const uint8_t steps[16] = {0, 12, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12};
+    int pos = y * FB_W + x, step, bias;
     if (v <= 0)
         return;
-    old = h1_pixel(fb, pos);
-    step = old == 1 ? 12 : imax(0, old - 3);
+    step = steps[h1_pixel(fb, pos)];
     bias = (BAYER[(y & 3) * 4 + (x & 3)] << 12) + 2048;
     if (gm == G_PAINT) {
         step = (step * (65536 - v) + bias) >> 16;
@@ -766,6 +873,22 @@ void g_beam(f32 x0, f32 y0, f32 x1, f32 y1, f32 w0, f32 w1, f32 a0, f32 a1, f32 
         }
         al = ((f32)xa - x0) * ux + ry * uy;      /* along the axis, and across it */
         pe = ((f32)xa - x0) * uy - ry * ux;
+        /* Fog and reflections have constant coverage across each row,
+         * except at the caps. Keep the same axis steps and Bayer phase. */
+        if (dy == 0.0f && h0 == h1 && a0 == a1) {
+            f32 edge = maxf(1.0f, 1.0f + soft * (h0 - 1.0f));
+            f32 coverage = sat((h0 - absf(pe)) / edge + bias);
+            if (coverage <= 0.0f) continue;
+            int value = (int)(coverage * a0 * 65535.0f);
+            for (x = xa; x <= xb; x++, al += ux) {
+                if (al <= -0.5f || al >= len + 0.5f) continue;
+                int v = value;
+                if (al < 0.5f) v = (int)(coverage * (al + 0.5f) * a0 * 65535.0f);
+                else if (al > len - 0.5f) v = (int)(coverage * (len + 0.5f - al) * a0 * 65535.0f);
+                put_soft(fb, x, y, v);
+            }
+            continue;
+        }
         for (x = xa; x <= xb; x++, al += ux, pe += uy) {
             f32 t, hw, e, c, d = pe < 0.0f ? -pe : pe;
             if (al <= -0.5f || al >= len + 0.5f)
@@ -810,7 +933,7 @@ void g_comet(f32 x, f32 y, f32 r, f32 dx, f32 dy, f32 len, f32 curl, f32 a, f32 
 
 void g_vspan(int x, f32 y0, f32 y1, f32 a)
 {
-    int ya, yb, y;
+    int ya, yb;
     if (!(x & 15))
         G_POLL();                                /* (a picture made of columns: now and then) */
     x += (int)gox;
@@ -830,8 +953,7 @@ void g_vspan(int x, f32 y0, f32 y1, f32 a)
         return;
     }
     put(x, ya, cov_of((f32)ya + 0.5f - y0));
-    for (y = ya + 1; y < yb; y++)
-        put(x, y, 256);
+    axis_run(ya * FB_W + x + FB_W, yb - ya - 1, FB_W, 256);
     put(x, yb, cov_of(y1 - ((f32)yb - 0.5f)));
 }
 

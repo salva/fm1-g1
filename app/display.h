@@ -1,4 +1,7 @@
 #ifndef PLAT_HOST
+#ifdef G1_FREERTOS
+#include "hw/panel.h"
+#endif
 /* lcd_blit continues through a failed window command. Check each phase
  * separately so a timeout never starts another DMA on a stalled SPI. */
 static int panel_axis(uint8_t cmd, unsigned start, unsigned length, uint32_t timeouts)
@@ -19,16 +22,79 @@ static int panel_axis(uint8_t cmd, unsigned start, unsigned length, uint32_t tim
 static int g1_lcd_pending(void);
 #endif
 
-/* Render first, compare and swap, then borrow the discarded frame for DMA.
- * The controller reads the last band asynchronously, even after lcd_blit
- * returns. Only the OTHER band can be filled during that time. */
+/* Never borrow the draw surface. Only the band opposite the live DMA
+ * can be filled; full keeps it staged across polls until SPI is ready. */
+static uint16_t bands[2][H1_W * H1_PRESENT_MAX_HEIGHT] __attribute__((aligned(4)));
+static struct {
+    uint16_t be[H1_PALETTE_SIZE];
+    const uint8_t *pixels;
+    unsigned next, full, active;
+    int x, y, w, h;
+    uint32_t timeouts;
+} tx;
+
+/* Either the LCD task or a non-yielding draw poll runs this step. */
+static int band_step(int block)
+{
+    uint16_t *band = bands[tx.next];
+    int x, y, w, h, i, j;
+#ifndef PLAT_HOST
+    uint32_t timeouts = tx.timeouts;
+    if (fm1_lcd_timeouts != timeouts) return 0;
+#endif
+    if (!tx.full) {
+        uint16_t *dst = band;
+        if (!h1_present_next(&tx.x, &tx.y, &tx.w, &tx.h))
+            return 0;
+        for (j = 0; j < tx.h; j++) {
+            const uint8_t *src = tx.pixels + (tx.y + j) * H1_FB_STRIDE + tx.x / 2;
+            for (i = 0; i < tx.w / 2; i++) {
+                unsigned pair = src[i];
+                *dst++ = tx.be[pair & 15u];
+                *dst++ = tx.be[pair >> 4];
+            }
+        }
+        tx.full = 1;
+    }
+#if defined(G1_FREERTOS) && !defined(PLAT_HOST)
+    if (!block && lcd_busy && !hw_panel_done())
+        return 0;
+#else
+    (void)block;
+#endif
+    x = tx.x; y = tx.y; w = tx.w; h = tx.h;
+    lcd_sync();
+#ifndef PLAT_HOST
+    if (fm1_lcd_timeouts != timeouts) return 0;
+    if (!panel_axis(0x2a, x, w, timeouts) || !panel_axis(0x2b, y, h, timeouts))
+        return 0;
+    lcd_cmd(0x2c);
+    if (fm1_lcd_timeouts != timeouts) return 0;
+    lcd_data(band, (uint32_t)(w * h * 2));
+#if FM1B_MIRROR
+    if (mirror_on)
+        mirror_blit(x, y, w, h, band);
+#endif
+#else
+    lcd_blit(x, y, w, h, band);
+#endif
+    tx.next ^= 1u;
+    tx.full = 0;
+    return 1;
+}
+
+#ifdef G1_FREERTOS
+static void band_poll(void)
+{
+    if (tx.active && (tx.full || h1_present_left()))
+        band_step(0);
+}
+#endif
+
 static void present_picture(void)
 {
-    uint16_t be[H1_PALETTE_SIZE];
     const uint16_t *pal;
-    const uint8_t *pixels;
-    unsigned next = 0;
-    int x, y, w, h, i, j;
+    int i;
 #ifdef G1_FREERTOS
     unsigned budget = 1;
     uint32_t last = 0;
@@ -38,39 +104,15 @@ static void present_picture(void)
 #endif
     h1_present_begin();
     pal = h1_panel_palette();
-    pixels = h1_panel();
-    for (i = 0; i < H1_PALETTE_SIZE; i++)
-        be[i] = (uint16_t)((pal[i] >> 8) | (pal[i] << 8));
-    while (h1_present_next(&x, &y, &w, &h)) {
-        uint16_t *band = h1_transfer_band(next), *dst = band;
-        for (j = 0; j < h; j++) {
-            const uint8_t *src = pixels + (y + j) * H1_FB_STRIDE + x / 2;
-            for (i = 0; i < w / 2; i++) {
-                unsigned pair = src[i];
-                *dst++ = be[pair & 15u];
-                *dst++ = be[pair >> 4];
-            }
-        }
-        /* Finish the prior DMA after conversion but before changing the
-         * window. The platform busy flag alone cannot distinguish timeout. */
-        lcd_sync();
+    tx.pixels = h1_panel();
+    tx.full = tx.next = 0;
 #ifndef PLAT_HOST
-        if (fm1_lcd_timeouts != timeouts)
-            break;
-        if (!panel_axis(0x2a, x, w, timeouts) || !panel_axis(0x2b, y, h, timeouts))
-            break;
-        lcd_cmd(0x2c);
-        if (fm1_lcd_timeouts != timeouts)
-            break;
-        lcd_data(band, (uint32_t)(w * h * 2));
-#if FM1B_MIRROR
-        if (mirror_on)
-            mirror_blit(x, y, w, h, band);
+    tx.timeouts = timeouts;
 #endif
-#else
-        lcd_blit((uint32_t)x, (uint32_t)y, (uint32_t)w, (uint32_t)h, band);
-#endif
-        next ^= 1u;
+    for (i = 0; i < H1_PALETTE_SIZE; i++)
+        tx.be[i] = (uint16_t)((pal[i] >> 8) | (pal[i] << 8));
+    tx.active = 1;
+    while (band_step(1)) {
 #ifdef G1_FREERTOS
         /* Let Control use the first DMA immediately, then at least once
          * per four bands even with a frozen clock. Backup is synchronous. */
@@ -84,7 +126,8 @@ static void present_picture(void)
         }
 #endif
     }
-    lcd_sync();  /* release the final DMA source before the next g_clear */
+    tx.active = tx.full = 0;
+    lcd_sync();
 #ifndef PLAT_HOST
     if (fm1_lcd_timeouts != timeouts) {
         /* lcd_sync clears busy even on timeout. Stop SPI before reusing

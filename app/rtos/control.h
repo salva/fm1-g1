@@ -44,7 +44,7 @@ static void control_feedback(void)
 static void control_submit(uint32_t before, uint32_t after)
 {
     control.draw_us = US(after - before);
-    control.submitted = after;
+    control.submitted = plat_ticks24();
     g1_lcd_submit();
 #ifdef PLAT_HOST
     /* The simulator can inspect the complete panel or power-cycle immediately

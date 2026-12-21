@@ -28,6 +28,61 @@ static void check_bed(void)
     }
 }
 
+/* Compare unaligned fills against the original scalar blend, including
+ * white, UI colours, empty words, saturation and sub-step ink levels. */
+static void check_spans(void)
+{
+    for (int lev = 0; lev <= 255; lev++) {
+        int step = (lev * 12 + 127) / 255;
+        assert(g_quant(lev) == (step ? step + 3 : 0));
+        for (int mode = G_MAX; mode <= G_PAINT; mode++) {
+            g_mode(mode);
+            for (int start = 0; start < 8; start++) {
+                int end = FB_W - ((start + lev) & 7);
+                for (int x = 0; x < FB_W; x++)
+                    g_set_index(x, 239, x < 64 ? 0 : (x + lev) & 15);
+                g_rect(start, 239, end - start, 1, (f32)lev / 255);
+                for (int x = 0; x < FB_W; x++) {
+                    int idx = x < 64 ? 0 : (x + lev) & 15;
+                    int old = g_expand(idx), v = mode == G_ADD ? lev + old : lev;
+                    if (x >= start && x < end && (mode == G_PAINT || (v > old && old < 255)))
+                        idx = g_quant(v);
+                    assert(g_index(x, 239) == idx);
+                }
+            }
+        }
+    }
+}
+
+/* The horizontal word writer and vertical nibble writer must agree,
+ * including partial coverage over white and the two UI colours. */
+static void check_axes(void)
+{
+    uint8_t rows[8][FB_W];
+    for (int mode = G_MAX; mode <= G_PAINT; mode++) {
+        g_mode(mode);
+        for (int k = 0; k < 16; k++) {
+            f32 n = 3 + k / 16.0f, a = k / 15.0f;
+            f32 left = k & 1 ? -5.25f : 7.375f, right = k & 2 ? 243.0f : 228.75f;
+            for (int y = 0; y < 8; y++)
+                for (int x = 0; x < FB_W; x++)
+                    g_set_index(x, y, (x + y) & 15);
+            g_line(left, n, right, n, 3.25f, a);
+            for (int y = 0; y < 8; y++)
+                for (int x = 0; x < FB_W; x++) {
+                    rows[y][x] = g_index(x, y);
+                }
+            for (int y = 0; y < 8; y++)
+                for (int x = 0; x < FB_W; x++)
+                    g_set_index(y, x, (x + y) & 15);
+            g_line(n, right, n, left, 3.25f, a);
+            for (int y = 0; y < 8; y++)
+                for (int x = 0; x < FB_W; x++)
+                    assert(rows[y][x] == g_index(y, x));
+        }
+    }
+}
+
 static void check_soft(void)
 {
     /* A 3/8 beam dithers between steps 4 and 5 over steps 4 and 9.
@@ -79,6 +134,8 @@ int main(void)
         g_fade(255);
     for (i = 0; i < FB_W; i++)
         assert(g_index(i, 239) == 0);
+    check_spans();
+    check_axes();
     check_bed();
     check_soft();
     return 0;

@@ -83,23 +83,17 @@ static void bench(const char *name, size_t bytes, f32 (*fn)(f32))
 int main(int argc, char **argv)
 {
     dsp_init();
-    assert(sizeof sin_tab == 1026);
+    assert(sizeof sin_tab == 2052);
     for (int i = 0; i <= SIN_N; i++)
         full[i] = sin_turns((f32)i / SIN_N);
-    assert(tsin(0) == 0 && tsin(0.25f) == 1 && tsin(0.5f) == 0 && tsin(0.75f) == -1);
     for (int i = 1; i <= SIN_QUARTER; i++)
         assert(sin_tab[i] >= sin_tab[i - 1]);
-    f32 peak = 0;
     for (int i = -1048576; i <= 1048576; i++) {
         f32 t = (f32)i / 524288;
-        f32 y = tsin(t);
-        assert(y >= -1 && y <= 1);
-        peak = maxf(peak, absf(y - reference(t)));
+        assert(bits(tsin(t)) == bits(reference(t)));
     }
-    /* Half a quantization step plus FP32 interpolation rounding. */
-    assert(peak <= 0.5f / 65535.0f + 2.0e-7f);
     assert(bits(tsin(-0x1p-30f)) == bits(reference(-0x1p-30f)));
-    printf("sine: UINT16 quarter wave, max deviation across four turns %.9g\n", (double)peak);
+    puts("sine: FP32 quarter wave matches full table bit for bit across four turns");
     if (argc != 2 || strcmp(argv[1], "--bench")) return 0;
     for (int b = 0; b <= BLOCKS; b++) anchor[b] = full[b * K];
     f32 error = 0;

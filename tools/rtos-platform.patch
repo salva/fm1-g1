@@ -28,7 +28,7 @@ diff --git a/device/main_fm1.c b/device/main_fm1.c
              enter_uboot("UBOOT (USB)");
 -        if (fm1_ms - last_frame >= 16u) {           /* ~60 frames/s at most; input in between */
 +        }
-+        if (fm1_ms - last_frame >= 16u && !g1_lcd_pending()) {
++        if (fm1_ms - last_frame >= 16u) {
              last_frame = fm1_ms;
              fm1b_dbg.ui_frames++;
              fm1b_dbg.stage = 5;

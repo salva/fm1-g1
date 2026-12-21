@@ -63,3 +63,5 @@ primero en simulación. No validado aún en un FM‑1 físico. Las imágenes
 [Comparación con FM1 Open: arquitectura, RTOS y plan de trabajo](docs/FM1-OPEN-COMPARISON.md)
 
 [Experimento FreeRTOS 10.6.2: compilación, arquitectura y pruebas](docs/FREERTOS.md)
+
+[Art Forth: tamaño, fidelidad y cadencia de los 16 instrumentos](docs/ART_FORTH.md)

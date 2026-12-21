@@ -11,6 +11,10 @@
  *   K4 AGE     out of tune, breathy, dull                the page wears: flakes, foxing, a shaky hand
  */
 #include "internal.h"
+#include "artpath.h"
+#if G1_ART_PATHS
+#include "forth/paths.inc"
+#endif
 #include "dsp.h"
 #include "smp.h"
 #include "str.h"
@@ -287,6 +291,11 @@ static f32 pitch_dy(f32 pitch)
 /* a leaf: a sharp little almond, from the stem at (x, y) pointing along (dx, dy) */
 static void leaf(f32 x, f32 y, f32 dx, f32 dy, f32 len, f32 a)
 {
+#if G1_ART_PATHS
+    f32 u = dx * len, v = dy * len;
+    art_path(leaf_path, x, y, u * 0.01f, v * 0.01f, -v * 0.01f, u * 0.01f, 0.0f, a * 0.85f);
+    g_line(x, y, x + u, y + v, 1.0f, a);
+#else
     f32 xy[8], px = -dy, py = dx, w = len * 0.32f;
     xy[0] = x; xy[1] = y;
     xy[2] = x + dx * len * 0.45f + px * w; xy[3] = y + dy * len * 0.45f + py * w;
@@ -294,12 +303,14 @@ static void leaf(f32 x, f32 y, f32 dx, f32 dy, f32 len, f32 a)
     xy[6] = x + dx * len * 0.45f - px * w; xy[7] = y + dy * len * 0.45f - py * w;
     g_fill(xy, 4, a * 0.85f);
     g_line(x, y, xy[4], xy[5], 1.0f, a);
+#endif
 }
 
-/* one margin's vine, from (x, y0) down to (x, y1). side = which way the first leaf leans. */
-static void vine(f32 x, f32 y0, f32 y1, int first_bud, const Vis *vis, f32 course, f32 bite, f32 shake)
+/* Batch both moving strands. Keep the independent jitter and the exact
+ * attachment points rather than flattening this animated wave offline. */
+static SMALL void strands(f32 x, f32 y0, f32 len, f32 t, f32 course, f32 shake)
 {
-    f32 xy[2 * 34], t = vis->t, len = y1 - y0;
+    f32 xy[2 * 34];
     int i, n = 33, twin;
     for (twin = 0; twin < 2; twin++) {
         f32 sgn = twin ? -1.0f : 1.0f, a = twin ? course : 1.0f;
@@ -312,6 +323,14 @@ static void vine(f32 x, f32 y0, f32 y1, int first_bud, const Vis *vis, f32 cours
         }
         g_poly(xy, n + 1, 0, twin ? 1.1f : 1.7f, (twin ? 0.65f : 0.9f) * a);
     }
+}
+
+/* one margin's vine, from (x, y0) down to (x, y1). */
+static void vine(f32 x, f32 y0, f32 y1, int first_bud, const Vis *vis, f32 course, f32 bite, f32 shake)
+{
+    f32 t = vis->t, len = y1 - y0;
+    int i;
+    strands(x, y0, len, t, course, shake);
     for (i = 0; i < 9; i++) {                    /* leaves, thorns and six buds, turn about */
         f32 y = y0 + len * ((f32)i + 0.5f) / 9.0f, sx = x + 3.6f * sin_turns(y * (1.0f / 30.0f)), side = (i & 1) ? 1.0f : -1.0f;
         f32 sway = 0.03f * sin_turns(t * 0.23f + (f32)i * 0.31f), dx = side * cos_turns(0.09f + sway), dy = -sin_turns(0.09f + sway);
@@ -466,15 +485,20 @@ static void creature(int kind, f32 gy, const Vis *vis, f32 lev)
     f32 t = vis->t, x = cr.x, f = cr.dir;
     int i;
     if (kind == 0) {                             /* the snail: a shell that is one long spiral */
-        f32 xy[2 * 26], pull = cr.state == CR_GO ? sin_turns(cr.gait) : 0.0f, reach = 3.0f * pull * sat(cr.t * 2.0f);     /* the head goes first, the shell is hauled after */
+        f32 pull = cr.state == CR_GO ? sin_turns(cr.gait) : 0.0f, reach = 3.0f * pull * sat(cr.t * 2.0f);     /* the head goes first, the shell is hauled after */
         f32 in = sat(maxf(cr.head, ears * 1.4f)), cx = x - f * reach * 0.5f, cy = gy - 12.5f - 0.6f * absf(pull), nx = x + f * (14.0f + reach), ny = gy - 3.0f;
         f32 hx = nx + f * 5.0f * (1.0f - in), hy = ny - (6.0f + 2.5f * cr.rear) * (1.0f - in);
+#if G1_ART_PATHS
+        art_path(shell_path, cx, cy, f * 0.125f, 0.0f, 0.0f, 0.125f, 1.8f, 1.0f);
+#else
+        f32 xy[2 * 26];
         for (i = 0; i < 26; i++) {
             f32 u = (f32)i / 25.0f, r = 11.0f * (1.0f - 0.82f * u), an = 0.5f - u * 2.3f;
             xy[2 * i] = cx + f * cos_turns(an) * r;
             xy[2 * i + 1] = cy + sin_turns(an) * r;
         }
         g_poly(xy, 26, 0, 1.8f, 1.0f);
+#endif
         g_line(cx + f * 6.5f, cy - 8.5f, cx + f * 9.5f, cy - 2.0f, 1.0f, 0.75f);                 /* the growth lines of the shell */
         g_line(cx - f * 1.0f, cy - 10.8f, cx + f * 1.0f, cy - 7.0f, 1.0f, 0.75f);
         g_line(cx - f * 8.0f, cy - 7.0f, cx - f * 5.5f, cy - 4.0f, 1.0f, 0.75f);
@@ -544,6 +568,55 @@ static void creature(int kind, f32 gy, const Vis *vis, f32 lev)
     }
 }
 
+/* Batch the repeated glyphs, including the second COURSE impression. Draw
+ * in serial array order: expiration also affects the following tie. */
+static SMALL void notation(const Vis *vis, f32 nib, f32 shake, f32 course)
+{
+    Neume *nm = g_art.bard;
+    int algo = vis->algo;
+    for (int i = 0; i < NNM; i++) {
+        Neume *q = &nm[i];
+        const Neume *p = &nm[(i + NNM - 1) % NNM];
+        f32 x, y, a = 1.0f, z = nib, wet, sing = 0.0f;
+        if (!q->live)
+            continue;
+        if (q->live == 2) {
+            a = 1.0f - (vis->t - q->gone) * 2.5f;
+            if (a <= 0.0f) { q->live = 0; continue; }
+            if (q->serial == 0xFFFFFFFFu) a *= 0.3f;
+        } else if (q->live == 3)
+            a = 0.3f;
+        wet = sat((vis->t - q->born) * 7.0f);
+        if (vis->v[q->voice].on && vis->v[q->voice].serial == q->serial)
+            sing = vis->v[q->voice].env;
+        x = q->x + shake * 2.0f * (hsh(q->serial * 3u + 1u) - 0.5f);
+        y = STAFF[q->staff][2] + q->y + shake * 3.0f * (hsh(q->serial * 5u + 2u) - 0.5f);
+        z *= 1.0f + 0.9f * (1.0f - wet) + 0.25f * sing;
+        for (int k = course > 0.04f; k >= 0; k--) {
+            f32 tw = k ? 2.0f + 3.0f * course : 0.0f;
+            f32 cx = x + tw, cy = y + tw * 0.4f, ink = a * (k ? 0.5f * course : 1.0f);
+            if (q->down || algo == 2 || algo == 5) {   /* a falling note leans: a lozenge */
+                f32 r = z * 0.75f;
+                f32 d[8] = {cx, cy-r, cx+r, cy, cx, cy+r, cx-r, cy};
+                g_fill(d, 4, ink);
+            } else {
+                g_rect(cx - z * 0.5f, cy - z * 0.5f, z, z, ink);
+                if (algo != 7) {
+                    f32 tail = cx + z * 0.5f - 0.5f;
+                    g_line(tail, cy, tail, cy + z + 4.0f, 1.0f, a * (k ? 0.4f * course : 0.9f));
+                }
+            }
+        }
+        if (q->tied && p->live && p->staff == q->staff && p->x < q->x)
+            g_line(p->x + nib * 0.5f, STAFF[p->staff][2] + p->y, x - z * 0.5f, y, 1.0f, a * 0.8f);
+        if (sing > 0.03f)
+            g_ring(x, y, z * 0.5f + 3.5f + 3.0f * sing, 1.0f, a * sat(sing * 2.0f) * 0.8f);
+    }
+}
+
+#if G1_FORTH
+#include "forth/bard.inc"
+#else
 static SMALL void bard_draw(const Vis *vis)
 {
     Neume *nm = g_art.bard;
@@ -655,49 +728,21 @@ static SMALL void bard_draw(const Vis *vis)
         g_rect(STAFF[j][0] + 2.0f, STAFF[j][2] + SGAP * 0.5f - 0.5f, 3.0f, 3.0f, 0.9f);
         g_rect(STAFF[j][0] + 2.0f, STAFF[j][2] + SGAP * 2.5f - 2.5f, 3.0f, 3.0f, 0.9f);
     }
-    for (i = 0; i < NNM; i++) {
-        Neume *q = &nm[i];
-        const Neume *p = &nm[(i + NNM - 1) % NNM];
-        f32 x, y, a = 1.0f, z = nib, wet, sing = 0.0f, tw;
-        int k;
-        if (!q->live)
-            continue;
-        if (q->live == 2) {
-            a = 1.0f - (t - q->gone) * 2.5f;
-            if (a <= 0.0f) { q->live = 0; continue; }
-            if (q->serial == 0xFFFFFFFFu) a *= 0.3f;
-        } else if (q->live == 3)
-            a = 0.3f;
-        wet = sat((t - q->born) * 7.0f);
-        if (vis->v[q->voice].on && vis->v[q->voice].serial == q->serial)
-            sing = vis->v[q->voice].env;
-        x = q->x + shake * 2.0f * (hsh(q->serial * 3u + 1u) - 0.5f);
-        y = STAFF[q->staff][2] + q->y + shake * 3.0f * (hsh(q->serial * 5u + 2u) - 0.5f);
-        z *= 1.0f + 0.9f * (1.0f - wet) + 0.25f * sing;
-        for (k = (course > 0.04f ? 1 : 0); k >= 0; k--) {
-            tw = k ? 2.0f + 3.0f * course : 0.0f;
-            if (q->down || algo == 2 || algo == 5) {             /* a falling note leans: a lozenge */
-                f32 d[8];
-                d[0] = x + tw; d[1] = y + tw * 0.4f - z * 0.75f;
-                d[2] = x + tw + z * 0.75f; d[3] = y + tw * 0.4f;
-                d[4] = x + tw; d[5] = y + tw * 0.4f + z * 0.75f;
-                d[6] = x + tw - z * 0.75f; d[7] = y + tw * 0.4f;
-                g_fill(d, 4, a * (k ? 0.5f * course : 1.0f));
-            } else {
-                g_rect(x + tw - z * 0.5f, y + tw * 0.4f - z * 0.5f, z, z, a * (k ? 0.5f * course : 1.0f));
-                if (algo != 7)                   /* its tail */
-                    g_line(x + tw + z * 0.5f - 0.5f, y + tw * 0.4f, x + tw + z * 0.5f - 0.5f, y + tw * 0.4f + z + 4.0f, 1.0f, a * (k ? 0.4f * course : 0.9f));
-            }
-        }
-        if (q->tied && p->live && p->staff == q->staff && p->x < q->x)        /* sung in one breath: joined */
-            g_line(p->x + nib * 0.5f, STAFF[p->staff][2] + p->y, x - z * 0.5f, y, 1.0f, a * 0.8f);
-        if (sing > 0.03f)
-            g_ring(x, y, z * 0.5f + 3.5f + 3.0f * sing, 1.0f, a * sat(sing * 2.0f) * 0.8f);
-    }
+    notation(vis, nib, shake, course);
     /* the quill, where the next note will go */
     {
-        f32 qx = cur_x + nib + 5.0f, qy = STAFF[cur_staff][2] + last_y - 3.0f + 1.5f * sin_turns(t * 0.4f) - 5.0f * ears, xy[10];
+        f32 qx = cur_x + nib + 5.0f, qy = STAFF[cur_staff][2] + last_y - 3.0f + 1.5f * sin_turns(t * 0.4f) - 5.0f * ears;
         if (qx > STAFF[cur_staff][1] - 4.0f) qx = STAFF[cur_staff][1] - 4.0f;
+#if G1_ART_PATHS
+        art_path(quill_path, qx, qy, 0.25f, 0.0f, 0.0f, 0.25f, 1.3f, 0.95f);
+        for (i = 1; i < 5; i++) {
+            f32 x = qx + (f32)(i * (i + 4) - (i == 4 ? 2 : 0));
+            f32 y = qy - (f32)(i * (49 - i * i)) * (1.0f / 6.0f);
+            g_line(x, y, x + 3.0f, y - 6.0f, 1.0f, 0.75f);
+            g_line(x, y, x + 6.0f, y + 2.0f, 1.0f, 0.75f);
+        }
+#else
+        f32 xy[10];
         xy[0] = qx; xy[1] = qy;
         xy[2] = qx + 5.0f; xy[3] = qy - 8.0f;
         xy[4] = qx + 12.0f; xy[5] = qy - 15.0f;
@@ -708,6 +753,7 @@ static SMALL void bard_draw(const Vis *vis)
             g_line(xy[2 * i], xy[2 * i + 1], xy[2 * i] + 3.0f, xy[2 * i + 1] - 6.0f, 1.0f, 0.75f);
             g_line(xy[2 * i], xy[2 * i + 1], xy[2 * i] + 6.0f, xy[2 * i + 1] + 2.0f, 1.0f, 0.75f);
         }
+#endif
     }
 
     /* the heavens, between the first line and the second: a sun in splendour, a moon, the fixed stars */
@@ -743,10 +789,15 @@ static SMALL void bard_draw(const Vis *vis)
         f32 bx = 20.0f, by = 20.0f, bs = 60.0f, glow = 0.55f + 0.45f * pagel, lw = 4.5f + 3.0f * bite;
         const char *ch = INITIAL[mt < 0.5f ? vis->algo_prev : algo];
         f32 la = absf(2.0f * mt - 1.0f);
+#if G1_ART_PATHS
+        art_path(frame_path, bx, by, bs, 0.0f, 0.0f, bs, 2.2f, 1.0f);
+        art_path(frame_path, bx + 4.0f, by + 4.0f, bs - 8.0f, 0.0f, 0.0f, bs - 8.0f, 1.0f, 0.7f);
+#else
         g_line(bx, by, bx + bs, by, 2.2f, 1.0f); g_line(bx, by + bs, bx + bs, by + bs, 2.2f, 1.0f);
         g_line(bx, by, bx, by + bs, 2.2f, 1.0f); g_line(bx + bs, by, bx + bs, by + bs, 2.2f, 1.0f);
         g_line(bx + 4.0f, by + 4.0f, bx + bs - 4.0f, by + 4.0f, 1.0f, 0.7f); g_line(bx + 4.0f, by + bs - 4.0f, bx + bs - 4.0f, by + bs - 4.0f, 1.0f, 0.7f);
         g_line(bx + 4.0f, by + 4.0f, bx + 4.0f, by + bs - 4.0f, 1.0f, 0.7f); g_line(bx + bs - 4.0f, by + 4.0f, bx + bs - 4.0f, by + bs - 4.0f, 1.0f, 0.7f);
+#endif
         for (i = -6; i <= 6; i++) {              /* the ground behind the letter: a diaper of crossed lines and dots */
             f32 c = (f32)i * 8.0f, lo = maxf(-26.0f, c - 26.0f), hi = minf(26.0f, c + 26.0f);
             if (hi > lo) {
@@ -834,6 +885,7 @@ static SMALL void bard_draw(const Vis *vis)
     g_dim(1.0f);
 }
 
+#endif
 const InstDef inst_bard = {
     "BARD",
     {240, 198, 116},
