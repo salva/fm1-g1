@@ -1491,13 +1491,16 @@ void h1_control_tick(uint32_t now_ms)
     eng_seq_info(&seq);
 }
 
-void ui_frame(uint32_t now_ms)
+void ui_frame(uint32_t now_ms, void (*dedicated_step)(void))
 {
     f32 dt;
     int i;
-    if (drawing || rects_left)                   /* neither the art nor the draw target is reentrant */
+    void (*saved_poll)(void) = g_poll_fn;
+    if (drawing || (rects_left && !dedicated_step))
         return;
     drawing = 1;
+    if (dedicated_step)
+        g_poll_fn = dedicated_step;
     if (!control_clock) input_time(now_ms);
     dt = clampf((f32)(now_ms - last_frame_ms) * 0.001f, 0.001f, 0.05f);
     if (!frame_n)
@@ -1585,6 +1588,7 @@ void ui_frame(uint32_t now_ms)
     vis.fresh = 0;
     vis.enter += dt;
     frame_ready = 1;
+    g_poll_fn = saved_poll;
     drawing = 0;
 }
 
@@ -1705,9 +1709,12 @@ static int take_rect(TileQueue *q, int *x, int *y, int *w, int *h)
     *y = q->row * 8;
     *w = (end - first) * 8;
     *h = 8;
-    if (q->row + 1 < TILE_ROWS && (q->bits[q->row + 1] & run) == run) {
-        q->bits[q->row + 1] &= ~run;
-        *h = 16;
+    while (*h + 8 <= H1_PRESENT_MAX_HEIGHT) {
+        int row = q->row + *h / 8;
+        if (row >= TILE_ROWS || (q->bits[row] & run) != run)
+            break;
+        q->bits[row] &= ~run;
+        *h += 8;
     }
     return 1;
 }

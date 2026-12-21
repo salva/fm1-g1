@@ -94,7 +94,8 @@ SMALL void h1_init(uint32_t sample_rate)
     song_saved = song_hash();
 }
 
-void h1_frame(uint32_t now_ms) { ui_frame(now_ms); }
+void h1_frame(uint32_t now_ms) { ui_frame(now_ms, 0); }
+void h1_frame_dedicated(uint32_t now_ms, void (*step)(void)) { ui_frame(now_ms, step); }
 void h1_render(int32_t *lr, uint32_t n) { eng_render(lr, n); }
 void h1_stems(int16_t *(*get)(uint32_t off, uint32_t *run), uint32_t stride) { eng_stems(get, stride); }
 

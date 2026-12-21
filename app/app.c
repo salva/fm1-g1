@@ -509,12 +509,10 @@ void app_frame(void)
     uint32_t t0, t1;
     if (g1_hold())
         return;
-#ifdef G1_FREERTOS
-    /* A delayed display never acquires the frame being drawn. */
-    if (g1_lcd_pending()) {
-        app_input_only();
-        return;
-    }
+#if defined(G1_FREERTOS) && !defined(PLAT_HOST)
+    /* A queued picture still needs its swap. Clock changes also need idle SPI. */
+    if (!tx.active || scr_speed != h1_screen())
+        g1_lcd_fence();
 #endif
     scr_clock();
     input();
@@ -524,9 +522,15 @@ void app_frame(void)
 #endif
     h1_master((int)(plat_master() * 1000u / 4096u));        /* shown while it turns; the gain is app_render's */
     t0 = plat_ticks24();
-    h1_frame(plat_ms());
+#ifdef G1_FREERTOS
+    if (tx.active)
+        h1_frame_dedicated(plat_ms(), band_poll);
+    else
+#endif
+        h1_frame(plat_ms());
     t1 = plat_ticks24();
 #ifdef G1_FREERTOS
+    g1_lcd_fence();
     control_submit(t0, t1);
 #else
     present_picture();

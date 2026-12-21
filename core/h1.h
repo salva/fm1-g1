@@ -85,8 +85,13 @@ typedef void (*h1_blit_fn)(int x, int y, int w, int h);
 uint32_t h1_present(h1_blit_fn blit);
 /* begin() compares full frames, records dirty 8x8 tiles and exchanges roles.
  * next() hands out pixel rectangles to read from h1_panel() + h1_panel_palette().
- * The old pixels now back two RGB565 DMA bands. Finish all transfers, including
+ * Legacy h1_transfer_band borrows the old pixels. Finish all transfers, including
  * the last DMA read, before h1_frame reclaims that storage for drawing. */
+#define H1_PRESENT_MAX_HEIGHT 16
+/* Only after begin() and with dedicated DMA storage (never h1_transfer_band).
+ * The non-yielding step may consume next() and read panel pixels while drawing.
+ * Fence the transfer before the next begin(). */
+void h1_frame_dedicated(uint32_t now_ms, void (*step)(void));
 void h1_present_begin(void);
 void h1_present_invalidate(void);                /* cancel iterator after DMA stops; next frame sends all tiles */
 uint16_t *h1_transfer_band(unsigned index);      /* 0 or 1, each holds 240 x 20 RGB565 pixels */

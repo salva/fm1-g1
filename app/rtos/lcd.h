@@ -1,6 +1,6 @@
-/* One CPU0 producer, one cooperative consumer. The lease covers BOTH
- * surfaces: after the swap the discarded pixels are live DMA storage.
- * Control must fence before drawing, direct LCD use or platform takeover. */
+/* After the swap, LCD owns only the panel image and dedicated bands.
+ * Control may draw cooperatively, but must fence before resubmission,
+ * direct LCD use or platform takeover. */
 static int lcd_owned;
 
 static int g1_lcd_pending(void) { return lcd_owned; }
