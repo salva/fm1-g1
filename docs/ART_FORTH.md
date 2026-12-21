@@ -2,7 +2,7 @@
 
 `experiment/forth-animations` parte de `ad653ba`. **Mantener el dibujo
 nativo por defecto.** La variante `--freertos --forth` de los 16 instrumentos
-ahorra 56 424 B de flash en dos núcleos a cambio de 2048 B de SRAM.
+ahorra 55 480 B de flash en dos núcleos a cambio de 2048 B de SRAM.
 El límite de audio y la respuesta a los controles son requisitos distintos.
 
 ## Qué se ejecuta
@@ -76,7 +76,26 @@ son reales y los bucles tienen los límites del original. No cargar programas
 externos. Al cambiar una rutina hay que regenerar, revisar conversiones,
 orden de evaluación y vidas de locales, y repetir la comparación.
 
-## Medidas de los 16 instrumentos
+## Uniones de LAVA y TIDE (`0a76426`)
+
+`art_join` aproxima un tramo corto de B-spline entre puntos medios.
+La cúbica equivalente tiene controles `(a+2k)/3` y `(b+2k)/3`, donde
+`k` es el vértice original. Sólo se añade la muestra central si se aparta
+más de 0,30 píxeles de la recta. No es el aplanador general de BARD.
+LAVA comparte con éste el espacio temporal: conserva un punto medio
+por columna y otro a la izquierda, antes de resolver los dos segmentos
+de una silla. TIDE conserva los extremos y suaviza después del remolino.
+
+La imagen de dos núcleos pasa de 509 900 a 510 844 B (+944 B), con la misma
+SRAM estática. En la frase de 4,992 s descrita abajo, la VM anterior y la
+nueva dieron 191 → 182 fotogramas en LAVA y 118 → 115 en TIDE.
+Con ASan/UBSan, 8704 dibujos de ambos instrumentos coinciden exactamente
+con el C que utiliza las mismas curvas. Frente al C original los máximos
+de píxeles modificados / MAE normalizado fueron 13,89 % / 2,53 % en LAVA
+(QUAKE) y 8,61 % / 2,47 % en TIDE. Los límites son 15 % / 3 % y 10 % / 3 %
+respectivamente. Sólo se toleran cambios de píxeles, nunca de estado.
+
+## Medidas de los 16 instrumentos antes de suavizar LAVA y TIDE (`46b4baa`)
 
 | Variante 0.2.0 | Imagen original → VM (B) | SRAM original → VM (B) |
 |---|---:|---:|
