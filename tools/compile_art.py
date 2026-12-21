@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Lower the three audited draw routines to Art Forth. Clang 19 is build-host only.
+"""Lower the instrument draw routines to Art Forth. Clang 19 is build-host only.
 
 This is deliberately not a general C compiler. Clang supplies conversions and
 declaration identities; addresses and strides are resolved by the target C
@@ -15,10 +15,19 @@ from pathlib import Path
 from artpaths import bard_paths
 
 ROOT = Path(__file__).resolve().parents[1]
-MODULES = ('cozy', 'bard', 'tilt')
+MODULES = ('cozy', 'bard', 'tilt', 'bonk', 'haunt', 'ink', 'knot', 'koi', 'lava',
+           'orbit', 'pip', 'plunk', 'tide', 'turbo', 'twang', 'urchin')
 WORDS = {'cozy': ('weather', 'glass', 'pot'),
          'bard': ('leaf', 'vine', 'cr_update', 'creature'),
-         'tilt': ('draw_drum', 'draw_ball')}
+         'tilt': ('draw_drum', 'draw_ball'),
+         'koi': ('fish_place', 'strike_at', 'pad_draw', 'petal', 'stone', 'frog_run'),
+         'haunt': ('lancet', 'minster', 'eyes_run'),
+         'bonk': ('layout', 'shape'),
+         'orbit': ('corners', 'body', 'centre', 'saucer'),
+         'urchin': ('eyes',),
+         'tide': ('star', 'rain_drop', 'sky'),
+         'turbo': ('thing', 'mirror'),
+         'twang': ('layout',)}
 COMMON = set('absf clampf minf maxf lerpf sin_turns cos_turns sat smooth01 fractf '
              'rng_f rng_next spring spring_z ifloor iclamp eng_post'.split())
 
@@ -36,7 +45,7 @@ def cell(t):
         return 'p'
     if t in ('float', 'f32'):
         return 'f'
-    if t in ('int', 'int32_t', 'int8_t'):
+    if t in ('int', 'int32_t', 'int8_t', 'int16_t'):
         return 'i'
     if t in ('unsigned int', 'uint32_t', 'uint8_t', 'unsigned long'):
         return 'u'
@@ -46,7 +55,7 @@ def cell(t):
 
 
 def access(t):
-    return {'uint8_t': 'b', 'int8_t': 's', 'uint32_t': 'i',
+    return {'uint8_t': 'b', 'int8_t': 's', 'int16_t': 'h', 'uint32_t': 'i',
             'unsigned int': 'i'}.get(t, cell(t))
 
 
@@ -59,7 +68,7 @@ def binary(op, t):
         return 'f' + {'==': '=', '!=': '<>'}.get(op, op)
     if cell(t) == 'u' and op in ('<', '>', '/', '%'):
         return 'u' + ('mod' if op == '%' else op)
-    return {'==': '=', '!=': '<>', '%': 'mod', '&': 'and', '|': 'or',
+    return {'==': '=', '!=': '<>', '%': 'mod', '&': 'and', '|': 'or', '^': 'xor',
             '<<': 'lshift', '>>': 'rshift'}.get(op, op)
 
 
@@ -93,7 +102,7 @@ class Draw:
             if node['kind'] == 'FunctionDecl':
                 functions[node['name']] = node
         self.params = {}
-        for name in WORDS[module]:
+        for name in WORDS.get(module, ()):
             fn = functions[name]
             self.params[name] = [self.slot(p['id']) for p in children(fn) if p['kind'] == 'ParmVarDecl']
             self.emit(':', name)
@@ -106,9 +115,10 @@ class Draw:
         if not self.words or max(len(self.locals), self.scratch, len(self.globals)) > 256:
             raise ValueError(f'{module}: missing code or workspace overflow')
         # Spend single-byte opcodes on the most frequently accessed slots.
-        freq = Counter(w[2:] for w in self.words if w.startswith(('l@', 'l!')))
+        local_ops = ('l@', 'l!', 'l&')
+        freq = Counter(w[2:] for w in self.words if w.startswith(local_ops))
         order = {s: str(i) for i, (s, _) in enumerate(freq.most_common())}
-        self.words = [w[:2] + order[w[2:]] if w.startswith(('l@', 'l!')) else w for w in self.words]
+        self.words = [w[:2] + order[w[2:]] if w.startswith(local_ops) else w for w in self.words]
 
     def emit(self, *words):
         self.words.extend(words)
@@ -126,6 +136,8 @@ class Draw:
             ref = n['referencedDecl']
             if ref['id'] in self.arrays:
                 self.emit('a' + str(self.arrays[ref['id']]))
+            elif ref['id'] in self.locals and typ(n) in ('uint32_t', 'f32', 'int'):
+                self.emit('l&' + str(self.locals[ref['id']]))
             elif ref['id'] in self.locals or ref['kind'] != 'VarDecl':
                 raise ValueError(f'cannot take address of {ref}')
             else:
@@ -195,11 +207,13 @@ class Draw:
             elif cast == 'LValueToRValue':
                 if self.local(x) is not None:
                     self.emit('l@' + str(self.local(x)))
-                elif x.get('referencedDecl', {}).get('kind') == 'ParmVarDecl':
+                elif x.get('referencedDecl', {}).get('kind') == 'ParmVarDecl' and x['referencedDecl']['name'] == 'vis':
                     self.emit('vis')
                 else:
                     self.address(x)
                     self.emit('@' + access(t))
+            elif cast == 'NullToPointer':
+                self.emit('null')
             elif cast in ('NoOp', 'BitCast', 'IntegralCast', 'IntegralToFloating', 'FloatingToIntegral'):
                 self.expr(x)
                 if cast in ('IntegralToFloating', 'FloatingToIntegral'):
@@ -226,6 +240,10 @@ class Draw:
             self.emit('bz:' + short)
             self.expr(args[1])
             self.emit('0=', '0=', 'br:' + end, short + ':', '#1' if op == '||' else '#0', end + ':')
+        elif k == 'BinaryOperator' and op == '+' and t == 'f32 *':
+            self.expr(args[0])
+            self.expr(args[1])
+            self.emit('idx4')
         elif k == 'BinaryOperator' and op == '=':
             self.assign(*args, op, True)
         elif k == 'BinaryOperator':
@@ -275,11 +293,15 @@ class Draw:
     def declare(self, n):
         key, t, init = n['id'], typ(n), children(n)
         if n.get('storageClass') == 'static':
-            if n['name'] not in ('BD', 'ST') or 'const' not in n['type']['qualType']:
+            if '[' not in t or 'const' not in n['type']['qualType']:
                 raise ValueError('unexpected static local')
             r = n['range']
-            self.tables.append(self.source[r['begin']['offset']:r['end']['offset'] + 1].decode() + ';')
-        elif m := re.fullmatch(r'f32\[(\d+)\]', t):
+            # Multiple declarators can share a single static declaration.
+            table = self.source[r['begin']['offset']:r['end']['offset'] + 1].decode() + ';'
+            if self.tables and table.startswith(self.tables[-1][:-1] + ','):
+                self.tables.pop()
+            self.tables.append(table)
+        elif m := re.fullmatch(r'(?:f32|int)\[(\d+)\]', t):
             length = int(m[1])
             self.arrays[key] = self.array_base
             if init:
@@ -338,6 +360,15 @@ class Draw:
             self.conditional(args, self.statement)
         elif k == 'SwitchStmt':
             self.switch(args)
+        elif k == 'WhileStmt':
+            top, end = self.label(), self.label()
+            self.breaks.append(end)
+            self.continues.append(top)
+            self.emit(top + ':')
+            self.expr(args[0])
+            self.emit('bz:' + end)
+            self.statement(args[1])
+            self.emit('br:' + self.continues.pop(), self.breaks.pop() + ':')
         elif k == 'ForStmt':
             init, _, cond, inc, body = args
             top, cont, end = self.label(), self.label(), self.label()

@@ -10,13 +10,13 @@ from itertools import accumulate
 import re
 
 
-# Opcodes 0..71 in VM order. Internal names start with '.'.
+# Opcodes in VM order. Internal names start with '.'.
 OPS = {name: i for i, name in enumerate("""
     .stop .ret .call .br .bz .byte .short .high .long .get .set .global .scratch vis .offset .index
     @i !i @b !b @s @p !p dup drop swap over
     f+ f- f* f/ fneg f< f> f<= f>= f= f<> i>f u>f f>i f>u
     + - * / mod u/ umod negate < > <= >= = <> u< u> 0= and or xor lshift rshift
-    idx4 idx1 .load4 .load1 .muladd .mulsub .field .inc
+    idx4 idx1 .load4 .load1 .muladd .mulsub .field .inc .address @h !h null .native
 """.split())}
 OPS.update({'@f': OPS['@i'], '!f': OPS['!i'], '!s': OPS['!b']})
 OPS.update({'.br8': 254, '.bz8': 255})
@@ -72,7 +72,7 @@ def _operand(expr, size):
 def _instruction(t):
     """Return encoding, inputs, outputs for a non-control instruction."""
     if t in OPS and not t.startswith('.'):
-        if t == 'vis':
+        if t in ('vis', 'null'):
             return [OPS[t]], 0, 1
         if t.startswith('!'):
             return [OPS[t]], 2, 0
@@ -82,12 +82,12 @@ def _instruction(t):
         return [OPS[t]], pop, push
     if re.fullmatch(r'#[+-]?\d+', t):
         return _literal(int(t[1:])), 0, 1
-    m = re.fullmatch(r'(l@|l!|g|a)(\d+)', t)
+    m = re.fullmatch(r'(l@|l!|l&|g|a)(\d+)', t)
     if m:
         kind, n = m[1], int(m[2])
         if n > 255:
             raise ValueError(f'slot out of range: {t}')
-        op, base, count = {'l@': ('.get', 72, 48), 'l!': ('.set', 120, 24),
+        op, base, count = {'l@': ('.get', 77, 43), 'l!': ('.set', 120, 24), 'l&': ('.address', 0, 0),
                            'g': ('.global', 144, 16), 'a': ('.scratch', 0, 0)}[kind]
         data = [base + n] if n < count else [OPS[op], n]
         return data, int(kind == 'l!'), int(kind != 'l!')
@@ -150,9 +150,10 @@ def assemble(words, natives):
     """Return C byte initializers, peak data cells and peak return addresses."""
     native = {}
     for i, (name, (argc, results)) in enumerate(natives.items()):
-        if i > 255 or not 0 <= argc <= 9 or results not in (0, 1):
+        if i > 255 or not 0 <= argc <= 31 or results not in (0, 1):
             raise ValueError(f'invalid native: {name}')
-        native[name] = ([174 + 2 * argc + results, i], argc, results)
+        effect = 2 * argc + results
+        native[name] = ([174 + effect, i] if argc <= 9 else [OPS['.native'], effect, i], argc, results)
 
     bodies = {}
     pos = 0

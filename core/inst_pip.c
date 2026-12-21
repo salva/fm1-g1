@@ -290,12 +290,46 @@ static APART void one_up(const Vis *vis)
     }
 }
 
+/* Keep the pixel grid, coverage loops and scratch masks native. */
+static SMALL void draw_pixels(const Vis *vis, int mouth_w, int open, int blinking, int lookr,
+                              int res, f32 sx, f32 sy, f32 x0, f32 y0)
+{
+    uint8_t ma[12][12], mb[12][12];
+    int x, y, bs = 12 / res;
+    f32 cs = 14.0f, wob = vis->k[1];
+    sprite(vis->algo, ma, vis, mouth_w, open, blinking, lookr, mouth_o > 0.5f, res == 12);
+    if (vis->algo_t < 1.0f) {
+        sprite(vis->algo_prev, mb, vis, mouth_w, open, blinking, lookr, mouth_o > 0.5f, res == 12);
+        for (y = 0; y < 12; y++)
+            for (x = 0; x < 12; x++)
+                if ((f32)(hash2(x, y) & 255u) > vis->algo_t * 255.0f)
+                    ma[y][x] = mb[y][x];
+    }
+    for (y = 0; y < 12; y += bs) {
+        f32 shear = wob * 10.0f * sin_turns(wob_ph + (f32)y * 0.09f);
+        for (x = 0; x < 12; x += bs) {
+            int on = 0, u, w;
+            for (u = 0; u < bs; u++)
+                for (w = 0; w < bs; w++)
+                    on += ma[y + u][x + w];
+            if (on * 2 < bs * bs || !on)
+                continue;
+            g_rect(x0 + (f32)x * cs * sx + shear + 1.0f, y0 + (f32)y * cs * sy + 1.0f,
+                   (f32)bs * cs * sx - 2.0f, (f32)bs * cs * sy - 2.0f, y >= 11 ? 0.7f : 1.0f);
+        }
+    }
+}
+
+static SMALL void draw_steps(const Vis *vis, int res);
+
+#if G1_FORTH
+#include "forth/pip.inc"
+#else
 static SMALL void pip_draw(const Vis *vis)
 {
     ArtParticle *bits = g_art.pip;
-    uint8_t ma[12][12], mb[12][12];
     f32 dt = vis->dt, cs = 14.0f, sx, sy, x0, y0, lvl = 0.0f, zap = (vis->k[2] - 0.5f) * 2.0f, wob = vis->k[1];
-    int x, y, i, res, bs, mouth_w, open, blinking, lookr;
+    int x, i, res, bs, mouth_w, open, blinking, lookr;
 
     if (vis->fresh) {
         hop = hopv = str = strv = mouth_o = zflash = up_t = 0.0f;
@@ -345,14 +379,6 @@ static SMALL void pip_draw(const Vis *vis)
     /* CRUNCH: 12, 6, 4 or 3 pixels across */
     res = vis->k[3] < 0.22f ? 12 : (vis->k[3] < 0.5f ? 6 : (vis->k[3] < 0.8f ? 4 : 3));
     bs = 12 / res;
-    sprite(vis->algo, ma, vis, mouth_w, open, blinking, lookr, mouth_o > 0.5f, res == 12);
-    if (vis->algo_t < 1.0f) {                    /* an algorithm change: the pixels flip over, a few at a time */
-        sprite(vis->algo_prev, mb, vis, mouth_w, open, blinking, lookr, mouth_o > 0.5f, res == 12);
-        for (y = 0; y < 12; y++)
-            for (x = 0; x < 12; x++)
-                if ((f32)(hash2(x, y) & 255u) > vis->algo_t * 255.0f)
-                    ma[y][x] = mb[y][x];
-    }
 
     /* the sway keeps its own clock, so turning WOBBLE changes its speed without a jump */
     wob_ph = fractf(wob_ph + dt * (0.8f + wob));
@@ -363,19 +389,7 @@ static SMALL void pip_draw(const Vis *vis)
     x0 = 120.0f - 6.0f * cs * sx;
     y0 = 20.0f + hop + (12.0f * cs) * (1.0f - sy) + 2.5f * sin_turns(vis->t * 0.6f);
 
-    for (y = 0; y < 12; y += bs) {
-        f32 shear = wob * 10.0f * sin_turns(wob_ph + (f32)y * 0.09f);
-        for (x = 0; x < 12; x += bs) {
-            int on = 0, u, w;
-            for (u = 0; u < bs; u++)
-                for (w = 0; w < bs; w++)
-                    on += ma[y + u][x + w];
-            if (on * 2 < bs * bs || !on)
-                continue;
-            g_rect(x0 + (f32)x * cs * sx + shear + 1.0f, y0 + (f32)y * cs * sy + 1.0f,
-                   (f32)bs * cs * sx - 2.0f, (f32)bs * cs * sy - 2.0f, y >= 11 ? 0.7f : 1.0f);
-        }
-    }
+    draw_pixels(vis, mouth_w, open, blinking, lookr, res, sx, sy, x0, y0);
 
     if (res < 12) {                              /* in fat pixels the face is cut back in, one fat pixel per feature */
         f32 fb = (f32)bs, ew = bs == 2 ? 2.0f : fb * 0.5f, eh = (bs == 2 ? 2.0f : fb * 0.6f) * (blinking ? 0.3f : 1.0f);
@@ -426,7 +440,14 @@ static SMALL void pip_draw(const Vis *vis)
             g_rect(bits[i].x - 3.0f, bits[i].y - 3.0f, 7.0f, 7.0f, sat(bits[i].life * 1.6f));
     }
 
-    /* the wave he is singing, in steps, running off both edges */
+    draw_steps(vis, res);
+}
+#endif
+
+/* the wave he is singing, in steps, running off both edges */
+static SMALL void draw_steps(const Vis *vis, int res)
+{
+    int i;
     {
         f32 step = 6.0f + (f32)(12 / res - 1) * 3.0f, py = 0.0f, gain = 70.0f;
         int start = 0, span = 300, nstep = (int)(252.0f / step) + 1, have = 0;

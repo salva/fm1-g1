@@ -32,5 +32,10 @@ SMALL void art_builtin(unsigned id, ArtCell *s)
     case 27: s[0].f = g_text(s[0].f, s[1].f, s[2].p, s[3].f, s[4].f, s[5].f, s[6].i); break;
     case 28: spring_z(s[0].p, s[1].p, s[2].f, s[3].f, s[4].f, s[5].f); break;
     case 29: s[0].i = iclamp(s[0].i, s[1].i, s[2].i); break;
+    case 30: g_fillv(s[0].p, s[1].i, s[2].f, s[3].f, s[4].f, s[5].f); break;
+    case 31: g_vspan(s[0].i, s[1].f, s[2].f, s[3].f); break;
+    case 32: g_bed_move(s[0].f, s[1].f); break;
+    case 33: g_bed_to(s[0].f, s[1].f); break;
+    case 34: g_bed_clear(); break;
     }
 }

@@ -223,6 +223,11 @@ static APART void tuft(f32 x, f32 y, f32 h, f32 sway, f32 a)
         g_line(x + (f32)k * 1.5f, y, x + ((f32)k * 0.34f + sway) * h, y - h * (k ? 0.78f : 1.0f), 1.3f, a);
 }
 
+static SMALL void precipitation(const Sky *sky, f32 storm, f32 t, f32 slant, f32 flash);
+
+#if G1_FORTH
+#include "forth/plunk.inc"
+#else
 static SMALL void plunk_draw(const Vis *vis)
 {
     ArtParticle *drop = g_art.plunk.drop;
@@ -487,8 +492,14 @@ static SMALL void plunk_draw(const Vis *vis)
              (h - 0.5f) * 0.5f + sway * 2.5f * (1.0f + h), 0.3f + 0.35f * h + 0.2f * flash);
     }
 
-    /* the weather */
-    n = (int)((f32)sky->n * (0.45f + 1.3f * storm));
+    precipitation(sky, storm, t, slant, flash);
+}
+#endif
+
+/* Bound the interpreter work independently of the number of raindrops. */
+static SMALL void precipitation(const Sky *sky, f32 storm, f32 t, f32 slant, f32 flash)
+{
+    int i, snow = sky->flake, n = (int)((f32)sky->n * (0.45f + 1.3f * storm));
     if (n > 140)
         n = 140;
     for (i = 0; i < n; i++) {

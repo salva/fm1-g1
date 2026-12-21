@@ -48,11 +48,11 @@ def verify():
     assert assemble('#1 #1 + drop'.split(), {})[1:] == (1, 0)
     assert assemble(['#1'] * 9 + ['nine', 'drop'], {'nine': (9, 1)})[1:] == (9, 0)
     try:
-        assemble([], {'ten': (10, 0)})
+        assemble([], {'large': (32, 0)})
     except ValueError:
         pass
     else:
-        raise AssertionError('native arity overlaps literal opcodes')
+        raise AssertionError('excessive native arity')
     assert assemble(chain(32).split(), {})[1:] == (0, 32)
     assert assemble(['#1'] * 32 + ['drop'] * 32, {})[1:] == (32, 0)
     for bad in [
