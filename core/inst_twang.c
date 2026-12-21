@@ -204,7 +204,8 @@ static void twang_post(const Blk *b, f32 *l, f32 *r, int n)
 enum { NSTR = ART_COUNT(g_art.twang) };
 #define NSEG 22
 /* These are not reset on entry: preserve the phase of a returning string. */
-static struct { f32 ph, hz; uint32_t serial; } motion[NSTR];
+typedef struct StringMotion { f32 ph, hz; uint32_t serial; } StringMotion;
+static StringMotion motion[NSTR];
 static f32 pk_x, pk_y, pk_vx, pk_vy, pk_side = 1.0f, pk_off, pk_offv, pk_ang[2], hit;
 static int pk_str;
 static uint32_t seen;
@@ -239,6 +240,30 @@ static APART void layout(int algo, int i, f32 *e)
     }
 }
 
+static SMALL void string_path(const Vis *vis, int i, const f32 *c, f32 nx, f32 ny, f32 live, f32 A, f32 wline)
+{
+    const f32 *e = g_art.twang[i].e;
+    f32 x0 = e[0], y0 = e[1], amp = g_art.twang[i].amp, xy[2 * (NSEG + 1)];
+    f32 dx = e[2] - x0, dy = e[3] - y0;
+    f32 buzz = vis->k[3], zz = buzz * 9.0f, bzone = 0.16f + 0.4f * buzz;
+    int j, n;
+    for (j = 0; j <= NSEG; j++) {
+        f32 u = (f32)j / (f32)NSEG, d = 0.0f;
+        if (amp > 0.01f)
+            for (n = 0; n < 5; n++)
+                d += c[n] * sin_turns((f32)(n + 1) * u * 0.5f) * cos_turns((f32)(n + 1) * motion[i].ph);
+        d *= A;
+        if (u < bzone && zz > 0.05f)         /* BUZZ: the bridge end rattles, further along the harder it buzzes */
+            d += ((j & 1) ? zz : -zz) * (1.0f - u / bzone) * (0.55f + 1.6f * amp + 0.45f * sin_turns(vis->t * 9.0f + (f32)i * 0.3f));
+        xy[2 * j] = x0 + dx * u * live + nx * d;
+        xy[2 * j + 1] = y0 + dy * u * live + ny * d;
+    }
+    g_poly(xy, NSEG + 1, 0, (vis->algo == 6 ? wline * 1.5f : wline), 0.5f + 0.5f * sat(amp * 4.0f));
+}
+
+#if G1_FORTH
+#include "forth/twang.inc"
+#else
 static SMALL void twang_draw(const Vis *vis)
 {
     TwangString *S = g_art.twang;
@@ -287,7 +312,7 @@ static SMALL void twang_draw(const Vis *vis)
     hit = maxf(0.0f, hit - dt * 5.0f);
 
     for (i = 0; i < NSTR; i++) {
-        f32 e[4], x0, y0, dx, dy, len, nx, ny, xy[2 * (NSEG + 1)], amp, live, A, zz = buzz * 9.0f, bzone = 0.16f + 0.4f * buzz;
+        f32 e[4], x0, y0, dx, dy, len, nx, ny, amp, live, A;
         layout(vis->algo, i, e);
         if (mt < 1.0f) {
             f32 p[4];
@@ -315,18 +340,7 @@ static SMALL void twang_draw(const Vis *vis)
             g_line(x0, y0, px - nx * A, py - ny * A, 1.2f, ga);
             g_line(px - nx * A, py - ny * A, ex, ey, 1.2f, ga);
         }
-        for (j = 0; j <= NSEG; j++) {
-            f32 u = (f32)j / (f32)NSEG, d = 0.0f;
-            if (amp > 0.01f)
-                for (n = 0; n < 5; n++)
-                    d += c[n] * sin_turns((f32)(n + 1) * u * 0.5f) * cos_turns((f32)(n + 1) * motion[i].ph);
-            d *= A;
-            if (u < bzone && zz > 0.05f)         /* BUZZ: the bridge end rattles, further along the harder it buzzes */
-                d += ((j & 1) ? zz : -zz) * (1.0f - u / bzone) * (0.55f + 1.6f * amp + 0.45f * sin_turns(vis->t * 9.0f + (f32)i * 0.3f));
-            xy[2 * j] = x0 + dx * u * live + nx * d;
-            xy[2 * j + 1] = y0 + dy * u * live + ny * d;
-        }
-        g_poly(xy, NSEG + 1, 0, (vis->algo == 6 ? wline * 1.5f : wline), 0.5f + 0.5f * sat(amp * 4.0f));
+        string_path(vis, i, c, nx, ny, live, A, wline);
         if (buzz > 0.04f) {                      /* and the bridge it rattles on: a plate that grows teeth and throws sparks */
             f32 bw = 4.0f + 7.0f * buzz, tw = (f32)(int)(vis->t * 22.0f), k;
             int q, nsp = (int)(buzz * 3.99f) + (amp > 0.05f ? 2 : 0);
@@ -399,6 +413,7 @@ static SMALL void twang_draw(const Vis *vis)
     }
 }
 
+#endif
 const InstDef inst_twang = {
     "TWANG",
     {255, 196, 60},

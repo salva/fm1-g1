@@ -288,6 +288,30 @@ static APART void mirror(const Vis *vis)
     }
 }
 
+static SMALL void road_mask(void)
+{
+    int i;
+    g_mode(G_PAINT);
+    for (i = (int)HZ + 1; i < 240; i++)
+        g_rect(road_cx((f32)i) - road_hw((f32)i), (f32)i, 2.0f * road_hw((f32)i), 1.0f, 0.0f);
+    g_mode(G_MAX);
+}
+
+static SMALL void shift_row(int y, int sh)
+{
+    int x;
+    if (sh > 0) {
+        for (x = FB_W - 1; x >= sh; x--) g_set_index(x, y, g_index(x - sh, y));
+        for (x = 0; x < sh; x++) g_set_index(x, y, 0);
+    } else if (sh < 0) {
+        for (x = 0; x < FB_W + sh; x++) g_set_index(x, y, g_index(x - sh, y));
+        for (x = FB_W + sh; x < FB_W; x++) g_set_index(x, y, 0);
+    }
+}
+
+#if G1_FORTH
+#include "forth/turbo.inc"
+#else
 static SMALL void turbo_draw(const Vis *vis)
 {
     TurboObject *ob = g_art.turbo;
@@ -406,16 +430,14 @@ static SMALL void turbo_draw(const Vis *vis)
         g_line(vx + (f32)i * 3.0f, HZ + 1.0f, 120.0f + (f32)i * 58.0f - curve * 20.0f, 241.0f, 1.0f, 0.34f);
     }
     /* the road: cut out of the grid, then its edges, rumble strips and lanes put back */
-    g_mode(G_PAINT);
-    for (i = (int)HZ + 1; i < 240; i++)
-        g_rect(road_cx((f32)i) - road_hw((f32)i), (f32)i, 2.0f * road_hw((f32)i), 1.0f, 0.0f);
-    g_mode(G_MAX);
+    road_mask();
     {
         f32 xl[2 * 16], xr[2 * 16];
         for (i = 0; i < 16; i++) {
             f32 u = (f32)i / 15.0f, y = HZ + 1.0f + (239.0f - HZ) * u * u;
-            xl[2 * i] = road_cx(y) - road_hw(y); xl[2 * i + 1] = y;
-            xr[2 * i] = road_cx(y) + road_hw(y); xr[2 * i + 1] = y;
+            f32 cx = road_cx(y), hw = road_hw(y);
+            xl[2 * i] = cx - hw; xl[2 * i + 1] = y;
+            xr[2 * i] = cx + hw; xr[2 * i + 1] = y;
         }
         g_poly(xl, 16, 0, 1.6f, 1.0f);
         g_poly(xr, 16, 0, 1.6f, 1.0f);
@@ -423,49 +445,52 @@ static SMALL void turbo_draw(const Vis *vis)
     lanes = 1 + (int)(chorus * 2.99f);
     for (k = 0; k < 8; k++) {
         f32 z0 = 0.9f + ((f32)k - fractf(dist * 0.5f)) * 2.0f + 2.0f, z1 = z0 - 0.75f, y0, y1, q[8];
+        f32 cx0, cx1, w0, w1;
         int ln;
         if (z1 < 0.92f) z1 = 0.92f;
         if (z0 <= z1) continue;
         y0 = HZ + DEP / z0; y1 = HZ + DEP / z1;
+        cx0 = road_cx(y0); cx1 = road_cx(y1);
+        w0 = road_hw(y0); w1 = road_hw(y1);
         for (ln = 0; ln < lanes + 2; ln++) {     /* (the last two are the rumble strips on the edges) */
-            f32 off, hw0, hw1, a;
+            f32 off, scale, a, x0, x1, hw0, hw1;
             if (ln < lanes) {
                 off = lanes == 1 ? 0.0f : ((f32)ln / (f32)(lanes - 1) - 0.5f) * (lanes == 2 ? 0.7f : 1.1f);
-                hw0 = road_hw(y0) * 0.03f; hw1 = road_hw(y1) * 0.03f; a = 0.95f;
+                scale = 0.03f; a = 0.95f;
             } else {
                 off = ln == lanes ? -0.93f : 0.93f;
-                hw0 = road_hw(y0) * 0.055f; hw1 = road_hw(y1) * 0.055f; a = 0.7f;
+                scale = 0.055f; a = 0.7f;
             }
-            q[0] = road_cx(y0) + off * road_hw(y0) - hw0; q[1] = y0;
-            q[2] = road_cx(y0) + off * road_hw(y0) + hw0; q[3] = y0;
-            q[4] = road_cx(y1) + off * road_hw(y1) + hw1; q[5] = y1;
-            q[6] = road_cx(y1) + off * road_hw(y1) - hw1; q[7] = y1;
+            x0 = cx0 + off * w0; x1 = cx1 + off * w1;
+            hw0 = w0 * scale; hw1 = w1 * scale;
+            q[0] = x0 - hw0; q[1] = y0;
+            q[2] = x0 + hw0; q[3] = y0;
+            q[4] = x1 + hw1; q[5] = y1;
+            q[6] = x1 - hw1; q[7] = y1;
             g_fill(q, 4, a * sat(3.0f / z0));
         }
     }
 
     /* what goes by: far things first */
+    int order[NOBJ];
     for (k = 0; k < NOBJ; k++) {
+        int j = k;
         ob[k].z -= speed * dt;
         if (ob[k].z < 0.86f) {
             ob[k].z += (f32)NOBJ * 1.3f;
             ob[k].lit = 0;
             ob[k].seed = hsh((uint32_t)(dist * 31.0f) + (uint32_t)k * 131u);
         }
+        /* Stable far-to-near order; equal depths keep their original indices. */
+        while (j > 0 && ob[order[j - 1]].z < ob[k].z) {
+            order[j] = order[j - 1];
+            j--;
+        }
+        order[j] = k;
     }
     for (i = 0; i < NOBJ; i++) {
-        int j, idx = -1;
+        int idx = order[i];
         f32 y, s, x;
-        for (j = 0; j < NOBJ && idx < 0; j++) {  /* the i-th furthest */
-            int rank = 0;
-            for (k = 0; k < NOBJ; k++)
-                if (ob[k].z > ob[j].z || (ob[k].z == ob[j].z && k < j))
-                    rank++;
-            if (rank == i)
-                idx = j;
-        }
-        if (idx < 0)
-            continue;
         y = HZ + DEP / ob[idx].z;
         s = 1.0f / ob[idx].z;
         x = road_cx(y) + (f32)ob[idx].side * (road_hw(y) + 30.0f * s + 60.0f * s * ob[idx].seed * (algo == 6 || algo == 2 ? 1.0f : 0.3f));
@@ -510,7 +535,7 @@ static SMALL void turbo_draw(const Vis *vis)
 
     /* TAPE: a band of the picture slips sideways and crawls up the screen, with dropouts in it */
     if (tape > 0.03f) {
-        int y0, hgt = 3 + (int)(tape * 14.0f), y, x, sh;
+        int y0, hgt = 3 + (int)(tape * 14.0f), y, sh;
         tear_y -= dt * (18.0f + 50.0f * tape);
         if (tear_y < -20.0f)
             tear_y = 250.0f + 60.0f * hsh((uint32_t)(t * 3.0f));
@@ -518,13 +543,7 @@ static SMALL void turbo_draw(const Vis *vis)
         for (y = y0; y < y0 + hgt; y++) {
             if (y < 0 || y >= FB_H) continue;
             sh = (int)(tape * 26.0f * sin_turns((f32)(y - y0) / (f32)hgt * 0.5f)) + (int)(3.0f * tape * (hsh((uint32_t)y + (uint32_t)(t * 20.0f)) - 0.5f) * 6.0f);
-            if (sh > 0) {
-                for (x = FB_W - 1; x >= sh; x--) g_set_index(x, y, g_index(x - sh, y));
-                for (x = 0; x < sh; x++) g_set_index(x, y, 0);
-            } else if (sh < 0) {
-                for (x = 0; x < FB_W + sh; x++) g_set_index(x, y, g_index(x - sh, y));
-                for (x = FB_W + sh; x < FB_W; x++) g_set_index(x, y, 0);
-            }
+            shift_row(y, sh);
         }
         for (i = 0; i < (int)(tape * 9.0f); i++) {
             f32 nx = hsh((uint32_t)(t * 24.0f) * 7u + (uint32_t)i) * 240.0f, ny = (f32)y0 + hsh((uint32_t)(t * 24.0f) * 13u + (uint32_t)i) * (f32)hgt;
@@ -533,6 +552,7 @@ static SMALL void turbo_draw(const Vis *vis)
     }
 }
 
+#endif
 const InstDef inst_turbo = {
     "TURBO",
     {236, 96, 255},
