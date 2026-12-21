@@ -25,6 +25,7 @@ uint32_t plat_ms(void) { return now; }
 void g1_stack_floor(uintptr_t low) { assert(low); }
 void g1_lcd_task(void *arg) { (void)arg; for (;;) g1_wait(UINT32_MAX); }
 void g1_storage_task(void *arg) { (void)arg; for (;;) g1_wait(UINT32_MAX); }
+void g1_render_task(void *arg) { (void)arg; for (;;) g1_wait(UINT32_MAX); }
 static void g1_lcd_fence(void) { ++fences; }
 static void discard_midi(void) { ++discarded; }
 static void h1_frame(uint32_t t) { assert(t == now && fences == frames + 1); }
@@ -81,7 +82,17 @@ static uint32_t crc32_run(uint32_t v, const uint8_t *p, uint32_t n)
 }
 static uint32_t crc32_of(const uint8_t *p, uint32_t n) { return ~crc32_run(~0u, p, n); }
 int app_sysex(const uint8_t *p, uint32_t n);
+static unsigned waits;
+static uint32_t last_wait;
+static unsigned comm_wait(uint32_t ms)
+{
+    ++waits;
+    last_wait = ms;
+    return g1_wait(ms);
+}
+#define g1_wait comm_wait
 #include "../app/comms.h"
+#undef g1_wait
 
 static void pump(const uint8_t *p, uint32_t n)
 {
@@ -127,9 +138,14 @@ static void unpack(uint8_t *out, unsigned count, const uint8_t *wire)
 int main(void)
 {
     const uint8_t loop[] = {0x7d, 'h', '1', 'L'};
+    const uint8_t other[] = {0x7d, 'h', '1', 'X'};
+    const uint8_t malformed[] = {0x7d, 'g', '1'};
     uint8_t data[sizeof blob], checksum[4], expected[4];
     app_boot();
     comms_reset();
+    assert(!app_sysex(other, sizeof other) && !app_sysex(loop, 3));
+    assert(!waits && !incoming.p);
+    assert(app_sysex(malformed, sizeof malformed) && !sent && !incoming.p);
     busy = 1;
     request('B');
     assert(reply[12] == 1 && !g1_hold());
@@ -145,6 +161,10 @@ int main(void)
     request('B');
     assert(g1_hold() && frames == 1 && discarded == 1);
     assert(comms_exclusive() && discarded == 2);
+    unsigned before = waits;
+    assert(app_sysex(other, sizeof other));
+    pump(other, sizeof other);
+    assert(waits == before && !incoming.p && g1_live());
     pump(loop, sizeof loop);
     assert(!ex.usb && frames == 1);
     room = 0;
@@ -193,8 +213,19 @@ int main(void)
     comms_feedback();
     assert(!strcmp(toast, "LOOP SENT"));
 
+    /* A request wakes Comms early, without moving the packet deadline. */
     assert(app_sysex(loop, sizeof loop));
-    packet_interval();
+    assert(last_wait == 6);
+    before = waits;
+    tick();
+    tick();
+    assert(waits == before);
+    request('B');
+    assert(reply[12] == 1 && last_wait == 4 && !incoming.p);
+    for (int i = 0; i < 3; ++i) tick();
+    assert(reply[4] == 1);
+    tick();
+    assert(reply[4] == 'H');
     packet_interval();
     assert(reply[4] == 'D' && reply[5] == 0);
     assert(app_sysex(loop, sizeof loop));
@@ -211,12 +242,15 @@ int main(void)
     fail_tx = 0;
     room = 0;
     assert(app_sysex(loop, sizeof loop));
-    for (int i = 0; i < 5001; ++i) tick();
+    for (int i = 0; i < 5000; ++i) tick();
+    assert(ex.usb && last_wait == 1);
+    tick();
     assert(!ex.usb);
     assert(app_sysex(loop, sizeof loop));
     ++session;
     tick();
-    assert(!ex.usb);
+    comms_feedback();
+    assert(!ex.usb && !strcmp(toast, "LOOP NOT SENT"));
     room = 384;
     assert(app_sysex(loop, sizeof loop));
     packet_interval();

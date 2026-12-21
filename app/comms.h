@@ -35,13 +35,6 @@ static uint8_t ex_snapshot[H1_LOOP_MAX] __attribute__((aligned(4)));
 /* Latest status wins until Control next services the display. */
 static const char *comms_notice;
 static void ex_toast(const char *text) { comms_notice = text; }
-static void comms_feedback(void)
-{
-    if (comms_notice) {
-        h1_toast(comms_notice);
-        comms_notice = 0;
-    }
-}
 #else
 static void ex_toast(const char *text) { h1_toast(text); }
 #endif
@@ -90,12 +83,17 @@ static void ex_expire(void)
 
 enum CommResult { COMM_OTHER, COMM_HANDLED, COMM_EXPORT };
 
+static int ex_request(const uint8_t *p, uint32_t n)
+{
+    return n >= 4u && p[0] == 0x7Du && p[1] == 'h' && p[2] == '1' && p[3] == 'L';
+}
+
 static enum CommResult comm_dispatch(const uint8_t *p, uint32_t n)
 {
     ex_expire();
     if (g1_request(p, n) || g1_live())
         return COMM_HANDLED;
-    if (n < 4u || p[0] != 0x7Du || p[1] != 0x68u || p[2] != 0x31u || p[3] != 0x4Cu)
+    if (!ex_request(p, n))
         return COMM_OTHER;
     ex.usb = plat_usb_session();
     if (!ex.usb)
@@ -139,10 +137,17 @@ static int ex_unchanged(const struct LoopExport *loop)
 }
 #endif
 
-static int ex_ready(void)
+static uint32_t ex_delay(void)
 {
+    uint32_t elapsed;
     ex_expire();
-    return ex.usb && plat_ms() - ex.progress >= EX_GAP_MS && plat_sysex_room() >= sizeof ex_frame;
+    if (!ex.usb)
+        return 0;
+    elapsed = plat_ms() - ex.progress;
+    if (elapsed < EX_GAP_MS)
+        return EX_GAP_MS - elapsed;
+    /* No TX-room notification: poll only once the packet is due. */
+    return plat_sysex_room() < sizeof ex_frame ? 1u : 0u;
 }
 
 static void ex_header(const struct LoopExport *loop)
@@ -186,6 +191,16 @@ static void ex_end(const struct LoopExport *loop)
 }
 
 #ifdef G1_FREERTOS
+static void comms_feedback(void)
+{
+    /* Control sees disconnects even while Comms sleeps through a packet gap. */
+    ex_expire();
+    if (comms_notice) {
+        h1_toast(comms_notice);
+        comms_notice = 0;
+    }
+}
+
 /* Only Control submits. The borrowed frame remains owned by the caller until
  * the worker clears p. Neither dispatch nor a packet send yields to a peer. */
 static struct {
@@ -210,11 +225,12 @@ static int comm_receive(void)
 static int ex_wait(void)
 {
     while (ex.usb) {
-        g1_wait(1);
+        uint32_t delay = ex_delay();
+        if (!delay)
+            return ex.usb != 0;
+        g1_wait(delay);
         if (comm_receive())
             return 0; /* restart: unwind this snapshot before taking another */
-        if (ex_ready())
-            return 1;
     }
     return 0;
 }
@@ -250,6 +266,10 @@ static int comm_submit(const uint8_t *p, uint32_t n)
     if (!p)
         return 0;
     incoming.usb = plat_usb_session();
+    /* G1 owns even malformed g1 frames. Other traffic needs no handoff,
+     * but must still be swallowed during an exclusive backup. */
+    if (!(n >= 3u && p[0] == 0x7Du && p[1] == 'g' && p[2] == '1') && !ex_request(p, n))
+        return g1_live();
     incoming.n = n;
     incoming.p = p;
     g1_wake(G1_COMMS);
@@ -282,7 +302,7 @@ static int comm_submit(const uint8_t *p, uint32_t n)
 
 static void ex_step(void)
 {
-    if (!ex_ready() || !ex_unchanged(&bare_loop))
+    if (ex_delay() || !ex.usb || !ex_unchanged(&bare_loop))
         return;
     if (header_pending) {
         header_pending = 0;
