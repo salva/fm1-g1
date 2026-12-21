@@ -44,7 +44,12 @@ python3 tools/h1_stems.py "$out/stems.wav" --check
 mkdir -p "$out/bare/panel" "$out/scheduled"
 python3 tests/panel.py app/build/host/g1_host "$out/bare/panel"
 python3 tests/panel.py "$out/g1_host" "$out/scheduled"
-diff -qr "$out/bare/panel" "$out/scheduled"
+if [ "${G1_FORTH:-0}" = 1 ]; then
+    diff -qr -x bard.png "$out/bare/panel" "$out/scheduled"
+    python3 tests/artdiff.py "$out/bare/panel/bard.png" "$out/scheduled/bard.png"
+else
+    diff -qr "$out/bare/panel" "$out/scheduled"
+fi
 app/build/host/g1_host tests/stems.txt "$out/bare"
 app/build/host/g1_host tests/export.txt "$out/bare"
 cmp "$out/bare/export.syx" "$out/export.syx"

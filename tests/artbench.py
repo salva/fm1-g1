@@ -1,8 +1,8 @@
 """python3 tests/artbench.py [--native-vs-native] [--runs 3]
 
-Compare every frame before timing. The default candidate is compiled with
--DG1_FORTH=1 and must enter art_run exactly once per draw. Requires GNU
-linker --wrap support.
+Compare the VM exactly against redesigned native, then against original
+native with bounded BARD pixel differences. Time against original native.
+Requires GNU linker --wrap support.
 """
 import argparse
 from concurrent.futures import ThreadPoolExecutor
@@ -14,26 +14,35 @@ import subprocess
 import sys
 import tempfile
 
+from artdiff import bard_error, rgb565
+
 ROOT = Path(__file__).resolve().parents[1]
 CC = shlex.split(os.environ.get("CC", "cc"))
 FLAGS = ["-std=c11", "-O2", "-ffp-contract=off", "-Wl,--wrap=eng_post"]
 EXPECTED = {(name, a): 128 for name in ("COZY", "BARD", "TILT") for a in range(8)}
 
 
-def build(exe, forth):
+def build(exe, forth, paths=False):
     cmd = [*CC, *FLAGS, f"-DEXPECT_VM={int(forth)}", f"-DART_FRAMES={next(iter(EXPECTED.values()))}"]
     if forth:
         cmd += ["-DG1_FORTH=1", "-Wl,--wrap=art_run"]
+    if paths:
+        cmd += ["-DG1_ART_PATHS=1"]
     subprocess.run([*cmd, *sorted((ROOT / "core").glob("*.c")),
                     ROOT / "tests/artbench.c", "-lm", "-o", exe], check=True)
 
 
-def compare_field(streams, where, field, size, width):
+def read_pair(streams, where, field, size):
     a, b = (s.read(size) for s in streams)
     if len(a) != size or len(b) != size:
         raise ValueError(f"{where}: truncated {field} ({len(a)}, {len(b)} of {size})")
+    return a, b
+
+
+def compare_field(streams, where, field, size, width):
+    a, b = read_pair(streams, where, field, size)
     if a == b:
-        return
+        return a
     j = next(i for i in range(size) if a[i] != b[i])
     if field == "pixels":
         pos = 2 * j + int((a[j] ^ b[j]) & 15 == 0)
@@ -47,8 +56,33 @@ def compare_field(streams, where, field, size, width):
     raise ValueError(f"{where}: {field}{loc} native={x:#x} candidate={y:#x}")
 
 
-def compare(exes):
+def bard_pixels(where, a, b):
+    changed = error = 0
+    for x, y in zip(a, b):
+        if x != y:
+            lo, hi = abs((x & 15) - (y & 15)), abs((x >> 4) - (y >> 4))
+            changed += (lo != 0) + (hi != 0)
+            error += lo + hi
+    return bard_error(where, changed, error, 2 * len(a))
+
+
+def save_pair(path, pixels, palette, width):
+    from PIL import Image
+
+    colors = [rgb565(c) for c in memoryview(palette).cast("H")]
+    height = 2 * len(pixels[0]) // width
+    pair = Image.new("RGB", (2 * width, height))
+    for i, data in enumerate(pixels):
+        image = Image.new("RGB", (width, height))
+        image.putdata([colors[k] for byte in data for k in (byte & 15, byte >> 4)])
+        pair.paste(image, (i * width, 0))
+    pair.save(path)
+
+
+def compare(exes, allow_bard=False, captures=None):
     counts = {}
+    worst = {"changed": (-1, ""), "index MAE/12": (-1, "")}
+    print(f"Comparing {exes[0].name} vs {exes[1].name}", flush=True)
     with subprocess.Popen([exes[0], "trace"], stdout=subprocess.PIPE) as ref, \
          subprocess.Popen([exes[1], "trace"], stdout=subprocess.PIPE) as test:
         streams = ref.stdout, test.stdout
@@ -70,17 +104,30 @@ def compare(exes):
             if frame != counts.get(key, 0) or frame >= EXPECTED[key]:
                 raise ValueError(f"{where}: missing or duplicate frame")
             counts[key] = frame + 1
-            for field, n in (("pixels", size), ("palette", colors * 2),
-                             ("rng", 4), ("g_art", state)):
-                compare_field(streams, where, field, n, width)
+            if allow_bard and name == "BARD":
+                pixels = read_pair(streams, where, "pixels", size)
+                for metric, value in zip(worst, bard_pixels(where, *pixels)):
+                    if value > worst[metric][0]:
+                        worst[metric] = value, where
+            else:
+                compare_field(streams, where, "pixels", size, width)
+            palette = compare_field(streams, where, "palette", colors * 2, width)
+            compare_field(streams, where, "rng", 4, width)
+            compare_field(streams, where, "g_art", state, width)
+            if allow_bard and name == "BARD" and captures and frame in (60, 80):
+                save_pair(captures / f"bard-{start}-{frame}.png", pixels, palette, width)
         for proc in (ref, test):
             if proc.wait():
                 raise ValueError(f"{proc.args[0]} trace exited {proc.returncode}")
     for key, n in EXPECTED.items():
         if counts.get(key) != n:
             raise ValueError(f"{key}: got {counts.get(key, 0)} frames, expected {n}")
-    print(f"PASS: 24 starts × {next(iter(EXPECTED.values()))} frames; packed pixels, palette, "
-          "visible RGB565, RNG, active g_art and EV_CUE exact")
+    if allow_bard:
+        for metric, (value, where) in worst.items():
+            print(f"Worst {metric}: {value:.4%} ({where})")
+    scope = "COZY/TILT " if allow_bard else ""
+    print(f"PASS: 24 starts × {next(iter(EXPECTED.values()))} frames; {scope}packed pixels "
+          "and visible RGB565 exact; all palettes, RNG, active g_art and EV_CUE exact")
 
 
 def measure(exe):
@@ -108,6 +155,7 @@ def summary(runs, name):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--native-vs-native", action="store_true")
+    parser.add_argument("--captures", type=Path, help="save original | VM BARD PNG pairs here")
     parser.add_argument("--runs", type=int, default=3)
     parser.add_argument("--long", action="store_true", help="512 frames per start, including idle rearm")
     args = parser.parse_args()
@@ -115,16 +163,28 @@ def main():
         EXPECTED.update(dict.fromkeys(EXPECTED, 512))
     if args.runs < 1:
         parser.error("--runs must be positive")
+    if args.captures:
+        if args.native_vs_native:
+            parser.error("--captures requires the VM comparison")
+        args.captures.mkdir(parents=True, exist_ok=True)
     label = "native2" if args.native_vs_native else "G1_FORTH=1"
     version = subprocess.check_output([*CC, "--version"], text=True).splitlines()[0]
     print(f"Compiler: {version} ({shlex.join(CC + FLAGS)})", flush=True)
     with tempfile.TemporaryDirectory(prefix="artbench-") as tmp:
         exes = [Path(tmp) / s for s in ("native", label)]
-        with ThreadPoolExecutor(2) as pool:
-            list(pool.map(build, exes, [False, not args.native_vs_native]))
-        compare(exes)
+        redesigned = Path(tmp) / "native-paths"
+        with ThreadPoolExecutor(3) as pool:
+            jobs = [pool.submit(build, exes[0], False),
+                    pool.submit(build, exes[1], not args.native_vs_native)]
+            if not args.native_vs_native:
+                jobs.append(pool.submit(build, redesigned, False, paths=True))
+            for job in jobs:
+                job.result()
         if not args.native_vs_native:
-            print(f"PASS: {sum(EXPECTED.values()):,} candidate VM entries, one per draw")
+            compare([redesigned, exes[1]])
+        compare(exes, allow_bard=not args.native_vs_native, captures=args.captures)
+        if not args.native_vs_native:
+            print(f"PASS: {sum(EXPECTED.values()):,} candidate VM entries per trace, one per draw")
         # Fresh processes reset file statics. Alternate order, never time
         # concurrent draws or include comparison, trace I/O or startup.
         samples = [[], []]
