@@ -295,6 +295,11 @@ void app_init(void)
     input_ms = plat_ms() - 1u;
     host_was = 0;
     gain_now = 0;
+#ifdef PLAT_HOST
+    /* The simulator resets the port on `reboot`, but not `power` or
+     * plat_restart. All three start the device in USB peripheral mode. */
+    usbh_reboot();
+#endif
     discard_midi();
     comms_reset();
     h1_init(44100);
@@ -487,12 +492,16 @@ void app_ui_init(void)
 {
 #ifdef G1_FREERTOS
     g1_lcd_fence();
-    control_reset();
 #endif
     lcd_fill(0, 0, 240, 240, 0);
     h1_present_invalidate();
     g1_activity = plat_ms();
     h1_toast(fs.blocked ? "G1FS READ ONLY" : APP_NAME " " APP_VERSION);
+#ifdef G1_FREERTOS
+    /* Measure intervals between active passes, excluding the synchronous
+     * platform clear at boot or after returning from the updater. */
+    control_reset();
+#endif
 }
 
 void app_frame(void)

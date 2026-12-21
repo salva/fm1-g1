@@ -324,10 +324,9 @@ unsigned g1_wait(uint32_t ms)
         /* A relative timeout starts now, not at the last foreground poll.
          * Include unpumped ticks without flushing a long backlog in one pass. */
         uint32_t debt = elapsed_ms();
-        while (debt >= portMAX_DELAY - ms) {
-            g1_clock();
-            debt = elapsed_ms();
-        }
+        /* Never spin through tick debt or turn a finite wait into forever.
+         * Services use short deadlines; reject an unrepresentable wait. */
+        configASSERT(debt < portMAX_DELAY - ms);
         ms += debt;
     }
     return ulTaskNotifyTake(pdTRUE, ms) != 0;

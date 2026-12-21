@@ -16,7 +16,8 @@ void g1_pass(void);
 void g1_wake(enum G1Task task);       /* one pending bit, never yields */
 /* Outside critical sections, from boot return or first worker instruction:
  * 1 consumes all pending wakes, 0 means timeout. Zero polls, UINT32_MAX
- * waits indefinitely. Finite waits account for unpumped platform time. */
+ * waits indefinitely. Finite waits plus unpumped platform milliseconds
+ * must fit below UINT32_MAX. */
 unsigned g1_wait(uint32_t ms);
 uint32_t g1_stack_left(enum G1Task task); /* untouched bytes; Control unknown (0) */
 
