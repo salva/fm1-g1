@@ -1,8 +1,8 @@
-# FreeRTOS 10.6.2 en G1: cuatro servicios cooperativos
+# FreeRTOS 10.6.2 en G1: cinco servicios cooperativos
 
 La rama `experiment/freertos-10.6.2` parte de `3fd649e`. La variante es
 opcional. Para comparar, la compilación normal sigue sin planificador.
-No se ha probado aún en un FM-1 físico.
+Las medidas físicas de `docs/ART_FORTH.md` son anteriores a la tarea Render.
 
 ```sh
 # Desde la raíz, con los mismos JIELI_TOOLCHAIN y AC79_SDK de fm1-base
@@ -36,10 +36,10 @@ interrupción ni CPU1 llama al núcleo FreeRTOS.
    FreeRTOS que la pintarían. En **esta versión** `xPortStartScheduler`
    puede volver al bucle original con el planificador activo. Revisar esta
    propiedad antes de actualizar el núcleo.
-2. Los cinco TCB son estáticos. Control, LCD, Storage y Comms comparten
+2. Los seis TCB son estáticos. Control, LCD, Storage, Comms y Render comparten
    prioridad 1; Idle tiene prioridad 0. Dar prioridad superior a Control
    impediría que una cesión voluntaria dejase avanzar a los demás. Pilas
-   adicionales: LCD 4096 B, Storage 6144 B, Comms 4096 B e Idle 2048 B.
+   adicionales: LCD 4096 B, Storage 6144 B, Comms 4096 B, Render 6144 B e Idle 2048 B.
    No hay heap. El BSP amplía el límite inferior de
    pila; no aísla tareas. Hay centinelas, controles de rango al cambiar y
    medida de pila sin usar por CC 119 con lector activo. El SP guardado pertenece al
@@ -55,17 +55,38 @@ interrupción ni CPU1 llama al núcleo FreeRTOS.
 ## Propiedad y puntos de cesión
 
 * **Control** ejecuta el bucle de plataforma y alimenta el watchdog.
-  Atiende hasta ocho paquetes MIDI por pasada y es el único productor de
-  eventos musicales. Evalúa pulsaciones mantenidas antes de soltar botones
+  Atiende hasta ocho paquetes MIDI por pasada (16 con más de 24 pendientes).
+  Evalúa pulsaciones mantenidas antes de soltar botones
   aunque LCD siga ocupado. Una desconexión descarta los paquetes USB
   anteriores, sin perder los de TRS. El pánico tiene una marca independiente
   del canal y del espacio en la cola. CC 119 informa del intervalo máximo
-  entre pasadas y del número de desbordamientos.
+  entre pasadas (GAP US) y entre lecturas de entrada (INPUT, µs), la cola
+  máxima (Q), pérdidas TRS acumuladas (LOSS), desbordamientos del motor y
+  pilas libres (LSCRI: LCD, Storage, Comms, Render, Idle). Una pérdida TRS
+  corta el flujo dañado y solicita pánico para no dejar notas sostenidas.
+* **Render** duerme hasta recibir un encargo. Control sólo lo admite con la
+  superficie libre y tras la rotación anterior. `FREE → DRAWING → READY`
+  no forma cola: si LCD sigue ocupado, Control continúa leyendo entradas.
+  Al terminar LCD, Control publica una sola vez. No se repiten dibujos
+  atrasados. El límite de 60 Hz sigue en la plataforma.
+  El presupuesto de 1500 µs cuenta desde la lectura de entrada, incluyendo
+  otras tareas e interrupciones. Es un umbral de cesión, no una garantía.
+  Los puntos seguros incluyen primitivas después del paso SPI atómico,
+  bucles de la VM, filas de LAVA, textos estables y límites entre columnas.
+  La pila conserva la continuación nativa o de la VM, `Vis` y,
+  para PIP, las muestras del osciloscopio. INK lee el tempo al entrar.
+  Un cambio de instrumento descarta la imagen sin reiniciar el RNG ni
+  consumir la inicialización de la siguiente. Control y los avisos sonoros
+  de Render escriben en la misma cola de CPU0 sin ceder dentro de `post`.
+  Un pánico o cambio de instrumento invalida avisos del dibujo interrumpido.
+  La generación cambia al abrir una página o cambiar el significado de
+  las columnas de SEQ: no se publica una mezcla de LOOP y STEP.
 * **LCD** compara los colores reales y rota las dos superficies. Reserva la
   última imagen y su paleta, pero deja libre la otra para el siguiente dibujo.
   Las dos bandas RGB565 de 240 × 16 ocupan 15 360 bytes independientes.
   LCD cede tras la primera banda, al cambiar el milisegundo o tras cuatro
-  bandas. Durante el dibujo, Control puede convertir una banda libre o
+  bandas. Si SPI sigue ocupado cede hasta 32 veces por DMA, incluida la
+  última, antes de recurrir al timeout del BSP. Render puede convertir una banda libre o
   enviarla si SPI ha terminado, sin ceder dentro de esa operación. Antes de
   volver a rotar espera la última DMA o la recuperación SPI. SEND incluye
   tiempo de dibujo concurrente; no se suma a DRAW. Linux espera la entrega
@@ -77,24 +98,72 @@ interrupción ni CPU1 llama al núcleo FreeRTOS.
   los datos aún coinciden. GC puede suspenderse con la intención de borrado
   persistida; antes de borrar vuelve a comprobar 250 ms sin actividad,
   panel, FIFO, eventos, transporte, voces y silencio. Un nuevo SAVE o una
-  edición permite reintentar después de falta de espacio.
+  edición permite reintentar después de falta de espacio. Una comparación
+  interrumpida conserva el buzón ya duradero y sólo repite la comparación.
+  Entre víctimas de GC se da turno a cambios pendientes sin omitir una
+  recuperación obligatoria. Se miden los máximos de programación y borrado
+  (`storage.program_max_us`, `storage.erase_max_us`).
 * **Comms** procesa el SysEx prestado por Control antes de liberar la trama.
   Exporta una copia privada de LOOP en el lienzo de sistema `cv_px` durante
   el funcionamiento normal. Esto evita reservar otros 16396 B. Envía H/D/E
-  con al menos 6 ms entre paquetes y atiende peticiones durante la espera.
+  con al menos 6 ms entre paquetes y duerme hasta el plazo o una petición.
+  Control devuelve tramas ajenas sin despertar a Comms.
   La desconexión o 5 s sin progreso liberan el enlace. El backup exclusivo
   drena MIDI sin tocar notas, atiende una petición por vuelta y admite
   retransmisión. El host verifica las 4096 páginas y el CRC.
 
 `tools/rtos-platform.patch` se aplica únicamente a la copia de compilación.
+Al reintentar USB sin cable, Control separa el reset y la conexión al
+menos 25 ms sin detener el bucle. Ante un primer fallo de SIE espera al
+siguiente intento. El modo host y la desconexión cancelan la continuación.
+El arranque inicial y la recuperación conservan la secuencia síncrona.
 Antes de OTA o UBOOT se pausa Storage entre operaciones, se cancela Comms
-y se espera a LCD. Si OTA vuelve sin instalar, `app_ui_init` invalida la
+y se espera a Render y LCD. Si OTA vuelve sin instalar, `app_ui_init` invalida la
 pantalla y reanuda Storage. La ruta fatal se queda con el lienzo hasta el
 reinicio. Los sectores 0–3 (`[0,0x4000)`) del paquete RTOS deben coincidir
 con `7047d7a` antes de publicar el resultado local. CI también compara el
 cargador RAM `loader/ota.bin` con la compilación normal.
 
 ## Coste y pruebas
+
+### Render cooperativo (`217276a`)
+
+| Variante 0.2.0 | Imagen (B) | SRAM usada (B) | Libre tras reserva de 8192 B |
+|---|---:|---:|---:|
+| RTOS nativo, CPU1 | 565928 | 414448 | 52496 |
+| RTOS Forth, CPU1 | 513628 | 416496 | 50448 |
+| RTOS Forth, sólo CPU0 | 511672 | 412928 | 54016 |
+
+Respecto a la versión Forth de `55618ab`, el coste del conjunto fue de
+1784 B de imagen y 6352 B de SRAM. Frente al nativo actual, Forth ahorra
+52300 B de imagen. El margen de la pila Render se mide a partir del patrón
+intacto, no del tamaño deducido de la cadena de llamadas.
+
+`tools/bench_freertos.py` con `--forth` y su frase predeterminada de 6800 ms
+incluye grabación, reproducción, cambios de panel, 19 operaciones de flash y
+reintentos USB sin cable. En `fm1-live` 0.6.0 estricto:
+
+| Máximo (µs) | RTOS nativo | RTOS Forth |
+|---|---:|---:|
+| Entre pasadas de Control | 5387 | 4987 |
+| Entre lecturas de entrada | 4856 | 4829 |
+| Render sin ceder, IRQ incluida | 4795 | 4774 |
+| Audio, plazo 5805 | 2583 | 2499 |
+
+No hubo mitades de audio tardías, desbordamientos ni timeouts LCD.
+La primera versión con tarea Render aún dejó 44434 µs entre lecturas en
+nativo. Medir por tarea permitió distinguir la espera USB en Control de
+los textos y el sombreado del volumen en Render. El intervalo de lectura
+no incluye el tiempo hasta la salida analógica ni mide la latencia óptica.
+
+```sh
+emu=build/fm1-emu-0.6.0-linux-x86_64/fm1-live
+python3 tools/bench_freertos.py "$emu" --forth --max-input-us 8000
+# Copia de flash de prueba, arrancando en BARD. No se escribe en el FM-1.
+python3 tools/bench_input.py "$emu" build/freertos-forth/app/build/g1-0.2.0.fwsc flash.bin BARD
+```
+
+### Referencias previas
 
 Medidas históricas anteriores a las bandas independientes y a Art Forth:
 
@@ -155,7 +224,7 @@ registros y pila con interrupciones anidadas. Medir máximos de audio,
 latencia MIDI, rendimiento LCD y fallos USB con ocho voces, diez canales
 USB y guardados. Comparar también con una llamada directa a MIDI entre
 bandas: aún no se ha demostrado una ventaja de latencia por usar tareas.
-El cambio cooperativo no interrumpe dibujos largos ni el borrado de flash.
+El dibujo puede ceder, pero no se interrumpe el borrado físico de flash.
 Medir por separado la pausa física de programación de página y la de
 borrado de sector. Una variante con preempción requeriría otro puerto y
 sincronización explícita de los recursos compartidos.

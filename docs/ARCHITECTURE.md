@@ -26,9 +26,10 @@ audio frames, LED bits and changed screen rectangles out.
 
 ## Two threads
 
-`h1_render` runs in the audio interrupt. Everything else (`h1_key`, `h1_button`, `h1_encoder`,
-`h1_frame`, `h1_present`) runs in the main loop. The UI reaches the engine through a small
-single-writer event queue; the engine publishes a snapshot (voice envelopes, levels, a scope
+`h1_render` runs in the audio interrupt. Input, drawing and presentation run in
+the CPU0 foreground (the main loop or cooperative tasks). The UI reaches the
+engine through a small event queue. Input and picture cues are serialized:
+neither producer can switch tasks inside publication. The engine publishes a snapshot (voice envelopes, levels, a scope
 buffer) that the picture reads.
 
 ## Two cores
@@ -122,8 +123,12 @@ An unused palette change needs no transfer. Startup forces a complete repaint.
    Each rectangle is 8 or 16 lines tall. While DMA reads one band the other
    can hold a staged rectangle. Synchronize before changing the window. On
    timeout stop SPI, restore its configuration, cancel iteration and repaint.
-6. On FreeRTOS hardware, once A is immutable, `h1_frame_dedicated()` draws B.
-   Its non-yielding poll advances the same transfer as the cooperative LCD task.
+6. On FreeRTOS hardware, once A is immutable, Render draws B with
+   `h1_frame_sliced()`. A non-yielding poll advances the same transfer as
+   the LCD task. A separate checkpoint can switch tasks **after** the poll,
+   inside the instrument drawing body with a private `Vis`, during safe
+   overlay operations and between settings columns. Control
+   continues processing input and defers publication while LCD owns A.
    Fence the final DMA before swapping again, changing SPI speed or handing the
    display to another owner. An empty iterator alone does not release a staged
    band or an in-flight DMA. The synchronous port drains before drawing again.
