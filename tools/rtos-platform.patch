@@ -1,0 +1,34 @@
+diff --git a/device/main_fm1.c b/device/main_fm1.c
+--- a/device/main_fm1.c
++++ b/device/main_fm1.c
+@@ -1429,6 +1429,8 @@
+ #ifdef APP_LOOP
+         app_loop();                                 /* the app's background (a radio's tasks) */
+ #endif
++        if (comms_exclusive())
++            continue;                               /* only the backup owner may dispatch */
+ #ifdef APP_SYSEX
+         plat_sysex_hold();                          /* (a stream the app left open: let go, so replies go out) */
+ #endif
+@@ -1468,6 +1470,7 @@
+ #endif
+         if (usb.ota_req) {
+             usb.ota_req = 0;
++            service_quiesce();
+             app_panic();                            /* silence: the update rewrites the flash */
+             fm1_clock_restore();                    /* (the update loader at the stock clock) */
+             if (flash_ok)
+@@ -1480,9 +1483,11 @@
+ #endif
+             app_ui_init();
+         }
+-        if (usb.uboot_req)
++        if (usb.uboot_req) {
++            service_quiesce();
+             enter_uboot("UBOOT (USB)");
+-        if (fm1_ms - last_frame >= 16u) {           /* ~60 frames/s at most; input in between */
++        }
++        if (fm1_ms - last_frame >= 16u && !g1_lcd_pending()) {
+             last_frame = fm1_ms;
+             fm1b_dbg.ui_frames++;
+             fm1b_dbg.stage = 5;

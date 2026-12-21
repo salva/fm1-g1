@@ -1,5 +1,6 @@
 """Stage an independent fm1-base build, keeping the recovery binary intact."""
 import fcntl
+import hashlib
 import os
 from pathlib import Path
 import shutil
@@ -20,11 +21,16 @@ target = published.with_suffix('.stage')
 target.mkdir(parents=True, exist_ok=True)
 (target / 'docs/img').mkdir(parents=True, exist_ok=True)
 shutil.copy('docs/img/cozy.png', target / 'docs/img')
-for source in ('app', 'core'):
+for source in ('app', 'core', 'base'):
     dst = target / source
     if dst.exists():
         shutil.rmtree(dst)
-    shutil.copytree(source, dst, ignore=shutil.ignore_patterns('build', 'node_modules'))
+    shutil.copytree(source, dst, ignore=shutil.ignore_patterns('build', 'node_modules', '.git', '__pycache__'))
+
+# Only the staged FM-1 loop needs these hooks. Keep the patch checked against
+# the pinned platform so a platform upgrade cannot quietly bypass a fence.
+base = target / 'base'
+subprocess.run(['git', 'apply', '--directory=' + str(base), 'tools/rtos-platform.patch'], check=True)
 
 app = target / 'app'
 header = app / 'app.h'
@@ -40,10 +46,22 @@ if text.count(original) != 1:
 config.write_text(text.replace(original, '''o2 = ["../core/*.c", "rtos/kernel/tasks.c", "rtos/kernel/list.c", "rtos/scheduler.c"]
 include = ["rtos", "rtos/kernel/include"]
 device_include = ["rtos/freestanding"]
-asm = ["../../../base/ble/shim/ctx.S"]'''))
-result = subprocess.run([sys.executable, 'base/tools/build.py', str(app), *sys.argv[1:]])
+asm = ["../base/ble/shim/ctx.S"]'''))
+result = subprocess.run([sys.executable, str(base / 'tools/build.py'), str(app), *sys.argv[1:]])
 if result.returncode:
     sys.exit(result.returncode)
+
+if '--host' not in sys.argv:
+    # fm1pkg_make.ufw: 20 identity markers before the first file at 0x400.
+    # Compare the complete four SPL sectors with G1 7047d7a, including JLFS
+    # metadata, not just the SDK's input file. Fail before publishing.
+    package, = (app / 'build').glob('*.fwsc')
+    with package.open('rb') as f:
+        f.seek(0x400 + 20)
+        boot = f.read(0x4000)
+    if hashlib.sha256(boot).hexdigest() != 'f36f2ab8cd6f3ff14e4b4453a15909ff24132fbc9d76f81e70d42e532c0a99be':
+        sys.exit('Boot sectors differ from the G1 reference image')
+    print('Boot sectors 0..3 identical to G1 7047d7a')
 
 # Only replace the previous successful build once the candidate passes.
 old = published.with_suffix('.previous')
