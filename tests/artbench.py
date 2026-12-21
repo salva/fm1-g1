@@ -14,7 +14,7 @@ import subprocess
 import sys
 import tempfile
 
-from artdiff import bard_error, rgb565
+from artdiff import LIMITS, art_error, rgb565
 
 ROOT = Path(__file__).resolve().parents[1]
 CC = shlex.split(os.environ.get("CC", "cc"))
@@ -58,14 +58,14 @@ def compare_field(streams, where, field, size, width):
     raise ValueError(f"{where}: {field}{loc} native={x:#x} candidate={y:#x}")
 
 
-def bard_pixels(where, a, b):
+def art_pixels(name, where, a, b):
     changed = error = 0
     for x, y in zip(a, b):
         if x != y:
             lo, hi = abs((x & 15) - (y & 15)), abs((x >> 4) - (y >> 4))
             changed += (lo != 0) + (hi != 0)
             error += lo + hi
-    return bard_error(where, changed, error, 2 * len(a))
+    return art_error(name, where, changed, error, 2 * len(a))
 
 
 def save_pair(path, pixels, palette, width):
@@ -81,9 +81,9 @@ def save_pair(path, pixels, palette, width):
     pair.save(path)
 
 
-def compare(exes, expected, selection, allow_bard=False, captures=None):
+def compare(exes, expected, selection, allow_art=False, captures=None):
     counts = {}
-    worst = {"changed": (-1, ""), "index MAE/12": (-1, "")}
+    worst = {}
     print(f"Comparing {exes[0].name} vs {exes[1].name}", flush=True)
     with subprocess.Popen([exes[0], "trace", *selection], stdout=subprocess.PIPE) as ref, \
          subprocess.Popen([exes[1], "trace", *selection], stdout=subprocess.PIPE) as test:
@@ -106,29 +106,27 @@ def compare(exes, expected, selection, allow_bard=False, captures=None):
             if frame != counts.get(key, 0) or frame >= expected[key]:
                 raise ValueError(f"{where}: missing or duplicate frame")
             counts[key] = frame + 1
-            if allow_bard and name == "BARD":
+            if allow_art and name in LIMITS:
                 pixels = read_pair(streams, where, "pixels", size)
-                for metric, value in zip(worst, bard_pixels(where, *pixels)):
-                    if value > worst[metric][0]:
-                        worst[metric] = value, where
+                for metric, value in zip(("changed", "index MAE/12"), art_pixels(name, where, *pixels)):
+                    if value > worst.get((name, metric), (-1, ""))[0]:
+                        worst[name, metric] = value, where
             else:
                 compare_field(streams, where, "pixels", size, width)
             palette = compare_field(streams, where, "palette", colors * 2, width)
             compare_field(streams, where, "rng", 4, width)
             compare_field(streams, where, "g_art", state, width)
-            if allow_bard and name == "BARD" and captures and frame in (60, 80):
-                save_pair(captures / f"bard-{start}-{frame}.png", pixels, palette, width)
+            if allow_art and name in LIMITS and captures and frame in (60, 80):
+                save_pair(captures / f"{name.lower()}-{start}-{frame}.png", pixels, palette, width)
         for proc in (ref, test):
             if proc.wait():
                 raise ValueError(f"{proc.args[0]} trace exited {proc.returncode}")
     for key, n in expected.items():
         if counts.get(key) != n:
             raise ValueError(f"{key}: got {counts.get(key, 0)} frames, expected {n}")
-    bounded = allow_bard and ("BARD", 0) in expected
-    if bounded:
-        for metric, (value, where) in worst.items():
-            print(f"Worst {metric}: {value:.4%} ({where})")
-    scope = " (BARD bounded)" if bounded else ""
+    for (_, metric), (value, where) in worst.items():
+        print(f"Worst {metric}: {value:.4%} ({where})")
+    scope = " (artwork bounded as above)" if worst else ""
     print(f"PASS: {len(expected)} starts × {next(iter(expected.values()))} frames; "
           f"packed pixels and visible RGB565 exact{scope}; all palettes, RNG, full g_art and EV_CUE exact")
 
@@ -159,7 +157,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--native-vs-native", action="store_true")
     parser.add_argument("--only", type=str.upper, choices=ALGOS, help="run one instrument")
-    parser.add_argument("--captures", type=Path, help="save original | VM BARD PNG pairs here")
+    parser.add_argument("--captures", type=Path, help="save original | VM artwork PNG pairs here")
     parser.add_argument("--runs", type=int, default=3)
     parser.add_argument("--long", action="store_true", help="512 frames per start, including idle rearm")
     args = parser.parse_args()
@@ -187,7 +185,7 @@ def main():
                 job.result()
         if not args.native_vs_native:
             compare([redesigned, exes[1]], expected, selection)
-        compare(exes, expected, selection, allow_bard=not args.native_vs_native, captures=args.captures)
+        compare(exes, expected, selection, allow_art=not args.native_vs_native, captures=args.captures)
         if not args.native_vs_native:
             print(f"PASS: {sum(expected.values()):,} candidate VM entries per trace, one per draw")
         # Fresh processes reset file statics. Alternate order, never time

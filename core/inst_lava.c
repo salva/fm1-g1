@@ -15,6 +15,7 @@
  */
 #include "internal.h"
 #include "dsp.h"
+#include "artpath.h"
 
 /* ---- sound ------------------------------------------------------------------------------ */
 static struct {
@@ -148,6 +149,29 @@ static f32 cross(f32 a, f32 b)
     return d != 0.0f ? (f32)CELL * a / d : 0.0f;
 }
 
+#if G1_ART_PATHS
+/* Keep one pending midpoint per column plus the one to the left.
+ * The top/left crossings are guaranteed by the same two field values
+ * in the previous cell. Keep a snapshot for two-segment saddle cells. */
+_Static_assert(GN <= 64, "contour scratch");
+static SMALL void contour_span(int p, int q, const f32 *x, const f32 *y,
+                               const ArtPoint *incoming, int i, int j, f32 w, f32 a)
+{
+    ArtPoint mid = {(x[p]+x[q])*0.5f, (y[p]+y[q])*0.5f};
+    for (int k = 0; k < 2; k++) {
+        int edge = k ? q : p;
+        ArtPoint at = {x[edge], y[edge]};
+        if ((edge == 0 && !j) || (edge == 1 && i == GN-2) ||
+            (edge == 2 && j == GN-2) || (edge == 3 && !i))
+            g_line(at.x, at.y, mid.x, mid.y, w, a);
+        else if (edge == 0 || edge == 3)
+            art_join(incoming[edge == 3], at, mid, w, a);
+        else
+            art_scratch.points[edge == 1 ? GN-1 : i] = mid;
+    }
+}
+#endif
+
 static void contour(f32 level, f32 w, f32 a)
 {
     f32 *field = g_art.lava.field;
@@ -161,11 +185,16 @@ static void contour(f32 level, f32 w, f32 a)
             if (m == 0 || m == 15)
                 continue;
             /* where the line crosses each edge: top, right, bottom, left */
-            ex[0] = x0 + cross(fa, fb); ey[0] = y0;
-            ex[1] = x0 + (f32)CELL; ey[1] = y0 + cross(fb, fc);
-            ex[2] = x0 + cross(fd, fc); ey[2] = y0 + (f32)CELL;
-            ex[3] = x0; ey[3] = y0 + cross(fa, fd);
+            if ((fa > 0) != (fb > 0)) { ex[0] = x0 + cross(fa, fb); ey[0] = y0; }
+            if ((fb > 0) != (fc > 0)) { ex[1] = x0 + (f32)CELL; ey[1] = y0 + cross(fb, fc); }
+            if ((fd > 0) != (fc > 0)) { ex[2] = x0 + cross(fd, fc); ey[2] = y0 + (f32)CELL; }
+            if ((fa > 0) != (fd > 0)) { ex[3] = x0; ey[3] = y0 + cross(fa, fd); }
+#if G1_ART_PATHS
+            ArtPoint incoming[2] = {art_scratch.points[i], art_scratch.points[GN-1]};
+#define SEG(p, q) contour_span(p, q, ex, ey, incoming, i, j, w, a)
+#else
 #define SEG(p, q) g_line(ex[p], ey[p], ex[q], ey[q], w, a)
+#endif
             switch (m) {
             case 1: case 14: SEG(3, 0); break;
             case 2: case 13: SEG(0, 1); break;

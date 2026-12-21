@@ -7,6 +7,11 @@
 static f32 points[128], width, ink;
 static int count, closed, calls;
 
+void g_line(f32 x, f32 y, f32 u, f32 v, f32 w, f32 a)
+{
+    g_poly((f32[]){x, y, u, v}, 2, 0, w, a);
+}
+
 void g_poly(const f32 *xy, int n, int loop, f32 w, f32 a)
 {
     assert(n >= 2 && n <= 64);
@@ -26,6 +31,11 @@ void g_fill(const f32 *xy, int n, f32 a)
 
 int main(void)
 {
+    art_join((ArtPoint){0,0}, (ArtPoint){3,4}, (ArtPoint){6,0}, 1, 1);
+    assert(count == 3 && points[2] == 3 && points[3] == 2);
+    art_join((ArtPoint){0,0}, (ArtPoint){1,0}, (ArtPoint){6,0}, 1, 1);
+    assert(count == 2 && points[2] == 6);
+    calls = 0;
     const int8_t tri[] = {2,1, -2,3, 1,4,0, 1,0,-1};
     const int8_t arch[] = {1,0, 0,0, 3,0,16, 16,16, 16,0};
     int8_t lines[4 + 64*3] = {63,0, 0,0};

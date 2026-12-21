@@ -1,11 +1,31 @@
 #include "artpath.h"
 
 #if G1_ART_PATHS
+ArtPathScratch art_scratch;
+
+/* Short spans only. Cubic controls (a + 2*knot)/3 and (b + 2*knot)/3
+ * give a uniform quadratic B-spline span between edge midpoints.
+ * Sample at half time; omit that vertex on nearly straight spans. */
+SMALL void art_join(ArtPoint a, ArtPoint knot, ArtPoint b, f32 width, f32 ink)
+{
+    f32 dx = b.x-a.x, dy = b.y-a.y;
+    f32 area = dx*(knot.y-a.y) - dy*(knot.x-a.x);
+    /* Perpendicular midpoint error <= 0.30 px, regardless of spacing. */
+    if (area*area <= 0.36f*(dx*dx + dy*dy)) {
+        g_line(a.x, a.y, b.x, b.y, width, ink);
+    } else {
+        f32 xy[] = {a.x, a.y, (a.x + 2*knot.x + b.x)*0.25f,
+                    (a.y + 2*knot.y + b.y)*0.25f, b.x, b.y};
+        g_poly(xy, 3, 0, width, ink);
+    }
+}
+
 SMALL void art_path(const int8_t *path, f32 x, f32 y, f32 ux, f32 uy, f32 vx, f32 vy, f32 width, f32 ink)
 {
     /* Main-loop scratch. Cubics share endpoints: each pending right half costs three pairs. */
     enum { TOP = 6 * 6 };
-    static f32 xy[2 * 64], work[TOP + 8];
+    static f32 work[TOP + 8];
+    f32 *xy = art_scratch.xy;
     int left = path[0], closed = path[1], n = 0;
     path += 2;
     if (left < 1 || left >= 64 || width < 0 || (!width && (left < 2 || left > 7))) return;

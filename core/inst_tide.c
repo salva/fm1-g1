@@ -9,6 +9,7 @@
  */
 #include "internal.h"
 #include "dsp.h"
+#include "artpath.h"
 
 /* ---- sound ------------------------------------------------------------------------------ */
 static struct {
@@ -276,6 +277,25 @@ static void sky(int algo, f32 a, const Vis *vis, f32 mx, f32 my, f32 H)
     }
 }
 
+static SMALL void wave_stroke(const f32 *xy, int n, f32 w, f32 a)
+{
+#if G1_ART_PATHS
+    ArtPoint prev = {xy[0], xy[1]};
+    for (int i = 1; i < n-1; i++) {
+        ArtPoint knot = {xy[2*i], xy[2*i+1]};
+        ArtPoint next = {xy[2*i+2], xy[2*i+3]};
+        if (i < n-2) {
+            next.x = (knot.x + next.x)*0.5f;
+            next.y = (knot.y + next.y)*0.5f;
+        }
+        art_join(prev, knot, next, w, a);
+        prev = next;
+    }
+#else
+    g_poly(xy, n, 0, w, a);
+#endif
+}
+
 static SMALL void wave_path(f32 *xy, f32 u, f32 y0, f32 amp, f32 dir, f32 surge, f32 drift, f32 ab)
 {
     int i, j;
@@ -312,9 +332,9 @@ static SMALL void wave_path(f32 *xy, f32 u, f32 y0, f32 amp, f32 dir, f32 surge,
             whirl(&wxy[2 * n], &wxy[2 * n + 1]);
             n++;
         }
-        g_poly(wxy, n, 0, 1.3f + 2.0f * u, 0.3f + 0.7f * u);
+        wave_stroke(wxy, n, 1.3f + 2.0f * u, 0.3f + 0.7f * u);
     } else
-        g_poly(xy, NPT, 0, 1.3f + 2.0f * u, 0.3f + 0.7f * u);
+        wave_stroke(xy, NPT, 1.3f + 2.0f * u, 0.3f + 0.7f * u);
 }
 
 static SMALL void glints(const f32 *xy, int k, f32 u, f32 dir, f32 t, f32 cx, f32 half, f32 gl)
