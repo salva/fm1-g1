@@ -17,7 +17,8 @@ static struct {
 #if G1_CTL_VM
     uint32_t span[CONTROL_ROOT_CELLS + CONTROL_CHILD_CELLS];
     unsigned enter, release, armed, revision, permit;
-    uint32_t armed_at;
+    uint32_t armed_at, held_keys, held_buttons, called;
+    unsigned calls, notices;
 #else
     /* Host stand-in for linker bounds. Only committed intervals count as
      * live storage. This array is never part of a device build. */
@@ -72,6 +73,12 @@ static void control_notice(unsigned number, unsigned text)
 }
 
 #if G1_CTL_VM
+static int control_chord(void)
+{
+    return turn.buttons == ((1u << B_EDIT) | (1u << B_SAVE)) &&
+           !(btn_was & ~(1u << B_EDIT)) && !turn.keys && !keys_was;
+}
+
 /* Writable child fields are presentation, never authority. Derive a
  * single-use grant from the real panel before dispatch, not from calls
  * made by the program (which could repeat within one sample). */
@@ -79,9 +86,7 @@ static void control_authorize(void)
 {
     unsigned down = turn.buttons & ~btn_was;
     if (!turn.child) {
-        turn.enter = turn.buttons == ((1u << B_EDIT) | (1u << B_SAVE)) &&
-                     (down & (1u << B_SAVE)) && !(btn_was & ~(1u << B_EDIT)) &&
-                     !turn.keys && !keys_was && !fs.blocked && !work_busy() &&
+        turn.enter = control_chord() && !fs.blocked && !work_busy() &&
                      h1_loop_quiet() && !h1_voices_active();
         return;
     }
@@ -122,6 +127,20 @@ static void control_authorize(void)
 
 static void control_word(unsigned word, ArtCell *s)
 {
+#if G1_CTL_VM
+    /* One budget across both entries. Bound even cheap field traffic;
+     * reserve two toasts for a pending request and its completion. */
+    const uint32_t once = (1u << CW_BUSY_Q) | (1u << CW_OPEN_CHILD) |
+        (1u << CW_CLOSE_CHILD) | (1u << CW_CANCEL_EDIT) | (1u << CW_RETRY_SAVE) |
+        (1u << CW_SUBMIT) | (1u << CW_ACK);
+    uint32_t bit = word < 32 ? (1u << word) & once : 0;
+    if (++turn.calls > 64 || (turn.called & bit) ||
+        ((word == CW_NOTICE || word == CW_NUMBERED_NOTICE) && ++turn.notices > 2)) {
+        turn.fault = 1;
+        return;
+    }
+    turn.called |= bit;
+#endif
 #define FIELD(owner, name) \
     case CW_##name##_GET: s->u = control_cell(turn.owner, CF_##name, 0, 0); break; \
     case CW_##name##_SET: control_cell(turn.owner, CF_##name, 1, s->u); break
@@ -164,8 +183,20 @@ static void control_word(unsigned word, ArtCell *s)
         break;
     case CW_CONSUME: turn.consume = 1; break;
     case CW_FAULT: turn.fault = 1; break;
-    case CW_CANCEL_EDIT: turn.cancel = 1; break;
-    case CW_RETRY_SAVE: storage.retry = 1; break;
+    case CW_CANCEL_EDIT:
+#if G1_CTL_VM
+        /* EDIT was delivered before SAVE completed the chord. Even a
+         * busy or read-only browser must cancel that pending tap. */
+        if (!turn.consume || !control_chord() || !(turn.held_buttons & (1u << B_EDIT))) break;
+#endif
+        turn.cancel = 1;
+        break;
+    case CW_RETRY_SAVE:
+#if G1_CTL_VM
+        if (!(turn.held_buttons & ~turn.buttons & (1u << B_SAVE))) break;
+#endif
+        storage.retry = 1;
+        break;
     case CW_EXISTS_Q:
     case CW_REVISION:
         if (s->u < 1 || s->u > 32) { turn.fault = 1; break; }
@@ -203,11 +234,26 @@ static void control_word(unsigned word, ArtCell *s)
 static void control_panel(void)
 {
     if (turn.cancel) h1_cancel_edit();
+#if G1_CTL_VM
+    /* Only the physical down edge can acquire a press. Its owner keeps
+     * the matching up edge even if the program changes its mind mid-hold. */
+    uint32_t keys = turn.held_keys & ~turn.keys;
+    uint32_t buttons = turn.held_buttons & ~turn.buttons;
     if (!turn.consume) {
-        for (unsigned k = 0; k < NKEYS; k++)
-            if ((turn.keys ^ keys_was) >> k & 1u) h1_key(k, turn.keys >> k & 1u);
-        for (unsigned k = 0; k < NB; k++)
-            if ((turn.buttons ^ btn_was) >> k & 1u) h1_button(k, turn.buttons >> k & 1u);
+        keys |= turn.keys & ~keys_was;
+        buttons |= turn.buttons & ~btn_was;
+    }
+    turn.held_keys ^= keys;
+    turn.held_buttons ^= buttons;
+#else
+    uint32_t keys = turn.consume ? 0 : turn.keys ^ keys_was;
+    uint32_t buttons = turn.consume ? 0 : turn.buttons ^ btn_was;
+#endif
+    for (unsigned k = 0; k < NKEYS; k++)
+        if (keys >> k & 1u) h1_key(k, turn.keys >> k & 1u);
+    for (unsigned k = 0; k < NB; k++)
+        if (buttons >> k & 1u) h1_button(k, turn.buttons >> k & 1u);
+    if (!turn.consume) {
         for (unsigned k = 0; k < NE; k++)
             if (turn.delta[k]) {
                 g1_activity = turn.now;
@@ -271,6 +317,7 @@ static void control_turn(unsigned frame, uint32_t keys, uint32_t btn, uint32_t n
 {
 #if G1_CTL_VM
     unsigned fuel = 512;
+    turn.calls = turn.notices = turn.called = 0;
 #else
     unsigned fuel = CONTROL_FUEL;
     if (fuel < CONTROL_FUEL) turn.fault = 1;
