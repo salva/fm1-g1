@@ -32,6 +32,16 @@ def check(core, root, tmp):
             lib.smp_read(c.c_void_p(zones+36*i), reader, 65536, c.c_float(1),
                          c.c_void_p(block.ctypes.data), len(block), 0)
         np.testing.assert_allclose(out[2:], ref, rtol=3e-7, atol=1e-8, err_msg=f'zone {i}')
+        # Compare batched traversal to the same phase sampled from the 1x path.
+        for stride in (3, 4):
+            expected = out[stride-1::stride]
+            fast = np.empty_like(expected)
+            reader = c.create_string_buffer(28)
+            for start in range(0, len(fast), 32):
+                block = fast[start:start+32]
+                lib.smp_read(c.c_void_p(zones+36*i), reader, stride*65536, c.c_float(1),
+                             c.c_void_p(block.ctypes.data), len(block), 0)
+            np.testing.assert_array_equal(fast, expected)
     assert offset == len(bank)
     print('XQ reader: all zones and loop wraps match')
 

@@ -69,6 +69,13 @@ held playback, releases and retriggering with the display running. The
 longest audio callback in µs (256 frames at 44.1 kHz), not interrupt latency.
 
 The staged XQ bank lives in read-only firmware flash. The host generates a
-4-bit delta table and a scale per zone. The device reads packed codes at
+4-bit transition table (signed delta and next step) and a scale per zone.
+The device reads packed codes at
 the current phase, retaining the predictor and IMA index per reader; the
 loop point restarts from its own block header. No decoded bank is resident.
+
+The scalar prototype missed deadlines in six high-register BARD cases.
+With three-code batching the dual-core Forth simulator fixture passed 34
+eight-voice cases with no late halves or event overflows. Longest callback:
+5048 µs on SHAWM (MIDI 110–117), versus 5805 µs available. These are short
+simulator tests, not a bound for arbitrary projects or physical hardware.

@@ -48,9 +48,13 @@ def stage(core, root):
     steps = (core / 'plunk_data.c').read_text().split('plunk_steps[89]')[1].split('{')[1].split('}')[0]
     sizes = list(map(int, re.findall(r'\d+', steps)))
     assert len(sizes) == 89
-    out.append('const uint16_t xq_delta[89][8] = {')
-    for s in sizes:
-        out.append('{' + ','.join(str((s >> 3) + sum(s >> (2-j) for j in range(3) if m & (1 << j)))
-                                  for m in range(8)) + '},')
+    out.append('const int32_t xq_transition[89][16] = {')
+    for step, s in enumerate(sizes):
+        codes = []
+        for m in range(16):
+            delta = (s >> 3) + sum(s >> (2-j) for j in range(3) if m & (1 << j))
+            next_step = max(0, min(88, step + (2*(m % 4)+2 if m & 4 else -1)))
+            codes.append(str((-delta if m & 8 else delta)*256 + next_step))
+        out.append('{' + ','.join(codes) + '},')
     out.append('};')
     source.write_text('\n'.join(out)+'\n')

@@ -62,6 +62,8 @@ if __name__ == '__main__':
     cases += [(8, 7, 42), (12, 3, 42), (12, 5, 64), (8, 5, 58)]
     cases += [(i, a, 96) for i, a in [(12, 5), (12, 7), (8, 7), (8, 5)]]
     cases += [(12, a, 110) for a in range(3, 8)]
+    # Cross the three-code fast-path threshold within a chord.
+    cases += [(12, a, k) for a, k in [(3, 99), (4, 108), (5, 99), (6, 106), (7, 99)]]
     with ThreadPoolExecutor(args.jobs) as pool:
         results = list(pool.map(run, [(args.emulator.resolve(), v, *case)
                                      for v in (['-xq', ''] if args.baseline else ['-xq']) for case in cases]))
