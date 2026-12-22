@@ -23,6 +23,13 @@ turn K1 3
 tap SAVE
 turn K1 3
 wait 800
+""" + 'key 7 down\nwait 80\nkey 7 up\nwait 60\n' * 14 + """wait 1000
+midi B0 7B 00
+wait 50
+usb unplug
+wait 50
+usb plug
+wait 100
 """
 DECL = """
 extern int g1_delayed;
@@ -149,7 +156,7 @@ def main():
         shutil.copyfile(ROOT/'docs/img/cozy.png', root/'docs/img/cozy.png')
         (root/'script').write_text((CASES/'trace.txt').read_text() + TAIL)
         plain = run(stage/'app/build/host/g1_host', root/'script', root/'plain', env)
-        assert plain == (CASES/'trace.expected').read_text()
+        assert plain == (CASES/'trace.expected').read_text(), plain
         instrument(root)
         for module in modules:
             module.install(root)
@@ -160,4 +167,6 @@ def main():
 
 
 if __name__ == '__main__':
+    if not __debug__:
+        sys.exit('trace verification requires Python assertions')
     main()

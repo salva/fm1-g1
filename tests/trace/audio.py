@@ -89,3 +89,8 @@ def verify(records, delayed):
     # Require the MIDI-originated pair at the actual voice/arp router.
     assert [r[2:] for r in midi] == [(60, 1, 256 | 100), (60, 0, 256)], midi
     assert midi[0][1] < midi[1][1], midi
+    # COZY's repeated key cue, a channel-filtered CC123 and the emergency
+    # USB disconnect cut must actually exercise both command paths.
+    observed = [(r[0], r[2]) for r in records if r[0] in ('audio.cue', 'audio.panic')]
+    assert observed == [('audio.cue', 4), ('audio.panic', 1), ('audio.panic', 0)], observed
+    assert sum(r[0] == 'audio.apply' for r in records) == 1
