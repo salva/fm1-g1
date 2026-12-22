@@ -106,6 +106,15 @@ First host checks against `e2cf5a3`:
   browser replays observe the current implementation; they do not capture
   every intermediate worker transition.
 
+For the isolated supervisor batch (`5d7114b`), accept one documented
+exception to byte identity against `e2cf5a3`: the BSP hashes every app
+header, even an unused one. Only the three `FM1B_BUILD` literals changed
+(`B7E46168` → `0ECF8ED1` at byte offsets 48158, 49422 and 49438 in
+`g1.bin`). The new ID distinguishes crash records and resets the CPU2
+fallback bar for a new build. Keep that behavior. Both images occupy
+427,660 bytes with 47,096 bytes free SRAM. This comparison does not
+measure the future cost of connecting the supervisor to the VM.
+
 1. Instrument the boundaries of `app/app.c`, `core/ui.c`, `core/synth.c`,
    `app/rtos/{control,render,storage}.h` and `core/sound_library.c`. Inventory
    each shared field, all writers including audio, and all reads across a
