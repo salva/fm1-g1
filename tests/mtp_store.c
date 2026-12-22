@@ -7,6 +7,7 @@
 #include "../app/bytes.h"
 
 #define G1_MTP 1
+#include "../app/mtp.h"
 #define G1_FREERTOS 1
 #define G1_DYNAMIC 1
 #define G1_SYSTEM 1
@@ -25,6 +26,8 @@ void (*g_poll_fn)(void);
 
 static uint8_t flash[1048576], unmapped[4096];
 static unsigned ops;
+static MtpEntry prior[MTP_KEYS];
+static unsigned watching;
 static void check_io(int erase);
 #define US(t) (t)
 static uint32_t plat_ticks24(void) { return 0; }
@@ -35,6 +38,10 @@ static const uint8_t *plat_data(unsigned off)
 }
 static int st_read(unsigned off, void *p, unsigned n)
 {
+    if (watching) {
+        assert(!memcmp(prior, mtp_catalog, sizeof prior));
+        ++watching;
+    }
     assert(off + n <= sizeof flash);
     memcpy(p, flash + off, n);
     return 0;
@@ -151,7 +158,11 @@ int main(void)
     assert(fetch(32, 0) == 1);
     project = 32;
     assert(!project_submit(WORK_DELETE));
+    memcpy(prior, mtp_catalog, sizeof prior);
+    watching = 1;
     run_job();
+    assert(watching > 1);
+    watching = 0;
     assert(!mtp_catalog[32].id && read_at(32, length) == -1);
     mtp_abort();
     assert(fetch(FS_SETTINGS, 0) == 1 && length == 8 && !memcmp(chunk, src, 8));
@@ -165,10 +176,29 @@ int main(void)
     wr32(root + 20, fs_crc(root));
     assert(fetch(34, 0) == -1); /* full id, even with valid page CRC */
     root[12] ^= 1;
-    wr32(root + 24, sizeof src - 1);
-    wr32(root + 20, fs_crc(root));
+    uint8_t original[256];
+    memcpy(original, root, sizeof original);
+    wr32(original + 20, fs_crc(original));
+    /* Mutate the indexed NOR page, including malformed but CRC-valid roots. */
+    static const struct { unsigned off, value; } bad[] = {
+        {24, 0}, {24, sizeof src - 1}, {24, FS_MAX + 1}, {0, 0},
+        {4, FS_DELETE}, {5, 2}, {6, 64}, {16, 1}, {18, 33}, {20, 0},
+        {32, 0}, {32, 16}, {96, 0}, {98, 9}, {98, 0}
+    };
+    for (unsigned i = 0; i < sizeof bad / sizeof *bad; ++i) {
+        memcpy(root, original, sizeof original);
+        unsigned off = bad[i].off;
+        if (off == 24) wr32(root + off, bad[i].value);
+        else if (off == 20) root[off] ^= 1;
+        else root[off] = bad[i].value;
+        if (off != 20) wr32(root + 20, fs_crc(root));
+        mtp_refresh();
+        assert(!mtp_catalog[34].id && !mtp_catalog[34].size && mtp_catalog[0].id);
+        assert(mtp_read(34, id, 0, &chunk, &length) == -1 && !posted);
+    }
+    memcpy(root, original, sizeof original);
     mtp_refresh();
-    assert(fetch(34, 0) == 1 && fetch(34, MTP_CHUNK) == -1);
+    assert(mtp_catalog[34].id == id && fetch(34, 0) == 1);
     work_boot(1);
     assert(!mtp_catalog[0].id && !mtp_catalog[34].id);
     puts("MTP Storage: raw GFP1, GC, priority, cancellation, stale roots and corruption OK");

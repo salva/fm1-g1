@@ -1,19 +1,39 @@
 #pragma once
 #include <stdint.h>
 
-/* Single CPU, no checkpoint during publication. Called by Storage after a
- * mutation, or synchronously with exclusive ownership at boot/panel save. */
+/* Validate the whole root before advertising its size, even if a host
+ * would never request a fragment (notably a spurious zero-length file). */
+static int mtp_valid_root(const uint8_t *r, unsigned k)
+{
+    unsigned parts = r[32], size = rd32(r + 24), total = 0;
+    if (rd32(r) != FS_PAGE || parts > 15 ||
+        rd32(r + 4) != (FS_ROOT | 0x100u | ((64u + 11u * parts) << 16)) ||
+        rd32(r + 16) != k << 16 || !fs_id(r + 8) ||
+        !size || size > FS_MAX || rd32(r + 20) != fs_crc(r)) return 0;
+    for (unsigned i = 0; i < parts; ++i) {
+        const uint8_t *d = r + 88 + 11 * i;
+        unsigned n = (rd32(d + 7) >> 8) & 65535u;
+        if (!fs_id(d) || !n || n > FS_CHUNK || !d[10] || d[10] > 8) return 0;
+        total += n;
+    }
+    return total == size;
+}
+
+/* Stage in idle codec scratch. Control sees the previous catalogue at
+ * every checkpoint; the final copy never yields on this single CPU. */
 static void mtp_refresh(void)
 {
-    memset(mtp_catalog, 0, sizeof mtp_catalog);
+    memset(fs.raw, 0, sizeof mtp_catalog);
     for (unsigned k = 0; k < MTP_KEYS && !fs.blocked; ++k) {
         if (!fs.root[k]) continue;
+        fs_checkpoint();
         const uint8_t *r = fs_at(fs.root[k]);
-        if (r[4] != FS_ROOT) continue;
-        mtp_catalog[k].id = fs_id(r + 8);
-        mtp_catalog[k].size = rd32(r + 24);
+        if (!mtp_valid_root(r, k)) continue;
+        MtpEntry entry = { fs_id(r + 8), rd32(r + 24) };
+        memcpy(fs.raw + k * sizeof entry, &entry, sizeof entry);
     }
     if (fs.blocked) memset(mtp_catalog, 0, sizeof mtp_catalog);
+    else memcpy(mtp_catalog, fs.raw, sizeof mtp_catalog);
 }
 
 /* Storage owns the codec and page scratch for exactly one fragment. The
@@ -27,10 +47,8 @@ static void mtp_fetch(void)
     if (fs.blocked || !fs.root[k]) return;
     memcpy(r, fs_at(fs.root[k]), 256);
     unsigned size = rd32(r + 24);
-    if (r[4] != FS_ROOT || rd32(r + 16) >> 16 != k || fs_id(r + 8) != storage.read.id ||
-        size != mtp_catalog[k].size || size > FS_MAX || at >= size ||
-        r[32] > 15 || i >= r[32] || rd32(r + 4) >> 16 != 64u + 11u * r[32] ||
-        rd32(r + 20) != fs_crc(r)) return;
+    if (!mtp_valid_root(r, k) || fs_id(r + 8) != storage.read.id ||
+        size != mtp_catalog[k].size || at >= size || i >= r[32]) return;
     int n = fs_decode(k, r + 88 + 11 * i, at, 0, -1);
     if (n < 0 || fs.blocked || (unsigned)n > size - at) return;
     storage.read.crc = crc32_run(storage.read.crc, fs.raw, n);
