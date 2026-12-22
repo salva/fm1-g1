@@ -69,6 +69,12 @@ if mode == 'broken':
 (out/'job.fwsc').write_bytes((job/'migration.g1job').read_bytes()[36:])
 notes = [60, 64, 67, 71, 72, 76, 79, 83]
 keys = ','.join(f'{1400+i*100}:m90{note:02x}5f' for i, note in enumerate(notes))
+preset = 0 if mode == 'edited' else 16
+if len(sys.argv) > 5:
+    preset = int(sys.argv[5])
+    assert mode == 'normal' and 0 <= preset <= 16
+    if preset != 16:
+        keys = f'1100:e6:{preset-16},'+keys
 emu = root/'build/fm1-emu-0.6.0-linux-x86_64/fm1-live'
 proc = subprocess.run([emu, '--fwsc', 'job.fwsc', '--flash', 'flash.bin', '--bench',
                        '6500' if recovery else '2700'], cwd=out, text=True,
@@ -98,11 +104,13 @@ if recovery:
 else:
     start, size = objects['voices']
     gates = sorted(ram[j+2] for j in range(start, start+size, size//8) if ram[j+1])
-    assert gates == notes and value('sound_count') == 17 and value('cur_i') == 15
+    engine = 15 if mode == 'edited' else preset if preset < 4 else preset-1
+    assert gates == notes and value('sound_count') == 17, (gates, value('sound_count'))
+    assert value('cur_i') == engine and value('preset') == preset, (value('cur_i'),value('preset'))
     assert not value('ev_overflows') and 'starved: 0' in proc.stdout
-    assert value('scan.1') <= 8000 and value('g1_first') == first
-    assert value('preset') == (0 if mode == 'edited' else 16)
+    assert not value('fm1_lcd_timeouts') and value('g1_first') == first
     if mode != 'reference':
         assert value('launch', 38*8) == (0 if mode == 'edited' else 3)
     print(mode, 'frames/draw_us/input_us/audio_us', value('pf.0'),
           round(value('pf.1') / value('pf.0'), 1), value('scan.1'), value('pf_audio_max'))
+    assert value('scan.1') <= 8000
