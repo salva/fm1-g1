@@ -117,8 +117,9 @@ renames write one DATA and one ROOT plus occasional sector headers.
 On the populated fixture 12000 edits over 21 drawers took 27595 programs
 and 1790 erases (0–28 per sector), leaving 1000 live pages. These are
 measured GFP1 costs, not a guarantee of evenly distributed lifetime wear.
-The host uses a full second image and temporary transaction snapshot.
-Before device use, stream comparisons, reserve an internal metadata key
+The host test keeps a second image as an oracle. Transactions compare
+leaves as they stream past and retain only a 256-byte ROOT snapshot.
+Before device use, reserve an internal metadata key
 without reducing the 64-key budget, enforce backing revision and reader
 leases across cleanup/reuse, and integrate mount, autosaves, MTP and both
 Companion readers. The pinned payloads still require offline repacking.

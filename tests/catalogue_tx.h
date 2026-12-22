@@ -6,10 +6,6 @@ enum { CAT_TX_PARTS = 13, CAT_TX_STRIDE = 221, CAT_TX_SIZE = 2873 };
 _Static_assert(CAT_TX_PARTS * CAT_TX_STRIDE == CAT_TX_SIZE &&
                CAT_TX_STRIDE <= FS_PAY && 88 + 11 * CAT_TX_PARTS <= 256, "catalogue geometry");
 
-typedef struct {
-    uint8_t root[256], image[CAT_TX_SIZE];
-} CatTxSnapshot;
-
 static unsigned cat_tx_slot(FsName key)
 {
     if (fs.blocked || fs.reclaim || fs.tx.busy || !fs.names[0] ||
@@ -19,10 +15,11 @@ static unsigned cat_tx_slot(FsName key)
 
 /* Validate even on a no-op. A generic GFP1 file of the right total size
  * need not have thirteen independently replaceable single-page fragments. */
-static int cat_tx_snapshot(unsigned k, FsName key, CatTxSnapshot *old)
+static int cat_tx_snapshot(unsigned k, FsName key, uint8_t r[256],
+                           uint8_t *out, const uint8_t *candidate, unsigned *changed)
 {
     if (k >= FS_KEYS || !fs.root[k] || fs.names[k] != key) return FS_BAD;
-    uint8_t *r = old->root;
+    uint32_t crc = 0xffffffffu;
     memcpy(r, fs_at(fs.root[k]), 256);
     uint64_t revision = fs_id(r + 8);
     if (rd32(r) != FS_PAGE || r[4] != FS_ROOT || r[5] != 1 ||
@@ -40,37 +37,38 @@ static int cat_tx_snapshot(unsigned k, FsName key, CatTxSnapshot *old)
         const uint8_t *p = fs_at(pos[0]);
         if (rd32(p) != FS_PAGE || p[5] != 1 || rd32(p + 4) >> 16 != CAT_TX_STRIDE ||
             rd32(p + 16) != 0xffff0000u || fs_crc(p) != rd32(p + 20)) return FS_BAD;
-        memcpy(old->image + i * CAT_TX_STRIDE, p + 24, CAT_TX_STRIDE);
+        unsigned off = i * CAT_TX_STRIDE;
+        crc = crc32_run(crc, p + 24, CAT_TX_STRIDE);
+        if (out) memcpy(out + off, p + 24, CAT_TX_STRIDE);
+        if (candidate && memcmp(candidate + off, p + 24, CAT_TX_STRIDE))
+            *changed |= 1u << i;
     }
-    return !fs.blocked && crc32_of(old->image, CAT_TX_SIZE) == rd32(r + 28) ? FS_OK : FS_BAD;
+    return !fs.blocked && ~crc == rd32(r + 28) ? FS_OK : FS_BAD;
 }
 
+/* Decode into the caller's unpublished buffer. Only publish on success. */
 static int cat_load(FsName key, uint8_t *bytes, uint64_t *revision)
 {
-    CatTxSnapshot old;
-    if (!bytes || !revision || cat_tx_snapshot(cat_tx_slot(key), key, &old)) return FS_BAD;
-    memcpy(bytes, old.image, CAT_TX_SIZE);
-    *revision = fs_id(old.root + 8);
+    uint8_t root[256];
+    if (!bytes || !revision || cat_tx_snapshot(cat_tx_slot(key), key, root, bytes, NULL, NULL))
+        return FS_BAD;
+    *revision = fs_id(root + 8);
     return FS_OK;
 }
 
 static int cat_commit(FsName key, const uint8_t *bytes, uint64_t expected)
 {
     unsigned k = cat_tx_slot(key);
-    CatTxSnapshot old;
+    uint8_t root[256];
+    unsigned changed = 0;
     if (!bytes || k >= FS_KEYS) return FS_BAD;
     if (!expected) {
         if (fs.root[k]) return FS_BAD; /* includes DELETE */
-    } else if (cat_tx_snapshot(k, key, &old) || fs_id(old.root + 8) != expected) {
+        changed = (1u << CAT_TX_PARTS) - 1;
+    } else if (cat_tx_snapshot(k, key, root, NULL, bytes, &changed) || fs_id(root + 8) != expected) {
         return FS_BAD;
     }
 
-    unsigned changed = 0;
-    for (unsigned i = 0; i < CAT_TX_PARTS; ++i) {
-        unsigned off = i * CAT_TX_STRIDE;
-        if (!expected || memcmp(old.image + off, bytes + off, CAT_TX_STRIDE))
-            changed |= 1u << i;
-    }
     if (!changed) return FS_OK;
 
     /* As in fs_admit, count the old live set plus the complete append.
@@ -87,7 +85,7 @@ static int cat_commit(FsName key, const uint8_t *bytes, uint64_t expected)
     for (unsigned i = 0; i < CAT_TX_PARTS; ++i) {
         uint8_t *d = fs.publication + 88 + 11 * i;
         if (!(changed & (1u << i))) {
-            memcpy(d, old.root + 88 + 11 * i, 11);
+            memcpy(d, root + 88 + 11 * i, 11);
             continue;
         }
         if (fs_prepare_page(-1)) return fs_fail();
