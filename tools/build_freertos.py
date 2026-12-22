@@ -24,6 +24,9 @@ tail_test = os.getenv('G1_TEST_TAIL') == '1'
 mtp = os.getenv('G1_MTP') == '1'
 extents = os.getenv('G1_EXTENTS') == '1'
 startup = os.getenv('G1_INIT') == '1'
+kernel = os.getenv('G1_KERNEL') == '1'
+if kernel and not startup:
+    sys.exit('G1_KERNEL requires G1_INIT')
 if startup and not extents:
     sys.exit('G1_INIT requires G1_EXTENTS')
 if extents and not mtp:
@@ -48,6 +51,8 @@ if library:
             name += '-gfx1'
             if startup:
                 name += '-init'
+                if kernel:
+                    name += '-kernel'
 bank = os.environ.get('G1_XQ', 'assets/xq')
 if bank == '0':
     name += '-mu'
@@ -172,6 +177,8 @@ if forth and '--host' not in sys.argv:
             import dynamic
             with (target/'core/system_files.h').open('a') as init_header:
                 init_header.write('#define G1_INIT 1\n')
+                if kernel:
+                    init_header.write('#define G1_KERNEL 1\n')
             # The existing BSP safe loop owns USB without starting audio,
             # FreeRTOS or any application. Dispatch snapshots synchronously.
             main = target/'base/device/main_fm1.c'
@@ -221,10 +228,17 @@ if forth and '--host' not in sys.argv:
 ''' + marker))
         if extents:
             # SYS2 and SND2 are host-side compiler intermediates only.
-            # Ship one directory of logical files directly after the link.
+            suffix = repr(b'G1INIT01' if startup else b'') + ' + (OUT / "extents.g1fs").read_bytes()'
+            if kernel:
+                suffix = repr(b'G1KERN01')
+                # Insert into flash.bin before the SDK computes UFW checks.
+                shutil.copy('tools/kernel_seed.py', base/'tools')
+                dynamic.replace(hook, '    pkg = fm1pkg_make.ufw(fm1pkg_make.flash_image(img, fm1pkg_make.KEY),',
+                                '''    import kernel_seed
+    pkg = fm1pkg_make.ufw(kernel_seed.seed(fm1pkg_make, img, OUT),''')
             dynamic.replace(hook, marker, f'''    (OUT / "g1.bin").write_bytes(img)
     subprocess.run([sys.executable, {str(Path("tools/gfx1.py").resolve())!r}, str(OUT.resolve())], check=True)
-    img = (OUT / "executable.bin").read_bytes() + {b'G1INIT01' if startup else b''!r} + (OUT / "extents.g1fs").read_bytes()
+    img = (OUT / "executable.bin").read_bytes() + {suffix}
 ''' + marker)
 result = subprocess.run(command)
 if result.returncode:
@@ -245,8 +259,14 @@ if '--host' not in sys.argv:
         if mtp:
             # Match app_init's aligned end including the SDK trailer. Never
             # quietly surrender a project sector to an optional interface.
-            size = (app/'build/g1.bin').stat().st_size
-            first = (0x4120 + ((size + 3) & ~3) + 1102 + 4095) >> 12
+            if kernel:
+                import kernel_seed
+                sys.path.insert(0, str(base/'tools'))
+                import fm1pkg_make
+                first = kernel_seed.verify(fm1pkg_make, package.read_bytes(), app/'build')
+            else:
+                size = (app/'build/g1.bin').stat().st_size
+                first = (0x4120 + ((size + 3) & ~3) + 1102 + 4095) >> 12
             limit = 0x71 if startup else 0x72 if extents else 0x6d
             print(f'MTP: first GFP1 sector 0x{first:x} (limit 0x{limit:x})')
             if first > limit and os.getenv('G1_MTP_MEASURE') != '1':
@@ -260,7 +280,7 @@ if '--host' not in sys.argv:
         else:
             # Named roots are not readable by older firmware. Bind this
             # capability into the template digest before offline migration.
-            magic = b'G1I4' if startup else b'G1D4' if extents else b'G1N4'
+            magic = b'G1K4' if kernel else b'G1I4' if startup else b'G1D4' if extents else b'G1N4'
             package.with_suffix('.g1update').write_bytes(magic + hashlib.sha256(magic+data).digest() + data)
         package.unlink()
         (app/'build/firmware.json').unlink(missing_ok=True)

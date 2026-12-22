@@ -77,13 +77,30 @@ const uint8_t *g1_forth_prepare(unsigned key)
 static int g1_system_start(void)
 {
     const uint8_t *app = fm1_xip_ptr(0x4000u);
-    uintptr_t start = (uintptr_t)_g1_system, limit = (uintptr_t)_app_xip_end;
     g1_first = 0;
     fs_pins = (FsExtents){0};
     g1_art_reset();
     memset(panel_programs, 0, sizeof panel_programs);
     memset(&fs, 0, sizeof fs);
     for (unsigned i = 0; i < 35; ++i) fs.names[i] = fs_legacy_entry(i);
+#ifdef G1_KERNEL
+    /* Even the rounded SDK end must be below the legacy journal range.
+     * Bound n before arithmetic, then check the link before reading the tag. */
+    unsigned n = rd32(app + 40);
+    if (rd32(app + 36) != 0x120 || n < 8 ||
+        n > ((G1_MIN_SECTOR - 1) << 12) - 0x4120u - G1_SDK_BYTES ||
+        fm1_xip_ptr(0x4120u + n - 8) != _g1_system ||
+        memcmp(_g1_system, "G1KERN01", 8)) return 0;
+    /* The SDK bound above leaves room for the entire header. The volume
+     * is independent of the app slot and mapped up to the map-4 ceiling. */
+    unsigned off = (0x4120u + n + G1_SDK_BYTES + 31u) & ~31u;
+    const uint8_t *volume = fm1_xip_ptr(off);
+    unsigned total = rd32(volume + 12);
+    if (total > (G1_MAX_SECTOR << 12) - off ||
+        fs_extent_mount(&fs_pins, volume, total)) return 0;
+    unsigned first = (off + total + 4095u) >> 12;
+#else
+    uintptr_t start = (uintptr_t)_g1_system, limit = (uintptr_t)_app_xip_end;
 #ifdef G1_INIT
     if (start >= limit || limit-start < 28 || memcmp(_g1_system, "G1INIT01", 8)) return 0;
     start += 8;
@@ -95,6 +112,7 @@ static int g1_system_start(void)
         rd32(app + 40) != start - (uintptr_t)app - 0x120 + total ||
         rd32(volume + 8) > 64 || fs_extent_mount(&fs_pins, volume, total)) return 0;
     unsigned first = (0x4120u + rd32(app+40) + G1_SDK_BYTES + 4095u) >> 12;
+#endif
     if (first < G1_MIN_SECTOR || first > G1_MAX_SECTOR) return 0;
 #ifdef G1_INIT
     if (g1_plain_start(first << 12)) return 0;

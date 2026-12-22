@@ -128,10 +128,12 @@ def corpus(build: Path) -> dict[str, tuple[bytes, bool]]:
         files[owner+'.pr'] = (data[pos:pos+28] + refs, False)
     if actual != reference:
         volume = pack(files)
-        if len(actual) < len((build/'executable.bin').read_bytes()) + len(volume):
-            volume = pack(files, drawers=False)  # archived flat build
         exe = (build/'executable.bin').read_bytes()
-        if volume != (build/'extents.g1fs').read_bytes() or actual not in (exe + volume, exe + b'G1INIT01' + volume):
+        kernel = actual == exe + b'G1KERN01'
+        if not kernel and len(actual) < len(exe) + len(volume):
+            volume = pack(files, drawers=False)  # archived flat build
+        if volume != (build/'extents.g1fs').read_bytes() or (
+                not kernel and actual not in (exe + volume, exe + b'G1INIT01' + volume)):
             raise ValueError('GFX1 volume differs from build')
     return files
 
