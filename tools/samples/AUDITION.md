@@ -8,6 +8,7 @@ From the repository root:
 export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
 python3 tools/samples/compare_xq.py /path/to/libxq.so build/xq
 python3 tools/samples/perceptual_xq.py build/xq
+python3 tools/samples/adaptive_xq.py build/xq --library /path/to/libxq.so --threshold 4.1
 python3 tools/samples/audition_xq.py build/xq build/listen
 ```
 
@@ -37,3 +38,12 @@ after applying the common per-note gain. It takes the worst band in each
 frame, then the 95th percentile across frames. Positive values flag possible
 exposure of the error, not proof that it is audible. No temporal masking
 or stereo perception is modeled. The listening page uses the stereo WAVs.
+
+The adaptive experiment is separate from the original A/B page. It checks
+the root and two endpoints within ±5 semitones, clipped to the nearest-zone
+range. CELLO runs through both GURDY and BOW; BASSBOW uses the dry loop.
+Try static shaping (-0.95) before promoting a failing zone to 5 bits.
+Replay the mixed bank and require every probe to exceed the threshold.
+`mixed.csv` records the baseline 4-bit and final scores. A passing run emits
+`mixed.adpcm` plus a host-only JSON index. The printed bank-wide size is
+a projection from promoting whole banks, not a second listening test.

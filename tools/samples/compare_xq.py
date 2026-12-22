@@ -57,7 +57,7 @@ def original(kind, opt, src, g, t60, length):
     return cuts[0]
 
 
-def codec(lib, pcm, rate, bits, shaping):
+def codec(lib, pcm, rate, bits, shaping, weight=None):
     ptr = c.c_void_p
     lib.adpcm_create_context.restype = ptr
     lib.adpcm_encode_block_ex.argtypes = [ptr, ptr, ptr, ptr, c.c_int, c.c_int]
@@ -71,6 +71,8 @@ def codec(lib, pcm, rate, bits, shaping):
     size = c.c_size_t()
     ctx = lib.adpcm_create_context(1, rate, 6, shaping)
     try:
+        if weight is not None:
+            lib.adpcm_set_shaping_weight(ptr(ctx), c.c_double(weight))
         ok = lib.adpcm_encode_block_ex(ctx, buf, c.byref(size), x.ctypes.data, len(x), bits)
         if not ok or size.value != len(buf):
             raise RuntimeError('ADPCM block size mismatch')
