@@ -23,6 +23,11 @@ typedef struct SmpZone {
     f32 gain;                    /* makes every zone as loud as the next */
     f32 g, t60;                  /* plucked: the string's loop that gives the recording's decay (str.h) */
     f32 pre;                     /* how far its highs were lifted */
+#ifdef G1_XQ
+    f32 scale;
+    uint16_t restart;            /* byte offset to the loop block */
+    uint8_t bits;
+#endif
 } SmpZone;
 
 typedef struct SmpBank {

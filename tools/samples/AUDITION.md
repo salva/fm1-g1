@@ -47,3 +47,28 @@ Replay the mixed bank and require every probe to exceed the threshold.
 `mixed.csv` records the baseline 4-bit and final scores. A passing run emits
 `mixed.adpcm` plus a host-only JSON index. The printed bank-wide size is
 a projection from promoting whole banks, not a second listening test.
+
+## Device simulator
+
+With the device toolchain and SDK configured, from the repository root:
+
+```sh
+G1_XQ=build/xq ./build.sh --freertos --forth --release 0.2.0
+python3 tests/xq_reader.py build/freertos-forth-xq/core build/xq
+G1_BENCH_CC=1 ./build.sh --freertos --forth --release 0.2.0
+G1_BENCH_CC=1 G1_XQ=build/xq ./build.sh --freertos --forth --release 0.2.0
+python3 tools/bench_xq.py build/fm1-emu-0.6.0-linux-x86_64/fm1-live --baseline
+```
+
+The `-cc` variants are simulator fixtures: TRS CC116/117 turn the preset
+and algorithm encoders. Use only the normal build for hardware. The test
+boots fresh per case and checks the selected preset and all eight voice
+tags against the matching ELF and RAM dump. It exercises two chord attacks,
+held playback, releases and retriggering with the display running. The
+`starved` counter measures late refills. `pf_audio_max` measures the
+longest audio callback in µs (256 frames at 44.1 kHz), not interrupt latency.
+
+The staged XQ bank lives in read-only firmware flash. The host generates a
+4-bit delta table and a scale per zone. The device reads packed codes at
+the current phase, retaining the predictor and IMA index per reader; the
+loop point restarts from its own block header. No decoded bank is resident.

@@ -29,6 +29,10 @@ typedef struct SmpR {            /* where a voice is in a recording (smp.h) */
     uint32_t frac;               /* how far between two stored samples, in 1/65536 */
     uint32_t idx;                /* the next stored sample to take up */
     f32 w[4];                    /* the last four taken up */
+#ifdef G1_XQ
+    int16_t predictor;
+    uint8_t step, zone;
+#endif
 } SmpR;
 
 typedef struct Voice {

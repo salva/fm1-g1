@@ -13,6 +13,10 @@ if {'--web', '--rfm1'}.intersection(sys.argv):
 forth = '--forth' in sys.argv
 build_args = [arg for arg in sys.argv[1:] if arg != '--forth']
 name = 'freertos-forth' if forth else 'freertos'
+if os.getenv('G1_XQ'):
+    name += '-xq'
+if os.getenv('G1_BENCH_CC'):
+    name += '-cc'
 if '--host' in sys.argv:
     name += '-host'
 if os.environ.get('FM1B_CPU2') == '0':
@@ -33,6 +37,9 @@ for source in ('app', 'core', 'base'):
 
 internal = target / 'core/internal.h'
 internal.write_text('#define G1_SLICES 1\n' + internal.read_text())
+if os.getenv('G1_XQ'):
+    from samples.stage_xq import stage
+    stage(target / 'core', Path(os.environ['G1_XQ']))
 if forth:
     core = target / 'core'
     define = '#define G1_FORTH 1\n'
@@ -52,6 +59,18 @@ base = target / 'base'
 subprocess.run(['git', 'apply', '--directory=' + str(base), 'tools/rtos-platform.patch'], check=True)
 
 app = target / 'app'
+if os.getenv('G1_BENCH_CC'):
+    # Simulator-only: route two unused CCs to the normal encoders. --bench
+    # accepts TRS notes but does not deliver the USB preset-selection SysEx.
+    ui = target / 'core/ui.c'
+    marker = 'SMALL void h1_midi(uint8_t status, uint8_t d1, uint8_t d2)\n{'
+    text = ui.read_text()
+    assert text.count(marker) == 1
+    ui.write_text(text.replace(marker, marker + '''
+    if (status == 0xb0 && (d1 == 116 || d1 == 117)) {
+        h1_encoder(d1 == 116 ? H1_ENC_PRESET : H1_ENC_ALGO, (int)d2 - 64);
+        return;
+    }'''))
 header = app / 'app.h'
 header.write_text('#define G1_FREERTOS 1\n' + header.read_text())
 config = app / 'fm1.toml'

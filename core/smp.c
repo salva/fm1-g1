@@ -1,5 +1,9 @@
 /* h1 - playing the recordings: see smp.h. */
 #include "smp.h"
+#ifdef G1_XQ
+#include "plunk_data.h"
+extern const uint16_t xq_delta[89][8];
+#endif
 
 int smp_pick(int bank, f32 pitch)
 {
@@ -35,6 +39,14 @@ void smp_read(const SmpZone *z, SmpR *r, uint32_t inc, f32 gain, f32 *out, int n
     uint32_t len = z->len, loop = z->loop, frac = r->frac & 0xFFFFu, idx = r->idx;
     f32 a = r->w[0], b = r->w[1], c = r->w[2], e = r->w[3], pre = z->pre;
     int i;
+#ifdef G1_XQ
+    static const int8_t adjust[24] = {-1,-1,-1,-1,2,4,6,8, -1,-1,-1,-1,-1,-1,-1,-1,1,2,4,6,8,10,13,16};
+    uint32_t bits = z->bits, sign = 1u << (bits - 1), zone = (uint32_t)(z - smp_zones);
+    int pred = r->predictor, step = r->step;
+    if (r->zone != zone || step > 88)
+        idx = 0;
+    r->zone = (uint8_t)zone;
+#endif
     if (inc > (8u << 16))                        /* (no zone is played that fast) */
         inc = 8u << 16;
     if (!(absf(a) < 64.0f && absf(b) < 64.0f && absf(c) < 64.0f && absf(e) < 64.0f))
@@ -49,9 +61,39 @@ void smp_read(const SmpZone *z, SmpR *r, uint32_t inc, f32 gain, f32 *out, int n
             c = e;
             if (idx >= len)
                 idx = loop;
-            if (idx < len)
+            if (idx < len) {
+#ifdef G1_XQ
+                /* The sustain loop has its own predictor, including on the first pass. */
+                uint32_t sustain = idx >= loop, j = sustain ? idx-loop : idx;
+                const uint8_t *block = sustain ? d+z->restart : d;
+                if (!j) {
+                    pred = (int16_t)(block[0] | (block[1] << 8));
+                    step = block[2];
+                } else {
+                    uint32_t code, mag;
+                    int delta;
+                    if (bits == 4) {
+                        code = block[4 + ((j-1) >> 1)] >> (((j-1) & 1) * 4);
+                        mag = code & 7;
+                        delta = xq_delta[step][mag];
+                    } else {
+                        uint32_t bit = (j-1)*5;
+                        const uint8_t *p = block+4+(bit >> 3);
+                        uint32_t s = plunk_steps[step];
+                        code = (p[0] | (p[1] << 8)) >> (bit & 7);
+                        mag = code & 15;
+                        delta = (int)((s >> 4) + ((mag & 8) ? s : 0) +
+                                    ((mag & 4) ? s>>1 : 0) + ((mag & 2) ? s>>2 : 0) + ((mag & 1) ? s>>3 : 0));
+                    }
+                    pred = iclamp(pred + ((code & sign) ? -delta : delta), -32768, 32767);
+                    step = iclamp(step + adjust[(bits == 4 ? 0 : 8) + mag], 0, 88);
+                }
+                e = (f32)pred * z->scale;
+                idx++;
+#else
                 e = smp_mu[d[idx++]] + pre * e;
-            else {                               /* past a plucked zone's end */
+#endif
+            } else {                             /* past a plucked zone's end */
                 e *= pre;
                 if (absf(e) < 1.0e-6f)
                     e = 0.0f;
@@ -66,6 +108,10 @@ void smp_read(const SmpZone *z, SmpR *r, uint32_t inc, f32 gain, f32 *out, int n
             out[i] = x * gain;
     }
     r->frac = frac;
+#ifdef G1_XQ
+    r->predictor = (int16_t)pred;
+    r->step = (uint8_t)step;
+#endif
     r->idx = idx;
     r->w[0] = a;
     r->w[1] = b;
