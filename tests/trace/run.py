@@ -1,4 +1,5 @@
 """Replay a private, instrumented copy of the scheduled Forth host."""
+import argparse
 import hashlib
 import importlib
 import os
@@ -101,7 +102,7 @@ def run(host, script, out, env):
     return ''.join(lines[:-1])
 
 
-def replay(root, modules, env, delayed):
+def replay(root, modules, env, delayed, output):
     if delayed:
         env = dict(env, TRACE_DELAY='1')
     for i in range(2):
@@ -119,31 +120,44 @@ def replay(root, modules, env, delayed):
     assert {r[2] for r in records if r[0] == 'input.scan'} == {0, 1}
     for module in modules:
         module.verify(records, delayed)
-    print('delayed' if delayed else 'sync', len(records), hashlib.sha256(data).hexdigest())
+    schedule = 'delayed' if delayed else 'sync'
+    if output:
+        (output / (schedule + '.txt')).write_bytes(data)
+    print(schedule, len(records), hashlib.sha256(data).hexdigest())
 
 
-def main(name):
-    if name not in (*MODULES, 'input', 'all'):
-        raise SystemExit('expected input, audio, view, store or all')
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('name', choices=(*MODULES, 'input', 'all'))
+    parser.add_argument('--stage', type=Path, default=STAGE,
+                        help='host tree from ./build.sh --freertos --forth --host')
+    parser.add_argument('--output', type=Path, help='new directory for verified transcripts')
+    args = parser.parse_args()
+    name = args.name
+    stage = args.stage.resolve()
+    if not (stage/'app/build/host/g1_host').is_file():
+        parser.error('build the Forth RTOS host first')
+    if args.output:
+        args.output.mkdir()
     modules = [importlib.import_module(n) for n in MODULES if name in ('all', n)]
     env = {k: v for k, v in os.environ.items() if not k.startswith(('FM1', 'G1', 'TRACE_'))}
     with tempfile.TemporaryDirectory(dir=ROOT/'build', prefix='trace-') as tmp:
         root = Path(tmp)
         for folder in ('app', 'base', 'core'):
-            shutil.copytree(STAGE/folder, root/folder, ignore=shutil.ignore_patterns('build', '.git'))
+            shutil.copytree(stage/folder, root/folder, ignore=shutil.ignore_patterns('build', '.git'))
         (root/'docs/img').mkdir(parents=True)
         shutil.copyfile(ROOT/'docs/img/cozy.png', root/'docs/img/cozy.png')
         (root/'script').write_text((CASES/'trace.txt').read_text() + TAIL)
-        assert run(STAGE/'app/build/host/g1_host', root/'script', root/'plain', env) == (
-            CASES/'trace.expected').read_text()
+        plain = run(stage/'app/build/host/g1_host', root/'script', root/'plain', env)
+        assert plain == (CASES/'trace.expected').read_text()
         instrument(root)
         for module in modules:
             module.install(root)
         subprocess.run([sys.executable, 'base/tools/build.py', 'app', '--host'],
                        cwd=root, env=env, check=True, stdout=subprocess.DEVNULL, timeout=120)
         for delayed in (False, True):
-            replay(root, modules, env, delayed)
+            replay(root, modules, env, delayed, args.output)
 
 
 if __name__ == '__main__':
-    main(sys.argv[1] if len(sys.argv) > 1 else 'all')
+    main()
