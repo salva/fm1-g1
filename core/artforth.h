@@ -46,3 +46,10 @@ void art_run(const uint8_t *code, const Vis *vis, void *const *globals, ArtNativ
  * arrays or polling in Control programs, even when Render is suspended. */
 void panel_run(const uint8_t *code, void *const *globals, ArtNative native,
                ArtCell *local, ArtCell *data, const uint8_t **ret);
+
+#ifdef G1_APP_HOST
+/* Verified ( -- ) entries only. Caller reserves turn fuel and supplies
+ * compiler-sized stacks. Return 0 on fault, exhaustion or dirty STOP. */
+int control_run(const uint8_t *code, ArtNative native, ArtCell *data,
+                const uint8_t **ret, unsigned *fuel, const unsigned *fault);
+#endif

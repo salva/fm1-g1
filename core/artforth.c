@@ -51,14 +51,28 @@ static unsigned half(const uint8_t *p) {
     return p[0] | ((unsigned)p[1] << 8);
 }
 
+#ifdef G1_APP_HOST
+static int execute_host(const uint8_t *code, const Vis *vis, void *const *globals, ArtNative native,
+                        ArtCell *local, ArtCell *s, const uint8_t **r, f32 *scratch,
+                        unsigned *fuel, const unsigned *fault) {
+    ArtCell *data = s;
+    const uint8_t **ret = r;
+#else
 static void execute(const uint8_t *code, const Vis *vis, void *const *globals, ArtNative native,
                     ArtCell *local, ArtCell *s, const uint8_t **r, f32 *scratch) {
+#endif
     const uint8_t *pc = code;
     ArtCell tmp;
 #if defined(G1_SLICES) && !defined(ART_STANDALONE)
     unsigned loops = 0;
 #endif
     for (;;) {
+#ifdef G1_APP_HOST
+        if (fuel) {
+            if (!*fuel) return 0;
+            --*fuel;
+        }
+#endif
         unsigned op = *pc++;
         if (op >= LITERAL) {
             if (op < BR8) {
@@ -75,6 +89,9 @@ static void execute(const uint8_t *code, const Vis *vis, void *const *globals, A
         invoke:
             s -= op >> 1;
             native(*pc++, s);
+#ifdef G1_APP_HOST
+            if (fault && *fault) return 0;
+#endif
             s += op & 1;
         } else if (op >= SMALL_LIT) {
             (s++)->u = op - 161u;
@@ -85,7 +102,11 @@ static void execute(const uint8_t *code, const Vis *vis, void *const *globals, A
         } else if (op >= LOCAL_GET) {
             *s++ = local[op - LOCAL_GET];
         } else switch (op) {
+#ifdef G1_APP_HOST
+        case STOP: return !fuel || (s == data && r == ret);
+#else
         case STOP: return;
+#endif
         case WIDE_NATIVE: op = *pc++; goto invoke;
         case RET: pc = *--r; break;
         case CALL: *r++ = pc + 2; pc = code + half(pc); break;
@@ -188,6 +209,19 @@ static void execute(const uint8_t *code, const Vis *vis, void *const *globals, A
         }
     }
 }
+
+#ifdef G1_APP_HOST
+static void execute(const uint8_t *code, const Vis *vis, void *const *globals, ArtNative native,
+                    ArtCell *local, ArtCell *s, const uint8_t **r, f32 *scratch) {
+    execute_host(code, vis, globals, native, local, s, r, scratch, NULL, NULL);
+}
+
+int control_run(const uint8_t *code, ArtNative native, ArtCell *data,
+                const uint8_t **ret, unsigned *fuel, const unsigned *fault) {
+    if (*fault) return 0;
+    return execute_host(code, NULL, NULL, native, NULL, data, ret, NULL, fuel, fault);
+}
+#endif
 
 #ifdef G1_TYPED_FRAMES
 void art_execute(const uint8_t *code, const Vis *vis, void *const *globals, ArtNative native,
