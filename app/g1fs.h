@@ -107,10 +107,9 @@ static const uint8_t *fs_at(unsigned p) { return plat_data(fs_address(p)); }
 static unsigned fs_capacity(void)
 {
     unsigned n = FS_N;
-#if defined(G1_LIBRARY) && !defined(G1_DYNAMIC)
-    for (unsigned s = FS_ORIGINAL; s < FS_N; s++)
+    /* Quarantined first-use headers are unavailable to GC too. */
+    for (unsigned s = 0; s < FS_N; s++)
         if (!fs.ready[s] && fs.used[s]) n--;
-#endif
     return n;
 }
 /* The first 35 RAM positions cache application names. All other positions

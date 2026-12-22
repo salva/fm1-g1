@@ -161,7 +161,7 @@ int main(void)
         fs_header(i, i, 0);
         wr32(fs.page + 20, fs_crc(fs.page));
         memcpy(flash + fs_sector(i)*4096, fs.page, i);
-        assert(!fs_mount() && !ops && fs_free() == (FS_N-i)*14);
+        assert(!fs_mount() && !ops && fs_free() == (FS_N-i)*14 && fs_capacity() == FS_N-i);
     }
     flash[fs_sector(1)*4096+256] = 0;
     assert(fs_mount() && !ops);
