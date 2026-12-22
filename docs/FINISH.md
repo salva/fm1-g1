@@ -40,7 +40,10 @@ device writes. Keep tested baselines intact; fail closed at any failed gate.
   backing = bit63 | one-based sorted index; journal = backing low60 + 1.
   Include mandatory bindings for all 35 role keys (work, 32 slots, settings,
   factory). Only these may have absent payloads, and only work must be live.
-  Absent bindings are not files. Flags must match live payloads. Validate
+  Absent bindings are not files. Flags must match live payloads. Normalize
+  backing slots 0..32 and 34 to compressed (also when absent), 33 to raw;
+  no other flags on these slots. Thus clone, delete, recreate and autosave
+  never invalidate the role rows. Validate
   bijection, no duplicates, orphans or cycles; catalogue name reserved.
 * Bootstrap extent integrity, mount journal, validate complete graph, then
   resolve **visible** startup.fs and all dependencies. No backing-name
@@ -55,6 +58,30 @@ device writes. Keep tested baselines intact; fail closed at any failed gate.
   malformed data, downgrade and insufficient GC/save reserve. Batch changes
   to names and referring files together. Never execute arbitrary uploaded
   native code; enforce ABI and verified code before dispatch.
+
+### B interfaces (freeze before parallel edits)
+
+`G1_CATALOGUE` is defined in staged app.h and core/system_files.h. Storage
+defines `FS_KEYS=65`, `FS_CAT_KEY=64`, `FS_CAT_NAME=UINT64_C(0xdc70001cf314043)`,
+and `fs_pack`/`fs_unpack` with existing signatures. `fs_lz.h` exports
+`typedef ... FsLz;` (zero initializable, includes 2048-byte ring) and
+`static int fs_lz_next(FsLz *state, const uint8_t *src, unsigned bytes,
+unsigned size, uint8_t *out, unsigned capacity)` returning produced length
+or -1. Caller supplies same complete input and total output size on each
+call. Reject trailing bytes, bad padding etc on final output. Namespace
+owns one shared boot/MTP instance and resets at file start.
+
+Packer exports `tools/catalogue.py` functions `compress(data: bytes)->bytes`,
+`decompress(data: bytes, size: int)->bytes`, `pack(files)->bytes` taking
+the same dict as gfx1.pack. Companion uses these via existing G1 tools
+path. Storage exposes `sounds.read_records(flash, first, mode='files',
+*, catalogue=False)` using a distinct C4 preflight reader compiled with
+`-DG1_CATALOGUE=1` and including the raw internal ROOT in files mode.
+CAT2 metadata creation and validation in Companion Python owned by Python
+worker. Keep CRC-protected DATA and ROOT layouts, named ROOTs only.
+Namespace owns graph promotion, `fs_pinned`, `fs_parent`, boot after
+`fs_mount`, and `mtp_catalog` index translation; `fs_lookup` remains
+physical. Check `FS_CAT_KEY` before general lookup (holes in sparse cache).
 
 ## Dependency order and exclusive scopes
 
@@ -102,7 +129,7 @@ to diagnose oversized builds. `C=build/freertos-forth-sounds-dynamic-mtp-gfx1-in
    tool integration. Generic ISR, clock, note lifetime, synthesis, transport,
    hot graphics and recovery stay resident. Require independently replaceable
    Forth policy, page and instrument. `sh tests/run_rtos.sh`, `sh tests/run_mtp.sh`,
-   `python3 tests/artdiff.py --help` then matched audio/visual differential,
+   `python3 tests/artbench.py --runs 1` for the audio/visual differential,
    B/C and separate rollback per batch. Do not trade guards for flash.
 6. **F, coordinator + fresh reviewer**: compare identical audio, RNG, cues,
    projects and display first. `python3 tests/kernel_bench.py build/init4-job build/kernel-ref-2cac210 JOB "$C" OUT`
