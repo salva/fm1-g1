@@ -1,5 +1,9 @@
 # Overlays comprimidos: contrato y criterio de activación
 
+Para el diseño objetivo, manda el [contrato de DLL de aplicación](FORTH_APPLICATION.md#native-application-dlls).
+La aplicación y los sonidos comparten una ventana. La propuesta histórica
+de alternar bancos durante un fotograma no se aplica a ese diseño.
+
 G1 0.2.0 mantiene el código en XIP y las secciones RAM de fm1-base. No hay
 carga de código desde la biblioteca de datos. Para una versión con overlays,
 los módulos se comprimirían **en el ordenador, dentro del firmware**. El

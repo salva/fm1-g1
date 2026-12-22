@@ -64,8 +64,9 @@ compressed stock art. Don't extrapolate a compression ratio from `policy`.
   high-water margins; charge stack growth in the linked delta. Report
   effective stack headroom too. Include preparation, cancellation, nested
   transport/art calls, raw-read fallback, storage and DMA **together**.
-  Leave the independent 2,048-byte extension window and both DMA bands
-  intact. No allocator, linker overlay alias or hidden C buffer per frame.
+  Share the existing 2,048-byte executable window between application and
+  sound DLLs. Charge all additional session state against the caps above.
+  Keep both DMA bands intact. No allocator or hidden C buffer per frame.
 * **Time:** at 240 MHz a 1,500 µs Render threshold spans 360,000 elapsed
   cycles, **not** 360,000 available VM cycles. Start with a provisional
   250 µs (60,000-cycle) added Control budget at the busiest ordinary scan.
@@ -131,7 +132,7 @@ without requiring a new musical format.
 
 **Exit:** exact reference effects on ordinary traces, reproduced failure
 cases below, explicit space/time report, no new permanent project-specific
-C operation. Reject the design if most behavior still lives in adapters.
+resident C operation. Reject the design if most behavior still lives in adapters.
 If crossings dominate, merge words and specialize common data access
 before adding opcodes. If RAM dominates, compact fields and split cold
 Render lifetimes before considering more memory.
@@ -148,7 +149,7 @@ engine reads and writes before changing publication timing.
 
 **Exit:** eight-voice stress, no new note-on/off audio-block shifts in
 deterministic replay, no event or transport loss across fades or USB loss.
-No application C dispatch on button, page or gesture in converted paths.
+No resident C dispatch on button, page or gesture in converted paths.
 
 ### 3 — Own lifecycle, persistence and feedback
 
@@ -163,7 +164,7 @@ to repair it. Use the existing verified updater, not a new update protocol.
 application root missing or damaged; app faults cannot cause a new save.
 Hardware boot and recovery validation require a separate installation decision.
 
-### 4 — Make Render a compositor
+### 4 — Make Render a compositor and prove the DLL boundary
 
 Move screen selection, layout, HUD, names, toasts, page columns, layer
 view, volume, transitions and transport composition into `screen.fs` and
@@ -171,6 +172,16 @@ widgets. Replace live transport/parameter globals with the view contract.
 Keep common graphics kernels resident. Leave the existing stock-art ABI
 behind one leaf boundary until its replacement is measured. Add page
 loading only if the all-resident trial misses the memory cap.
+
+Build one application DLL with multiple Control and Render entries, for
+example grid selection and drawing. Compare it to the equivalent Forth
+implementation for behavior, compressed bytes, peak session RAM, entry
+latency and scan gaps. Exercise HOME with MOON → editor → HOME, a transparent
+overlay conflict, a switch during preparation, Control during a suspended
+DLL call, stale handles, bad ABI, oversized code and failed initialization.
+Require zero in-frame loads, no nested calls, no stale execution and no
+additional executable window. The resident runtime must not dispatch on
+the editor's identity.
 
 **Exit:** no visual code updates application state. All 16 instruments,
 shared displays, overlays, animation-off, repeated cancellations and
@@ -187,8 +198,9 @@ Package the host compiler and verifier for offline builds; the mobile
 reader need not run a desktop toolchain. Verify old archives and delivery
 with the old and new system directory shapes.
 
-Remove dead wrappers, native page logic and duplicated constants from
-production. Preserve old traces and a pinned reference revision. Only
+Remove dead wrappers, resident page logic and duplicated constants from
+production. Keep selected feature DLLs as application assets. Preserve
+old traces and a pinned reference revision. Only
 then decide on an event-store and song-format redesign. Changing the
 sequencer representation in this migration would destroy the oracle.
 

@@ -7,13 +7,14 @@ functions. [Acceptance and migration](FORTH_MIGRATION.md) is part of this design
 
 ## The dividing line
 
-If changing what a gesture means, which page opens, what is drawn, or when
-to offer a save requires writing C, the application boundary is wrong.
+If adding a gesture, page, editor or save policy requires changing the
+resident runtime, the application boundary is wrong.
 If a slow or missing page can delay a note-off, corrupt a project, or
 prevent recovery, the runtime boundary is wrong.
 
-Forth is the **only application** on the target. It owns the interaction
-state machines and calls services. Native code owns the clock, physical
+Forth is the **application entry point and coordinator**. It owns the
+interaction state machines and calls services and optional native application
+DLLs. The resident runtime owns the clock, physical
 resources, data integrity and operations with hard timing or high throughput.
 FreeRTOS still schedules the work. Neither a Forth busy loop nor a C switch
 over application modes runs the instrument.
@@ -50,11 +51,11 @@ to obtain those capabilities from application Forth.
 | Projects | library, confirmation, dirty policy, retries, user-visible outcome | consistent capture, durable publication, GC, wear, restore, exclusive restart |
 | Connectivity | user commands, export selection, progress, notices | USB ownership, MIDI framing, flow control, snapshot consistency, OTA |
 
-An expensive primitive belongs in C only if it has a bounded contract and
+An expensive primitive belongs in **resident** C only if it has a bounded contract and
 either needs a native invariant or wins a measured budget. `line`, `notes-in`,
 `capture` and `post-note` qualify. `handle-save-button`, `draw-settings-page`
-and `run-song-editor` do not. Code size alone is not a reason to bury a
-workflow inside a binding.
+and `run-song-editor` do not. Feature-specific native behavior belongs in
+an application DLL, not in the permanent service catalogue.
 
 ## What must change
 
@@ -91,6 +92,7 @@ forth/
   feedback.fs            toasts, speech, lights, diagnostics
   screen.fs widgets.fs   composition, layout, animation and overlays
   lib/                   time, bounded iteration, fields, text and widgets
+modules/                 optional native application DLLs, one per feature
 runtime/
   words/                 one declarative catalogue of primitives and fields
   vm/                    shared execution, validation and module lifetime
@@ -341,6 +343,73 @@ and layout allow it; it cannot overwrite an executing image. No mutable
 GFP1 override of the boot program. Revisit independent activation only with
 space and power-cut proof for a prior known-good application. CRC detects
 damage, not authorship. Native extensions remain trusted, build-linked code.
+
+## Native application DLLs
+
+The application can mix Forth and compiled C. Forth selects the feature,
+owns its lifecycle and decides how to apply results. A DLL can implement
+a complete specialist tool, including domain logic and drawing, rather
+than just accelerate an individual opcode. For example, a STEP editor DLL
+could expose `hit-test`, `select-range`, `plan-move` and `draw-grid`.
+Control applies the returned edit through the normal engine transaction;
+Render draws from the frozen view. The resident runtime need not know what
+a grid is. Use Forth directly when a feature gains nothing from native code.
+
+**Packaging.** A DLL here means a compressed, dynamically loaded functional
+module, not a desktop shared library. Reuse the fixed-address overlay
+mechanism of [sound extensions](SOUNDS.md), with distinct manifest roles:
+application DLLs belong to the immutable system package; sound-owned modules
+stay in SND2 and remain drawing-only. No DLL supplies synthesis, IRQ handlers,
+CPU1 jobs or replacement OS services. The target linker binds the module
+against the exact runtime ELF. Companion verifies the build fingerprint and
+rebuilds or rejects incompatible modules before installation. Package a
+host implementation from the same source for simulation; never execute
+PI32v2 bytes on the host.
+
+**ABI.** Each module declares its ID, ABI version, code and constant sizes,
+compressed length, CRC, state budgets, required imports and multiple named
+entries. Each entry declares an offset, signature, context, maximum work and
+yield policy. Resolve symbolic imports offline. Check section bounds, entry
+alignment, relocation targets and permitted imports before activation.
+Forth gets a typed word backed by `(module ID, entry ID, generation)`, never
+a function pointer. All calls go through one resident dispatcher. Mutable
+state lives in separately reserved, typed session storage, never in the
+replaceable code window. Split Control and Render state even when their
+entries share one image. DLLs are trusted machine code, not sandboxed by
+the Forth verifier.
+
+**One physical window.** Keep the existing 2,048-byte executable window
+as the initial cap, shared by application and sound modules. This is a
+firmware reservation (`sound_window[512]` in `core/sound_library.c`),
+not a 2 KiB hardware limit. Size it from the largest aligned module in
+the target package once representative DLLs exist. Account for the SRAM
+delta and rebuild the runtime and affected modules if the layout changes.
+At link time
+compute the union of required module IDs for each simultaneously active
+scene. One distinct ID fits; a second requires a declared Forth fallback,
+a single combined module, or a different scene. Reject unresolved conflicts.
+For example, a translucent editor over MOON cannot evict MOON's native
+display on every frame. Use a Forth editor overlay there, or explicitly
+switch to an opaque editor scene and retire the sound display first.
+Sound generation continues in either case. Never alternate DLLs per frame.
+
+**Ownership.** Control requests a scene. Render coordinates preparation
+with the resident loader at a session boundary. Stop admitting calls to
+the retiring generation, finish the outstanding continuation, close the
+old session, revoke execution, load and verify the replacement, synchronize
+instruction visibility, enable the exact code range and publish readiness
+last. A stale completion is discarded. A lookup never loads code. Control
+continues scanning during preparation and never waits on the window.
+
+Only one DLL call can be active, including across a Render suspension.
+No nesting, reentry, indirect callback into a DLL, or saved code addresses.
+Control entries must be bounded and non-yielding. A suspended Render entry
+pins the entire window, even against a call to the same module. A feature
+with both contexts must use short non-yielding drawing chunks that return
+before a checkpoint, or handle `busy` in Forth without losing input. No
+note release, panic, persistence fence or recovery path may require a DLL.
+Missing or incompatible modules disable the feature or select its declared
+fallback before interaction starts. A hardware fault uses native recovery.
 
 ## Rendering without a second UI
 
