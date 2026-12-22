@@ -4,11 +4,13 @@ Run from the repository root with GNU readelf and the unstripped reference:
 
 ```sh
 python3 tools/forth_ram.py build/arena-e2cf5a3/device/g1.elf
+python3 tools/forth_ram.py build/freertos-forth-sounds-dynamic/app/build/g1.elf
 ```
 
-ELF SHA-256 `f1cab3e8e29196baf6665cbf2476b9044be882bc4c22328222cee9b0d09cb3f8`.
-The listing is the per-symbol inventory. Source mappings are specific to
-this build; recheck declarations before applying them to a changed image.
+Reference SHA-256 `f1cab3e8e29196baf6665cbf2476b9044be882bc4c22328222cee9b0d09cb3f8`;
+candidate `f1c811c2bb5bc26f5a553042c6e09f5cc6fb5bef0707bcd0bff9de1a0f058a33`.
+The complete RAM listings matched byte for byte. The second path is a
+mutable build output; recheck declarations when the image changes.
 
 ## Address accounting
 
@@ -54,11 +56,18 @@ they are not measured high-water marks or proof of a minimum viable size.
 
 | Class | Charged bytes | Evidence and lifetime |
 |---|---:|---|
-| runtime | 94,808 | Hardware, RTOS, native services, storage and executable window; details below |
-| frame | 96,676 | `core/gfx.c` draw/previous pair (57,664) and pointers, `core/ui.c` queued tiles, `app/display.h` two bands (15,360), `base/device/{gfx,lcd}.c` canvas and fill buffer. Preserve previous for comparisons and each in-flight band through LCD completion. |
-| engine | 213,624 | `core/synth.c` live LOOP (16,396), state (3,344), voice lines (65,536), voices, tables, queues and block history; `core/fx.c` echo/reverb (65,536 + 48,024); `core/inst_pip.c` wavetable. Audio continues while workers yield. |
-| panel/art | 16,472 | Existing Forth files, VM, display state and associated native UI/art work; details below |
-| unresolved | 6,023 | 794 named symbols, largest 112 bytes |
+| platform | 34,321 | BSP and device services, including CPU1, USB, MIDI, OTA, flash and interrupt state |
+| rtos | 23,296 | `app/rtos/{scheduler.c,kernel/tasks.c}` worker stacks, task records and scheduler state |
+| storage | 36,116 | FS, work capture, settings restore, SONG serialization, dirty and save tracking |
+| comms | 862 | `app/g1.h` snapshot and `app/comms.h` export/incoming state across link progress |
+| control | 124 | Input scan, annunciation history, USB retry, control task state and `core/h1.c` options |
+| metrics | 52 | `app/app.c` sent and performance counters accumulated across frames and audio blocks |
+| frame | 96,930 | `core/gfx.c` draw/previous pair (57,664) and pointers, `core/ui.c` queued tiles, `app/display.h` two bands (15,360), `base/device/{gfx,lcd}.c` canvas and fill buffer. Preserve previous for comparisons and each in-flight band through LCD completion. |
+| engine | 215,335 | `core/synth.c` live LOOP (16,396), state (3,344), voice lines (65,536), voices, tables, queues and block history; `core/fx.c` echo/reverb (65,536 + 48,024); instrument DSP and `app/app.c` master gain. Audio continues while workers yield. |
+| sound | 2,064 | Sound library roots and native executable window, live through extension calls |
+| panel | 1,168 | Resident Forth panel programs and validity tags |
+| art | 16,733 | Art files, VM, custom display session, native visual state and render callbacks |
+| ui | 602 | `core/ui.c` interaction, presentation, timers and shared snapshots across input and draw |
 | container-only | 22 | No named member covers these bytes |
 | unnamed | 379 | In-section holes, including possible alignment fill |
 | padding | 36 | Two inter-section gaps |
@@ -81,8 +90,51 @@ they are not measured high-water marks or proof of a minimum viable size.
   and code (1,120) and the executable `sound_window` (2,048, runtime).
   Display ownership can differ from current audio selection.
 
-For the open list filter output with `grep ' unresolved '`. Examples include
-`ota_session.parm`, `usb`, `jit`, `motion` and `tx`. A local ELF `FILE`
-hint such as `base/device/unity.c` is not a writer or lifetime assignment.
-Keep all unknown bytes charged. This inventory does not resolve field-level
-writers or establish safe overlays for migration.
+## Source audit
+
+The 794 previously unresolved records in `0d66c21` reconcile as follows.
+Counts include compiler fragments individually, not their parent containers.
+
+| Origin | Records | Bytes |
+|---|---:|---:|
+| `base/device/unity.c` locals | 189 | 1,853 |
+| `core/inst_*.c` locals | 347 | 2,348 |
+| Other local units | 246 | 1,737 |
+| Globals | 12 | 85 |
+| **Resolved** | **794** | **6,023** |
+
+Both reports now have **zero unresolved symbols**. The 888 non-container
+records include eight `.noinit` objects and one synthesized CPU1 stack
+range. The 44 merged containers are listed separately. The 379 unnamed,
+22 container-only and 36 inter-section bytes remain charged; no source
+ownership is inferred for holes.
+
+* `tools/forth_ram.py` keys locals by `FILE` and declaration name, removing
+  only a trailing numeric fragment suffix for lookup. `UNITS` covers locals
+  in single-domain units, including synth, FX and scheduler. In `core/h1.c`
+  the locals are SONG scratch and saved/given markers (`:53`, `:316`, `:343`);
+  the global `opt` (`:46`) belongs to Control. `core/ui.c:136–205` mixes
+  interaction, art hooks, transfer and persistence state, so these names
+  are assigned individually. `seq` is a shared snapshot, not an engine buffer.
+* Unity locals use explicit declaration paths. `tx` is the band transfer
+  record (`app/display.h:28–37`), `usb` the device state (`base/bsp/chip/usb.c:365`),
+  `ota_session.parm` the 112-byte local static (`ota.c:461`).
+  `app/app.c:359–375` restores `saved_panel`; `:454–456` applies `gain_now`
+  to audio. `tools/dynamic.py:49–57` inserts `g1_floor` into staged unity.
+  `base/tools/build.py:879` names `FELUCCA_USB_SERIAL_FN`, explaining
+  `fm1_usb_serial.sn` at `base/device/plat_fm1.c:472–474`.
+* Each of the 16 instrument units has separate audio and visual lists.
+  For instance `core/inst_bonk.c:65–66,183–185` separates `K`/`hat_gen`
+  from visual `jit`; `core/inst_twang.c:48–49,209–212` separates `T`/`dc_y`
+  from `motion`. `core/inst_ink.c:63,127` writes `ink_pitch` in DSP and
+  reads it for drawing; charge the producer once and preserve both uses.
+* Globals use explicit definitions, never the preceding ELF `FILE`:
+  `core/synth.c:15,144,238,725` defines `eng_rng`, `eng_midi_fn`,
+  `eng_bend`, `eng_wheel`, `songp`; `core/gfx.c:15` defines `g_poll_fn`;
+  `core/ui.c:1609` defines `art_cancelled`. The remaining five are `opt`
+  above, `pxCurrentTCB` (`app/rtos/kernel/tasks.c:333`), `lock_max` and
+  `lock_from` (`base/device/plat_lock.c:15`), and `clock_fix`
+  (`base/device/main_fm1.c:30`).
+
+Unmapped records print `unresolved` and fail the command. Classification
+identifies an allocation's domain, not every writer or a safe overlay.
