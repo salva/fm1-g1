@@ -1,4 +1,4 @@
-"""Offline GFX1 prototype for the matched SYS2 + SND2 Moon build.
+"""GFX1 packer for the matched SYS2 + SND2 Moon build.
 
 Panel and stock bytecode: <owner>.bc (transport -> transprt). Sound
 config.json, display.fs and extension.c become .js, .fs and .c respectively.
@@ -22,6 +22,8 @@ HEADER = struct.Struct('<4s4sIII')
 ENTRY = struct.Struct('<QIIII')
 RESERVED = {sounds.default_name(i) for i in range(64)}
 BANKS = {'mixed.sm', 'drums.sm'}
+OWNERS = (*sounds.ENGINES, 'moon')
+DRAWERS = ('Projects', 'System', 'Samples', 'Sounds', *(n.upper() for n in OWNERS))
 SOURCE_EXT = {'config.json': 'js', 'display.fs': 'fs', 'extension.c': 'c'}
 
 
@@ -126,6 +128,8 @@ def corpus(build: Path) -> dict[str, tuple[bytes, bool]]:
         files[owner+'.pr'] = (data[pos:pos+28] + refs, False)
     if actual != reference:
         volume = pack(files)
+        if len(actual) < len((build/'executable.bin').read_bytes()) + len(volume):
+            volume = pack(files, drawers=False)  # archived flat build
         if volume != (build/'extents.g1fs').read_bytes() or actual != (build/'executable.bin').read_bytes() + volume:
             raise ValueError('GFX1 volume differs from build')
     return files
@@ -153,15 +157,31 @@ def _packbits(data):
     return bytes(out)
 
 
-def pack(files: dict[str, tuple[bytes, bool]]) -> bytes:
+def drawer_table(names):
+    """One-based parent numbers; zero is the volume root."""
+    data = bytearray(b'DRW1')
+    for name in DRAWERS:
+        data.extend(struct.pack('<Q', sounds.packed_name(name)))
+    data.extend([0]*4 + [4]*len(OWNERS))
+    # Journal classes: work/slots, settings/factory, arbitrary identities.
+    data.extend([1, 2, 1])
+    for name in names:
+        owner = name.partition('.')[0]
+        data.append(3 if name in BANKS else 5+OWNERS.index(owner) if owner in OWNERS else 2)
+    data.extend(bytes(-len(data) % 4))
+    return data
+
+
+def pack(files: dict[str, tuple[bytes, bool]], drawers=True) -> bytes:
     if not files:
         raise ValueError('empty GFX1 corpus')
     directory = bytearray()
     payload = bytearray()
     base = HEADER.size + ENTRY.size * len(files)
-    for name in sorted(files, key=sounds.packed_name):
+    names = sorted(files, key=sounds.packed_name)
+    for name in names:
         logical, ram_exec = files[name]
-        if name in RESERVED or not logical:
+        if name in RESERVED or (drawers and name in DRAWERS) or not logical:
             raise ValueError(f'{name}: reserved name or empty file')
         stored = logical if name in BANKS else _packbits(logical)
         flags = 1 << 62
@@ -175,6 +195,8 @@ def pack(files: dict[str, tuple[bytes, bool]]) -> bytes:
                                     len(stored), len(logical), zlib.crc32(logical)))
         payload.extend(stored)
         payload.extend(bytes(-len(stored) % 4))
+    if drawers:
+        payload.extend(drawer_table(names))
     volume = bytearray(HEADER.pack(b'G1FS', b'GFX1', len(files), base + len(payload), 0))
     volume.extend(directory)
     volume.extend(payload)

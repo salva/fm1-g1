@@ -51,6 +51,16 @@ def mutations(exe):
 
     reject(image[:-1])
     reject(image + b'\0')
+    suffix = image.index(b'DRW1')
+    for offset, fmt, value in [
+            (suffix, 'I', 0), (suffix+4, 'Q', packed_name('a')),
+            (suffix+12, 'Q', packed_name('Projects')),
+            (suffix+172, 'B', 1), (suffix+176, 'B', 5),
+            (suffix+193, 'B', 0), (suffix+196, 'B', 22)]:
+        buf = bytearray(image)
+        struct.pack_into('<'+fmt, buf, offset, value)
+        reject(seal(buf))
+    reject(pack(files, drawers=False))
     for offset, fmt, value in [
             (8, 'I', 0xffffffff), (12, 'I', 0xffffffff),
             (20, 'Q', CONTIG | packed_name('work.g1')),

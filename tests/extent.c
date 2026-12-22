@@ -16,6 +16,11 @@ static int plat_data_erase(unsigned off) { abort(); }
 static int dump(const FsExtents *v)
 {
     FsExtent f;
+    for (unsigned i = 0; i < FS_DRAWERS; i++)
+        if (fs_slot(fs_drawer_name(i) | FS_COMPRESSED) != FS_KEYS ||
+            fs_parent(128+i) != (i < 4 ? 0u : 4u)) return 1;
+    if (fs_parent(0) != 1 || fs_parent(32) != 1 || fs_parent(33) != 2 ||
+        fs_parent(34) != 2 || fs_parent(35) != 1) return 1;
     if (!fs_extent_lookup(v, fs_default_name(0), &f)) return 1;
     for (uint32_t i = 0; i < v->count; ++i) {
         const uint8_t *e = fs_extent_entry(v, i);

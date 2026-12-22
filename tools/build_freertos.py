@@ -138,7 +138,7 @@ if mtp:
         sys.exit('Review per-unit optimization in build.py')
     units = ('sound_library.c', 'h1.c')
     if extents:
-        units += ('tasks.c', 'list.c', 'scheduler.c', 'artpath.c')
+        units += ('tasks.c', 'list.c', 'scheduler.c', 'artpath.c', 'ui.c')
     driver.write_text(src.replace(marker, f'''size_units = {units!r}
             level = '-Oz' if f.name in size_units else '-Os' if f.name == 'ui.c' else '-O2'
             opts = [level if x == '-O2' else x for x in o2]
@@ -235,7 +235,7 @@ if '--host' not in sys.argv:
         else:
             # Named roots are not readable by older firmware. Bind this
             # capability into the template digest before offline migration.
-            magic = b'G1X4' if extents else b'G1N4'
+            magic = b'G1D4' if extents else b'G1N4'
             package.with_suffix('.g1update').write_bytes(magic + hashlib.sha256(magic+data).digest() + data)
         package.unlink()
         (app/'build/firmware.json').unlink(missing_ok=True)

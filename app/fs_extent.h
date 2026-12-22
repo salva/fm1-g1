@@ -1,14 +1,34 @@
-/* GFX1 prototype. Include after g1fs.h. Mount after the journal, under the
- * same owner. Keep the aligned mapping immutable and its names reserved
- * against subsequent journal writes for the lifetime of all views. */
+/* Mount under the storage owner, after seeding the application names.
+ * The directory and payloads stay mapped through journal remounts. */
+#define FS_DRAWERS 21u
+#define FS_PARENT_AT (8u * FS_DRAWERS)
+#define FS_CLASS_AT (FS_PARENT_AT + FS_DRAWERS)
+#define FS_FILE_AT (FS_CLASS_AT + 3u)
 typedef struct {
     const uint8_t *base;
     uint32_t count;
+    const uint8_t *drawers;
 } FsExtents;
 
 /* The same immutable directory remains registered during journal remounts
  * and GC. Change mappings only during an exclusive whole-image restart. */
 static FsExtents fs_pins;
+
+static inline FsName fs_drawer_name(unsigned i)
+{
+    return fs_pins.drawers ? fs_id(fs_pins.drawers + 8*i) : 0;
+}
+
+/* Directory indices are local to the immutable volume. Journal classes
+ * depend only on stable application roles, never the order of GC replay. */
+static inline unsigned fs_parent(unsigned k)
+{
+    if (!fs_pins.drawers) return 0;
+    if (k < FS_KEYS)
+        return fs_pins.drawers[FS_CLASS_AT + (k <= 32 ? 0 : k <= 34 ? 1 : 2)];
+    if (k < FS_KEYS + 64) return fs_pins.drawers[FS_FILE_AT + k - FS_KEYS];
+    return fs_pins.drawers[FS_PARENT_AT + k - FS_KEYS - 64];
+}
 
 typedef struct {
     FsName name;
@@ -45,8 +65,8 @@ static int fs_extent_mount(FsExtents *out, const uint8_t *base, uint32_t total)
     if (!out || !base || ((uintptr_t)base & 3) || total < 20 || (total & 3) ||
         fs.blocked || !fs.names[0] || memcmp(base, "G1FSGFX1", 8) ||
         rd32(base + 12) != total) return -1;
-    FsExtents v = {base, rd32(base + 8)};
-    if (!v.count || v.count > (total - 20) / 24) return -1;
+    FsExtents v = {base, rd32(base + 8), 0};
+    if (!v.count || v.count > 64 || v.count > (total - 20) / 24) return -1;
     uint32_t c = crc32_run(0xffffffffu, base, 16);
     if (~crc32_run(c, base + 20, total - 20) != rd32(base + 16)) return -1;
 
@@ -72,7 +92,22 @@ static int fs_extent_mount(FsExtents *out, const uint8_t *base, uint32_t total)
         /* total is aligned, so advancing to the next boundary cannot wrap. */
         while (at & 3) if (base[at++]) return -1;
     }
-    if (at != total) return -1;
+    unsigned n = FS_FILE_AT + v.count;
+    if (total - at != 4 + ((n + 3) & ~3u) || memcmp(base + at, "DRW1", 4)) return -1;
+    const uint8_t *d = v.drawers = base + at + 4;
+    for (unsigned i = 0; i < FS_DRAWERS; i++) {
+        FsName name = fs_id(d + i*8);
+        char text[12];
+        /* Extensionless names cannot alias any legacy application slot. */
+        if (name >> 48 || !fs_name_text(name, text) || fs_lookup(name) != FS_KEYS ||
+            d[FS_PARENT_AT+i] != (i < 4 ? 0 : 4)) return -1;
+        for (unsigned j = 0; j < i; j++) if (fs_id(d + j*8) == name) return -1;
+        for (unsigned j = 0; j < v.count; j++)
+            if ((fs_id(fs_extent_entry(&v, j)) & FS_NAME_MASK) == name) return -1;
+    }
+    for (unsigned i = FS_CLASS_AT; i < n; i++)
+        if (!d[i] || d[i] > FS_DRAWERS) return -1;
+    while (n & 3) if (d[n++]) return -1;
     *out = v;
     fs_pins = v;
     return 0;
@@ -101,6 +136,8 @@ static int fs_extent_lookup(const FsExtents *v, FsName name, FsExtent *out)
 
 static int fs_pinned(FsName name)
 {
+    for (unsigned i = 0; i < FS_DRAWERS; ++i)
+        if (fs_drawer_name(i) == (name & FS_NAME_MASK)) return 1;
     return !fs_extent_lookup(&fs_pins, name, 0);
 }
 
