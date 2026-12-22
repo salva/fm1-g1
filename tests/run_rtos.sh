@@ -43,6 +43,11 @@ out=build/$variant-host/app/build/host
 if [ "${FM1B_CPU2:-1}" = 0 ]; then
     out=build/$variant-host-single/app/build/host
 fi
+if [ "${G1_FORTH:-0}" = 1 ]; then
+    "${CC:-cc}" -std=c99 -O2 -Wall -Wextra -Werror tests/arena.c -o build/arena-test
+    build/arena-test
+    python3 tests/browser.py "$out/g1_host"
+fi
 python3 tests/migrate.py "$out/g1_host"
 python3 tests/g1.py "$out/g1_host"
 for script in projects basic usbhost looppower export stems; do

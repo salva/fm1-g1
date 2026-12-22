@@ -91,6 +91,21 @@ tooling; never switch application versions halfway through a session.
 
 ### 0 — Establish the oracle and inventory
 
+First host checks against `e2cf5a3`:
+
+* `G1_FORTH=1 sh tests/run_rtos.sh` builds a fresh host and runs the
+  [browser replays](../tests/browser.py) and [arena tests](../tests/arena.c).
+  Only the final host timing summary is excluded from transcript comparison.
+  The exact 3000/3001 ms check runs the compiled policy directly.
+* `python3 tests/forth_mutations.py` compiles private copies under `build/`.
+  Each mutant must build, run and produce its specific incorrect trace.
+  When moving a decision into Forth, move its mutation site too.
+* [The supervisor](../app/rtos/arena.h) operates on caller-supplied memory.
+  It currently exercises ordinary high-end grants in isolation. No device
+  pool, DLL placement or VM dispatch is enabled by these checks. The
+  browser replays observe the current implementation; they do not capture
+  every intermediate worker transition.
+
 1. Instrument the boundaries of `app/app.c`, `core/ui.c`, `core/synth.c`,
    `app/rtos/{control,render,storage}.h` and `core/sound_library.c`. Inventory
    each shared field, all writers including audio, and all reads across a
