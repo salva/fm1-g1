@@ -24,14 +24,25 @@ static int mtp_valid_root(const uint8_t *r, unsigned k)
 static void mtp_refresh(void)
 {
     enum { bytes = MTP_JOURNAL * sizeof(MtpEntry) };
-    _Static_assert(MTP_JOURNAL == FS_KEYS && bytes <= sizeof fs.raw, "MTP journal staging");
+#if G1_CATALOGUE
+    _Static_assert(MTP_JOURNAL == FS_CAT_KEY && MTP_OBJECTS == CAT_OBJECTS, "CAT2 slots");
+#else
+    _Static_assert(MTP_JOURNAL == FS_KEYS, "journal slots");
+#endif
+    _Static_assert(bytes <= sizeof fs.raw, "MTP journal staging");
     memset(fs.raw, 0, bytes);
     for (unsigned k = 0; k < MTP_JOURNAL && !fs.blocked; ++k) {
         if (!fs.root[k]) continue;
         fs_checkpoint();
         const uint8_t *r = fs_at(fs.root[k]);
         if (!mtp_valid_root(r, k)) continue;
-        MtpEntry entry = { fs_id(r + 8), rd32(r + 24), fs.names[k] & FS_NAME_MASK };
+#if G1_CATALOGUE
+        FsName name = fs_cat.name[k];
+        if (!name || ((name ^ fs.names[k]) & ~FS_NAME_MASK)) continue;
+#else
+        FsName name = fs.names[k];
+#endif
+        MtpEntry entry = { fs_id(r + 8), rd32(r + 24), name & FS_NAME_MASK };
         memcpy(fs.raw + k * sizeof entry, &entry, sizeof entry);
     }
     if (fs.blocked) memset(mtp_catalog, 0, bytes);
@@ -43,11 +54,20 @@ static void mtp_refresh(void)
  * journal remounts. Pair logical CRC and size with the name for the UID. */
 static void mtp_init_extents(void)
 {
+#if G1_CATALOGUE
+    memset(mtp_catalog + MTP_JOURNAL, 0, sizeof(MtpEntry) * (MTP_OBJECTS - MTP_JOURNAL));
+#endif
     if (fs_pins.count > MTP_EXTENTS) return;
     for (unsigned i = 0; i < fs_pins.count; ++i) {
         const uint8_t *e = fs_extent_entry(&fs_pins, i);
+#if G1_CATALOGUE
+        FsName name = fs_cat.name[MTP_JOURNAL + i];
+        if (!name) continue;
+#else
+        FsName name = fs_id(e);
+#endif
         mtp_catalog[MTP_JOURNAL + i] = (MtpEntry){
-            fs_id(e + 16), rd32(e + 16), fs_id(e) & FS_NAME_MASK
+            fs_id(e + 16), rd32(e + 16), name & FS_NAME_MASK
         };
     }
     for (unsigned i = 0; i < FS_DRAWERS; ++i) {
@@ -57,11 +77,11 @@ static void mtp_init_extents(void)
 }
 
 /* Control only. Each GetObject starts at zero, including after cancel.
- * The packetizer drains one token before asking for the next. */
+ * The packetizer drains one chunk before asking for the next. */
 static int mtp_read_extent(unsigned key, unsigned offset, const uint8_t **data, unsigned *length)
 {
     static uint8_t token[128];
-    static unsigned cursor, next, active;
+    static unsigned next, active;
     const uint8_t *e = fs_extent_entry(&fs_pins, key - MTP_JOURNAL);
     const uint8_t *p = fs_pins.base + rd32(e + 8);
     unsigned left = mtp_catalog[key].size - offset;
@@ -70,11 +90,22 @@ static int mtp_read_extent(unsigned key, unsigned offset, const uint8_t **data, 
         *length = left;
         return 1;
     }
+    unsigned bytes = rd32(e + 12);
+#if G1_CATALOGUE
+    if (!offset) {
+        active = key;
+        next = 0;
+        memset(&fs_extent_lz, 0, sizeof fs_extent_lz);
+    }
+    if (active != key || next != offset) return -1;
+    int n = fs_lz_next(&fs_extent_lz, p, bytes, mtp_catalog[key].size, token, sizeof token);
+    if (n <= 0) return -1;
+#else
+    static unsigned cursor;
     if (!offset) {
         active = key;
         cursor = next = 0;
     }
-    unsigned bytes = rd32(e + 12);
     if (active != key || next != offset || cursor >= bytes) return -1;
     p += cursor;
     unsigned n = (*p & 127u) + 1;
@@ -82,6 +113,7 @@ static int mtp_read_extent(unsigned key, unsigned offset, const uint8_t **data, 
     if (take > bytes - cursor || n > left || (take == bytes - cursor) != (n == left) ||
         fs_unpack(p, take, token, n)) return -1;
     cursor += take;
+#endif
     next += n;
     *data = token;
     *length = n;

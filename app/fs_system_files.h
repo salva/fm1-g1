@@ -8,7 +8,7 @@ extern unsigned sound_count;
 void sound_mount_extents(const uint64_t *, uint64_t, uint64_t);
 static G1Launch launch;
 static unsigned startup_size;
-/* One GFP1 fragment. Its decoded bytes remain in fs.raw until the next IO. */
+/* One journal fragment. Its decoded bytes remain in fs.raw until the next IO. */
 static int startup_sink(unsigned at, const uint8_t *src, unsigned n)
 {
     if (at || src != fs.raw || n >= FS_CHUNK) return -1;
@@ -90,7 +90,11 @@ static int g1_system_start(void)
     if (rd32(app + 36) != 0x120 || n < 8 ||
         n > ((G1_MIN_SECTOR - 1) << 12) - 0x4120u - G1_SDK_BYTES ||
         fm1_xip_ptr(0x4120u + n - 8) != _g1_system ||
+#if G1_CATALOGUE
+        memcmp(_g1_system, "G1CAT001", 8)) return 0;
+#else
         memcmp(_g1_system, "G1KERN01", 8)) return 0;
+#endif
     /* The SDK bound above leaves room for the entire header. The volume
      * is independent of the app slot and mapped up to the map-4 ceiling. */
     unsigned off = (0x4120u + n + G1_SDK_BYTES + 31u) & ~31u;
@@ -118,9 +122,14 @@ static int g1_system_start(void)
     if (g1_plain_start(first << 12)) return 0;
     g1_first = first;
     startup_size = 0;
-    if (fs_mount() || !fs.root[FS_WORK] ||
-        fs_read_name(fs_name_pack("startup.fs", 0), startup_sink) ||
-        !startup_size || !startup_run(&launch, fs.raw, startup_size)) return 0;
+    if (fs_mount() || !fs.root[FS_WORK]) return 0;
+#if G1_CATALOGUE
+    if (fs_catalogue_mount() ||
+        fs_read_visible(fs_name_pack("startup.fs", 0), startup_sink) || fs.blocked) return 0;
+#else
+    if (fs_read_name(fs_name_pack("startup.fs", 0), startup_sink)) return 0;
+#endif
+    if (!startup_size || !startup_run(&launch, fs.raw, startup_size)) return 0;
     _Static_assert(PROGRAM_COUNT == sizeof program_crc / sizeof *program_crc, "startup ABI");
 #endif
     for (unsigned i = 0; i < PROGRAM_COUNT; ++i) {

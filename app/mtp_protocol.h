@@ -231,7 +231,12 @@ static unsigned mtp_command(void)
         mtp16(3); mtp16(2 + MTP_HIERARCHICAL); mtp16(1);
         for (k = 0; k < MTP_KEYS; k++) if (mtp.handle[k]) count += mtp_catalog[k].size;
         mtp64(count); mtp64(0); mtp32(0);
-        mtp_string("G1"); mtp_string("GFP1");
+        mtp_string("G1");
+#if G1_CATALOGUE
+        mtp_string("GFP2");
+#else
+        mtp_string("GFP1");
+#endif
         break;
     case 0x1006: case 0x1007:
         if (a != MTP_VOLUME && a != 0xffffffffu) return 0x2008;
