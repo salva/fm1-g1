@@ -118,20 +118,39 @@ static int valid_preset(const SoundEntry *e)
 typedef struct { SoundEntry entry; uint32_t program[2], module[2]; } PresetFile;
 _Static_assert(sizeof(PresetFile) == 44, "preset file ABI");
 
+#ifdef G1_INIT
+void sound_mount_extents(const uint64_t *names, uint64_t mixed, uint64_t drums)
+{
+    unsigned stock = 0;
+#else
 void sound_mount_extents(void)
 {
     static const uint64_t names[] = G1_PRESETS;
     _Static_assert(sizeof names / sizeof *names == NINST + 1, "stock plus Moon");
+    const uint64_t mixed = G1_MIXED_NAME, drums = G1_DRUMS_NAME;
+#endif
     sound_count = 0;
     sound_samples = sound_drums = NULL;
     moon_module = 0;
-    const uint8_t *samples = g1_file_raw(G1_MIXED_NAME, 83276);
-    const uint8_t *drums = g1_file_raw(G1_DRUMS_NAME, 25696);
-    if (!samples || !drums) return;
+#ifdef G1_INIT
+    if (mixed >> 48 != 0x353 || drums >> 48 != 0x353) return; /* .sm */
+#endif
+    const uint8_t *samples = g1_file_raw(mixed, 83276);
+    const uint8_t *kit = g1_file_raw(drums, 25696);
+    if (!samples || !kit) return;
     for (unsigned i = 0; i < NINST + 1; i++) {
         PresetFile p;
         if (g1_file_copy(names[i], (uint8_t *)&p, sizeof p, 0) != sizeof p ||
             !valid_preset(&p.entry) || !p.entry.listed) return;
+#ifdef G1_INIT
+        if (names[i] >> 48 != 0x490 || !p.entry.identity) return; /* .pr */
+        for (unsigned j = 0; j < i; j++)
+            if (sound_library[j].identity == p.entry.identity) return;
+        if (!has_module(&p.entry)) {
+            if (p.entry.display != p.entry.engine) return;
+            stock |= 1u << p.entry.engine;
+        }
+#endif
         uint64_t program = p.program[0] | (uint64_t)p.program[1] << 32;
         uint64_t module = p.module[0] | (uint64_t)p.module[1] << 32;
         /* G1FS names: eight six-bit stem characters then two extension digits. */
@@ -144,9 +163,13 @@ void sound_mount_extents(void)
         } else if (module) return;
         sound_library[i] = p.entry;
     }
+#ifdef G1_INIT
+    /* With 17 entries this requires exactly one stock display per engine. */
+    if (stock != (1u << NINST) - 1) return;
+#endif
     if (!moon_module) return;
     sound_samples = samples;
-    sound_drums = drums;
+    sound_drums = kit;
     sound_count = NINST + 1;
 }
 #else

@@ -1809,9 +1809,14 @@ SMALL void ui_init(void)
     preset = -1;
     for (unsigned j = 0; j < sound_count; j++) {
         const SoundEntry *e = sound_find(j);
+#ifdef G1_INIT
+        /* Browser order can put Moon before the stock Haunt preset. */
+        if (e->display == st.inst) { preset = j; break; }
+#else
         if (e->engine != st.inst) continue;
         if (e->algorithm == 255) { preset = j; break; }
         if (e->algorithm == st.ip[st.inst].algo && preset < 0) preset = j;
+#endif
     }
 #endif
     /* Also called on state load. Keep the port callbacks and loaded st,

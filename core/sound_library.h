@@ -13,7 +13,11 @@ typedef struct {
 #ifdef G1_EXTENTS
 _Static_assert(sizeof(SoundEntry) == 28, "preset prefix ABI");
 extern SoundEntry sound_library[NINST + 1];
+#ifdef G1_INIT
+void sound_mount_extents(const uint64_t *names, uint64_t mixed, uint64_t drums);
+#else
 void sound_mount_extents(void);
+#endif
 #else
 typedef struct {
     uint32_t magic, profile, length, count, samples, drums, sources, crc;
