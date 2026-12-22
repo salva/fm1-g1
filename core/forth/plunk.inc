@@ -236,5 +236,5 @@ static void plunk_draw(const Vis *vis)
         79,71,120,254,165,95,91,94,97,81,184,4,0,
     };
 #endif
-    art_run(code, vis, globals, art_native);
+    ART_INVOKE(plunk, code, vis, globals, art_native);
 }

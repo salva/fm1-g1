@@ -44,8 +44,14 @@ def main(out):
                        + fixture + '#include "g1fs_system.c"\n')
         exe = Path(folder) / 'verify'
         subprocess.run([os.environ.get('CC', 'cc'), '-std=c99', '-O2', '-I', root / 'tests',
-                        '-I', config.parent, src, '-o', exe], check=True)
+                        '-I', config.parent, '-include', config, src, root/'core/artmemory.c', '-o', exe], check=True)
         subprocess.run([exe, *[out / 'forth-raw' / (name + '.bin') for name in names]], check=True)
+        if fixture:
+            subprocess.run([os.environ.get('CC', 'cc'), '-std=c11', '-O2', '-include', config,
+                            '-DG1_LIBRARY', '-DG1_FORTH', '-DSOUND_TEST', '-ffunction-sections',
+                            '-Wl,--gc-sections', root/'tests/sound_session.c', root/'core/artforth.c',
+                            '-o', exe], check=True)
+            subprocess.run([exe], check=True)
 
 
 if __name__ == '__main__':

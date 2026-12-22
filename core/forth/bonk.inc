@@ -192,5 +192,5 @@ static void bonk_draw(const Vis *vis)
         88,71,129,254,174,254,0,1,
     };
 #endif
-    art_run(code, vis, globals, art_native);
+    ART_INVOKE(bonk, code, vis, globals, art_native);
 }

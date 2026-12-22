@@ -120,5 +120,5 @@ static void ink_draw(const Vis *vis)
         68,201,84,186,12,0,
     };
 #endif
-    art_run(code, vis, globals, art_native);
+    ART_INVOKE(ink, code, vis, globals, art_native);
 }

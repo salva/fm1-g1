@@ -342,5 +342,5 @@ static void turbo_draw(const Vis *vis)
         27,234,195,182,30,111,71,10,32,254,175,1,
     };
 #endif
-    art_run(code, vis, globals, art_native);
+    ART_INVOKE(turbo, code, vis, globals, art_native);
 }

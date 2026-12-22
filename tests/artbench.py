@@ -27,7 +27,7 @@ ALGOS["LAVA"] = 9
 def build(exe, forth, frames, paths=False):
     cmd = [*CC, *FLAGS, f"-DEXPECT_VM={int(forth)}", f"-DART_FRAMES={frames}"]
     if forth:
-        cmd += ["-DG1_FORTH=1", "-Wl,--wrap=art_run"]
+        cmd += ["-DG1_FORTH=1", "-DG1_TYPED_FRAMES=1", "-Wl,--wrap=art_execute"]
     if paths:
         cmd += ["-DG1_ART_PATHS=1"]
     subprocess.run([*cmd, *sorted((ROOT / "core").glob("*.c")),

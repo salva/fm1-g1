@@ -86,5 +86,5 @@ static void knot_draw(const Vis *vis)
         211,82,177,3,68,198,161,149,16,179,5,68,86,182,8,0,
     };
 #endif
-    art_run(code, vis, globals, art_native);
+    ART_INVOKE(knot, code, vis, globals, art_native);
 }

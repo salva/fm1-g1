@@ -355,5 +355,5 @@ static void tilt_draw(const Vis *vis)
         16,17,82,77,(((offsetof(Ball,drawn))&255)+0*sizeof(char[(uint32_t)(offsetof(Ball,drawn))<256?1:-1])),162,235,59,19,1,
     };
 #endif
-    art_run(code, vis, globals, art_native);
+    ART_INVOKE(tilt, code, vis, globals, art_native);
 }

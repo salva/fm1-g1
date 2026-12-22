@@ -61,5 +61,5 @@ static void draw_seq_mark(void)
         67,86,28,85,86,87,184,18,1,
     };
 #endif
-    art_run(code, NULL, globals, transport_native);
+    ART_INVOKE(transport, code, NULL, globals, transport_native);
 }

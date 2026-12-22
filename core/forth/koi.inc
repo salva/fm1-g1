@@ -293,5 +293,5 @@ static void koi_draw(const Vis *vis)
         97,29,161,182,11,161,176,14,83,163,42,124,254,181,1,
     };
 #endif
-    art_run(code, vis, globals, art_native);
+    ART_INVOKE(koi, code, vis, globals, art_native);
 }

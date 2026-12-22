@@ -263,5 +263,5 @@ static void orbit_draw(const Vis *vis)
         166,46,255,3,204,254,1,194,182,15,93,71,134,254,197,1,
     };
 #endif
-    art_run(code, vis, globals, art_native);
+    ART_INVOKE(orbit, code, vis, globals, art_native);
 }

@@ -54,8 +54,10 @@ with tempfile.TemporaryDirectory(dir=ROOT/'build') as temp:
         rejected(sounds.display_paths, {'display': bad}, tree/'orbit')
     for name, data in sounds.stock_files(lib)[0].items():
         assert data == (tree/name/'display.g1f').read_bytes() and lib.count(data) == 1
-    for bad in ('line', '1', 'ext0', 'nan 0 0 0 disc', '0 '*18+'disc '*4):
+    for bad in ('line', '1', 'ext0', 'nan 0 0 0 disc', '0 '*18+'disc '*4,
+                'v0@', '1 cells v0!', '25 cells', '2 cells 3 v2!', '1 cells 3 v0! v0@'):
         rejected(sounds.compile_display, f': draw ( -- ) {bad} ;', False)
+    assert sounds.compile_display(': draw ( -- ) 24 cells 2 v23! v23@ 1 1 1 disc ;', False)
     flash = bytearray(b'\xff'*1048576)
     app = bytearray(b'\xff'*(sounds.pkg.FLASH_SIZE-0x4000))
     app[0x40000:0x40000+len(lib)] = lib

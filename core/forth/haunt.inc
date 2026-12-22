@@ -370,5 +370,5 @@ static void haunt_draw(const Vis *vis)
         69,198,206,112,29,186,12,89,163,42,130,254,139,1,
     };
 #endif
-    art_run(code, vis, globals, art_native);
+    ART_INVOKE(haunt, code, vis, globals, art_native);
 }

@@ -73,6 +73,31 @@ No usar firmware de mapa 2 sobre un mapa 3: desconocería parte del volumen.
 
 ## Archivos y ejecución
 
+En SND2 el propietario de Render prepara el sonido antes del primer
+fotograma. Reserva conjuntamente el estado del dibujo y su programa
+descomprimido, comprueba los CRC, prepara la superposición y carga el
+módulo nativo si lo hay. No se asigna ni libera memoria por fotograma.
+Una pausa de Render conserva el contexto. Al cambiar de sonido se espera
+el retorno de la ejecución anterior antes de reutilizar la memoria.
+
+Un programa de usuario puede declarar de 1 a 24 celdas al principio
+de `draw`. Sus valores empiezan a cero y persisten entre fotogramas
+de esa selección. `v0!` guarda un valor y `v0@` lo lee. Los sonidos
+que comparten el mismo archivo no heredan las celdas del anterior.
+
+```forth
+: draw ( -- )
+  1 cells
+  120 120 40 v0@ disc    \ Brillo del fotograma anterior.
+  level v0!              \ Guardar para el siguiente fotograma.
+;
+```
+
+La pila de operandos y las variables temporales de los programas de
+fábrica no son persistentes. Se dimensionan al compilar y se reutilizan
+secuencialmente entre la animación, la superposición y el transporte.
+Los botones siguen usando una pila independiente en Control.
+
 * `bard/samples` y `twang/samples`: una grabación ADPCM-XQ por zona.
   `shared/samples`: CELLO, compartido por ambos. `plunk/drums.adpcm`:
   banco IMA. Las sustituciones deben respetar `assets/xq/mixed.json`,

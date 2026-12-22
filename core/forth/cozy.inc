@@ -386,5 +386,5 @@ static void cozy_draw(const Vis *vis)
         205,20,1,
     };
 #endif
-    art_run(code, vis, globals, art_native);
+    ART_INVOKE(cozy, code, vis, globals, art_native);
 }

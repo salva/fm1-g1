@@ -114,5 +114,5 @@ static void urchin_draw(const Vis *vis)
         29,194,182,9,161,176,12,82,71,123,3,215,3,1,
     };
 #endif
-    art_run(code, vis, globals, art_native);
+    ART_INVOKE(urchin, code, vis, globals, art_native);
 }

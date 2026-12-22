@@ -19,18 +19,36 @@ int main(int argc, char **argv)
     uint8_t raw[SYS_ART_SIZE + 1], decoded[SYS_ART_SIZE], damaged[SYS_SIZE];
     assert(argc == 19 && sizeof _g1_system == SYS_SIZE);
     assert(!g1_forth_file(0) && !g1_forth_file(argc));
+#ifdef G1_ART_FILES
+    assert(g1_forth_prepare(SYS_BUTTONS) && g1_forth_prepare(SYS_TRANSPORT));
+#endif
     for (unsigned key = 1; key < (unsigned)argc; ++key) {
         FILE *file = fopen(argv[key], "rb");
         assert(file);
         unsigned size = fread(raw, 1, sizeof raw, file);
         assert(feof(file) && size && size <= sizeof decoded);
         fclose(file);
+#ifdef G1_ART_FILES
+        if (key > SYS_FILES) {
+            unsigned before = polls;
+            assert(!g1_forth_file(key) && polls == before);
+            assert(g1_forth_prepare(key));
+        }
+#endif
         const uint8_t *program = g1_forth_file(key);
         assert(program && !memcmp(program, raw, size));
         /* Suspended return addresses stay valid across a Control pass. */
         assert(g1_forth_file(SYS_BUTTONS) && g1_forth_file(SYS_TRANSPORT));
         assert(g1_forth_file(key) == program && !memcmp(program, raw, size));
-        if (key > SYS_FILES) continue;
+        if (key > SYS_FILES) {
+#ifdef G1_ART_FILES
+            unsigned before = polls;
+            for (int i = 0; i < 100; i++) assert(g1_forth_file(key) == program);
+            g1_art_reset();
+            assert(!g1_forth_file(key) && before == polls);
+#endif
+            continue;
+        }
         assert(sys_read(_g1_system, key, decoded, size - 1, NULL));
         memcpy(damaged, _g1_system, SYS_SIZE);
         unsigned entry = 16 + (key - 1) * 12;

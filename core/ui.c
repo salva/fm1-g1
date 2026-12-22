@@ -1630,6 +1630,27 @@ void ui_frame(uint32_t now_ms, void (*dedicated_step)(void))
     if (drawing || (rects_left && !dedicated_step))
         return;
     drawing = 1;
+#ifdef G1_ART_FILES
+    /* Finish the ownership handoff before snapshotting or drawing anything.
+     * Control can select again at a decode checkpoint. Never consume that
+     * later request, or run the old session against the new Vis. */
+    if (opt[OPT_ANIM] || (art_pending && page != PG_HOME)) {
+        sound_end();
+        art_pending = 1;
+    } else if (art_pending) {
+        art_pending = 0;
+        if (art_checkpoint) g_poll_fn = slice_poll;
+        sound_begin(sound_find(preset), st.inst);
+        g_poll_fn = saved_poll;
+        if (art_pending || opt[OPT_ANIM]) {
+            sound_end();
+            art_pending = 1;
+            frame_ready = drawing = 0;
+            return;
+        }
+        vis.fresh = 1;
+    }
+#endif
     if (dedicated_step)
         g_poll_fn = dedicated_step;
     if (!control_clock) input_time(now_ms);
@@ -1698,12 +1719,14 @@ void ui_frame(uint32_t now_ms, void (*dedicated_step)(void))
         else {
             /* A page or ANIM OFF can consume vis.fresh before the first draw,
              * even when a hidden selection returns to the previous instrument. */
+#ifndef G1_ART_FILES
             if (art_pending) {
                 for (i = 0; i < (int)sizeof g_art; i++)
                     ((uint8_t *)&g_art)[i] = 0;
                 art_pending = 0;
                 vis.fresh = 1;
             }
+#endif
 #ifdef G1_SLICES
             art_cancelled = 0;
             if (art_checkpoint)

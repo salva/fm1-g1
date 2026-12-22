@@ -32,14 +32,28 @@ def compile_display(source, extension):
         raise ValueError('expected : draw ( -- ) ... ;')
     code = bytearray()
     depth = 0
-    for word in tokens[5:-1]:
+    words = tokens[5:-1]
+    cells = 0
+    if len(words) >= 2 and words[1] == 'cells':
+        cells = int(words[0])
+        if not 1 <= cells <= 24:
+            raise ValueError('reserve 1..24 temporary cells')
+        words = words[2:]
+    for word in words:
+        if re.fullmatch(r'v[0-9]+[!@]', word):
+            slot = int(word[1:-1])
+            depth += 1 if word.endswith('@') else -1
+            if slot >= cells or not 0 <= depth <= 17:
+                raise ValueError('temporary cell or stack out of bounds')
+            code.extend((9 if word.endswith('@') else 10, slot))
+            continue
         if word in WORDS:
             op, take, give = WORDS[word]
         elif extension and re.fullmatch(r'ext[0-9]', word):
             op, take, give = 70 + int(word[-1]), 0, 0
         else:
             literal = float(word)
-            if not -1024 <= literal <= 1024:
+            if depth >= 17 or not -1024 <= literal <= 1024:
                 raise ValueError('display literal outside drawing range')
             code.extend(struct.pack('<Bf', 8, literal))
             depth += 1

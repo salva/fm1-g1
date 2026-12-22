@@ -124,5 +124,5 @@ static void pip_draw(const Vis *vis)
         178,2,0,
     };
 #endif
-    art_run(code, vis, globals, art_native);
+    ART_INVOKE(pip, code, vis, globals, art_native);
 }

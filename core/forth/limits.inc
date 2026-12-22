@@ -3,3 +3,21 @@
 #define ART_SCRATCH 120
 #define ART_DATA 17
 #define ART_RETURN 3
+#define ART_LAYOUTS(X) \
+    X(cozy, 176, 68, 10, 1) \
+    X(bard, 167, 120, 10, 2) \
+    X(tilt, 88, 8, 9, 1) \
+    X(bonk, 64, 20, 9, 1) \
+    X(haunt, 121, 56, 17, 2) \
+    X(ink, 38, 16, 9, 1) \
+    X(knot, 22, 31, 11, 1) \
+    X(koi, 129, 28, 8, 1) \
+    X(lava, 33, 1, 7, 1) \
+    X(orbit, 89, 24, 10, 3) \
+    X(pip, 37, 1, 10, 1) \
+    X(plunk, 68, 48, 10, 1) \
+    X(tide, 126, 102, 11, 2) \
+    X(turbo, 125, 28, 10, 1) \
+    X(twang, 73, 37, 9, 1) \
+    X(urchin, 32, 12, 8, 1) \
+    X(transport, 12, 1, 7, 3)

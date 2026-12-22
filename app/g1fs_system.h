@@ -86,12 +86,29 @@ static int sys_read(const uint8_t *volume, unsigned key, uint8_t *dst, unsigned 
  * the animation. Render may yield during decoding; Control never does.
  * The tag remains invalid until the entire file passes its CRC. */
 extern void (*g_poll_fn)(void);
+#ifdef G1_ART_FILES
+extern uint8_t *art_reserve_file(unsigned owner, unsigned size);
+static uint8_t art_owner;
+static const uint8_t *active_art;
+void g1_art_reset(void) { art_owner = 0; active_art = 0; }
+#endif
+#ifdef G1_ART_FILES
+static const uint8_t *forth_lookup(unsigned key, int prepare)
+#else
 const uint8_t *g1_forth_file(unsigned key)
+#endif
 {
-    static uint8_t art[SYS_ART_SIZE], transport[SYS_TRANSPORT_SIZE], buttons[SYS_BUTTONS_SIZE];
-    static uint8_t current, have_transport, have_buttons;
-    uint8_t *tag = &current, *dst = art;
+    static uint8_t transport[SYS_TRANSPORT_SIZE], buttons[SYS_BUTTONS_SIZE];
+#ifdef G1_ART_FILES
+    uint8_t *dst = 0;
+    unsigned capacity = 0;
+#else
+    static uint8_t art[SYS_ART_SIZE];
+    uint8_t *dst = art;
     unsigned capacity = sizeof art;
+#endif
+    static uint8_t current, have_transport, have_buttons;
+    uint8_t *tag = &current;
     if (key == SYS_BUTTONS) {
         tag = &have_buttons; dst = buttons; capacity = sizeof buttons;
     } else if (key == SYS_TRANSPORT) {
@@ -101,26 +118,38 @@ const uint8_t *g1_forth_file(unsigned key)
     if (key > SYS_FILES) {
         extern const uint8_t *sound_art_file(unsigned);
         static const uint32_t expected[] = G1_ART_CRC;
+        if (art_owner == key) return active_art;
+        if (!prepare) return 0;
         unsigned owner = key - SYS_FILES - 1;
         if (owner >= sizeof expected / sizeof *expected) return 0;
         const uint8_t *file = sound_art_file(owner);
         if (!file) return 0;
-        if (current != key) {
-            current = 0;
-            unsigned n = rd32(file) & 65535u;
-            if (!n || n > sizeof art || crc32_of(_g1_system, SYS_DIR) != SYS_DIRECTORY_CRC ||
-                sys_unpack(_g1_system + SYS_TABLE, file+4, rd32(file) >> 16, art, n, g_poll_fn) ||
-                crc32_of(art, n) != expected[owner]) return 0;
-            current = (uint8_t)key;
-        }
+        unsigned n = rd32(file) & 65535u;
+        g1_art_reset();
+        uint8_t *art = art_reserve_file(owner, n);
+        if (!art) return 0;
+        if (crc32_of(_g1_system, SYS_DIR) != SYS_DIRECTORY_CRC ||
+            sys_unpack(_g1_system + SYS_TABLE, file+4, rd32(file) >> 16, art, n, g_poll_fn) ||
+            crc32_of(art, n) != expected[owner]) return 0;
+        active_art = art;
+        art_owner = (uint8_t)key;
         return art;
     }
 #endif
     if (!key || key > SYS_FILES) return 0;
     if (*tag != key) {
+#ifdef G1_ART_FILES
+        if (!prepare) return 0;
+#endif
         *tag = 0;
         if (sys_read(_g1_system, key, dst, capacity, tag == &current ? g_poll_fn : 0)) return 0;
         *tag = (uint8_t)key;
     }
     return dst;
 }
+#ifdef G1_ART_FILES
+/* Only initialization may acquire storage or decompress. A failed
+ * session remains unavailable until the next explicit selection. */
+const uint8_t *g1_forth_prepare(unsigned key) { return forth_lookup(key, 1); }
+const uint8_t *g1_forth_file(unsigned key) { return forth_lookup(key, 0); }
+#endif

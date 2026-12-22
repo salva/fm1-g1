@@ -6,7 +6,7 @@
 #define ART_SCRATCH 256
 #define ART_DATA 32
 #define ART_RETURN 32
-#else
+#elif !defined(G1_TYPED_FRAMES)
 #include "forth/limits.inc"
 #endif
 
@@ -37,18 +37,22 @@ static const uint32_t literals[] = {
     0x3ebd70a4, 0x43700000, 0x43300000, 0x434d0000, 0x42b80000, 0x3df5c28f,
 };
 
+#ifdef G1_TYPED_FRAMES
+ArtFrames art_frames;
+#else
 static struct {
     ArtCell local[ART_LOCALS], data[ART_DATA];
     f32 scratch[ART_SCRATCH];
     const uint8_t *ret[ART_RETURN];
 } vm;
+#endif
 
 static unsigned half(const uint8_t *p) {
     return p[0] | ((unsigned)p[1] << 8);
 }
 
 static void execute(const uint8_t *code, const Vis *vis, void *const *globals, ArtNative native,
-                    ArtCell *local, ArtCell *s, const uint8_t **r) {
+                    ArtCell *local, ArtCell *s, const uint8_t **r, f32 *scratch) {
     const uint8_t *pc = code;
     ArtCell tmp;
 #if defined(G1_SLICES) && !defined(ART_STANDALONE)
@@ -62,7 +66,7 @@ static void execute(const uint8_t *code, const Vis *vis, void *const *globals, A
             } else {
                 int delta = (int8_t)*pc++;
 #if defined(G1_SLICES) && !defined(ART_STANDALONE)
-                if (delta < 0 && local == vm.local && !(++loops & 31)) G_POLL();
+                if (delta < 0 && scratch && !(++loops & 31)) G_POLL();
 #endif
                 if (op == BR8 || !(--s)->u) pc += delta;
             }
@@ -87,7 +91,7 @@ static void execute(const uint8_t *code, const Vis *vis, void *const *globals, A
         case CALL: *r++ = pc + 2; pc = code + half(pc); break;
         case BR:
 #if defined(G1_SLICES) && !defined(ART_STANDALONE)
-            if (code + half(pc) < pc && local == vm.local && !(++loops & 31)) G_POLL();
+            if (code + half(pc) < pc && scratch && !(++loops & 31)) G_POLL();
 #endif
             pc = code + half(pc); break;
         case BZ: pc = (--s)->u ? pc + 2 : code + half(pc); break;
@@ -98,7 +102,7 @@ static void execute(const uint8_t *code, const Vis *vis, void *const *globals, A
         case GET: *s++ = local[*pc++]; break;
         case SET: local[*pc++] = *--s; break;
         case GLOBAL: (s++)->p = globals[*pc++]; break;
-        case SCRATCH: (s++)->p = vm.scratch + *pc++; break;
+        case SCRATCH: (s++)->p = scratch + *pc++; break;
         case VIS: (s++)->p = (void *)vis; break;
         case NIL: (s++)->p = NULL; break;
         case ADDRESS: (s++)->p = &local[*pc++]; break;
@@ -185,12 +189,19 @@ static void execute(const uint8_t *code, const Vis *vis, void *const *globals, A
     }
 }
 
-void art_run(const uint8_t *code, const Vis *vis, void *const *globals, ArtNative native) {
-    execute(code, vis, globals, native, vm.local, vm.data, vm.ret);
+#ifdef G1_TYPED_FRAMES
+void art_execute(const uint8_t *code, const Vis *vis, void *const *globals, ArtNative native,
+                 ArtCell *local, ArtCell *data, const uint8_t **ret, f32 *scratch) {
+    execute(code, vis, globals, native, local, data, ret, scratch);
 }
+#else
+void art_run(const uint8_t *code, const Vis *vis, void *const *globals, ArtNative native) {
+    execute(code, vis, globals, native, vm.local, vm.data, vm.ret, vm.scratch);
+}
+#endif
 
 void panel_run(const uint8_t *code, void *const *globals, ArtNative native,
                ArtCell *local, ArtCell *data, const uint8_t **ret) {
-    execute(code, NULL, globals, native, local, data, ret);
+    execute(code, NULL, globals, native, local, data, ret, NULL);
 }
 #endif

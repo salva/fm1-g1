@@ -95,5 +95,5 @@ static void lava_draw(const Vis *vis)
         177,6,89,29,182,11,79,71,120,3,101,3,0,
     };
 #endif
-    art_run(code, vis, globals, art_native);
+    ART_INVOKE(lava, code, vis, globals, art_native);
 }

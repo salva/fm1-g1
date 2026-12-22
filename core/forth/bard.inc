@@ -431,5 +431,5 @@ static void bard_draw(const Vis *vis)
         (((offsetof(__typeof__(cr),rear))&255)+0*sizeof(char[(uint32_t)(offsetof(__typeof__(cr),rear))<65536?1:-1])),((offsetof(__typeof__(cr),rear))>>8),69,196,161,182,14,161,176,17,1,
     };
 #endif
-    art_run(code, vis, globals, art_native);
+    ART_INVOKE(bard, code, vis, globals, art_native);
 }

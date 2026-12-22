@@ -165,6 +165,7 @@ def stage(target, library=False):
               f'#define SYS_ART_SIZE {max(len(files[m]) for m in MODULES)}u']
     if library:
         from sounds import ENGINES
+        config.append('#define G1_ART_FILES(X) ' + ' '.join(f'X({m},{len(files[m])})' for m in ENGINES))
         config.append('#define G1_ART_CRC {' + ','.join(str(zlib.crc32(files[m]))+'u' for m in ENGINES) + '}')
         for key, name in enumerate(ENGINES, len(names)+1):
             config.append(f'#define SYS_{name.upper()} {key}u')
@@ -182,6 +183,16 @@ def stage(target, library=False):
     text = ld.read_text()
     if text.count(marker) != 1:
         raise ValueError('review G1FS system placement')
+    if library:
+        # A NOLOAD slot immediately after RAM text keeps data, BSS and
+        # stacks outside the executable range. It costs no flash padding.
+        anchor = '_rt_load = LOADADDR(.ram_text);'
+        if text.count(anchor) != 1:
+            raise ValueError('review native display window placement')
+        text = text.replace(anchor, anchor + '''
+    .sound_code (NOLOAD) : {
+        . = ALIGN(32); KEEP(*(.sound_code))
+    } > SRAM''')
     ld.write_text(text.replace(marker, marker + '\n    _g1_system = ALIGN(LOADADDR(.data) + SIZEOF(.data), 4);'))
     print(f'G1FS system: {len(system)} B including {len(directory)} B directory', flush=True)
 

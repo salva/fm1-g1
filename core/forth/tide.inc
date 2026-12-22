@@ -283,5 +283,5 @@ static void tide_draw(const Vis *vis)
         82,83,192,1,254,8,86,87,243,82,182,13,254,0,1,
     };
 #endif
-    art_run(code, vis, globals, art_native);
+    ART_INVOKE(tide, code, vis, globals, art_native);
 }

@@ -2,7 +2,9 @@
 #include "internal.h"
 
 GFrame g_frames[2] H1_POOL;
+#ifndef G1_ART_FILES
 Art g_art H1_POOL;
+#endif
 GFrame *g_draw = &g_frames[0];
 GFrame *g_previous = &g_frames[1];
 

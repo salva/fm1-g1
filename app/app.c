@@ -325,6 +325,12 @@ void sound_restore(uint32_t);
 #include "work.h"
 #ifdef G1_LIBRARY
 void sound_mount(const uint8_t *, unsigned);
+void sound_code_window(unsigned size)
+{
+    extern uint32_t _rt_end[], sound_window[512];
+    plat_code_window(size && size <= sizeof sound_window ?
+                     (const uint8_t *)sound_window + size : (const uint8_t *)_rt_end);
+}
 unsigned sound_crc(const uint8_t *p, unsigned n)
 {
     return ~crc32_run(crc32_run(~0u, p, 28), p+32, n-32);
@@ -369,6 +375,9 @@ void app_init(void)
     const uint8_t *sounds = _g1_system + ((SYS_SIZE+3u) & ~3u);
     extern uint8_t _app_xip_end[];
     sound_mount(sounds, (uintptr_t)_app_xip_end - (uintptr_t)sounds);
+    /* Panel programs live for the whole boot, outside the sound session. */
+    (void)g1_forth_prepare(SYS_BUTTONS);
+    (void)g1_forth_prepare(SYS_TRANSPORT);
 #ifdef G1_DYNAMIC
     extern unsigned sound_count;
     if (sound_count && flash_ok) {

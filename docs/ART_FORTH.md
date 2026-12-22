@@ -29,9 +29,12 @@ Los índices constantes de arrays temporales se incorporan a la dirección.
 El compilador de destino resuelve `offsetof` y los pasos de arrays. Las
 celdas admiten punteros del host sin truncarlos; en PI32v2 ocupan 32 bits.
 La referencia original ejecutaba las tablas de `core/forth/` desde flash.
-En `more-forth` la compilación para FM-1 las convierte en ficheros
-comprimidos de [G1FS SYS2](G1FS.md#volumen-de-sistema-sys2).
-No hay diccionario, intérprete de texto ni asignación dinámica en el FM-1.
+En `more-forth` con biblioteca de sonidos, los botones y el transporte
+se descomprimen desde [G1FS SYS2](G1FS.md#volumen-de-sistema-sys2)
+al arrancar. Las animaciones se cargan desde [SND2](SOUNDS.md) al
+iniciar cada selección. El espacio compartido se dimensiona por el máximo
+de `estado + programa` de un mismo dibujo. No hay diccionario, intérprete
+de texto ni asignaciones por fotograma.
 
 | Programa | Bytes | Locales | Celdas temporales | Pila / retornos |
 |---|---:|---:|---:|---:|

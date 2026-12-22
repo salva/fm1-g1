@@ -113,5 +113,5 @@ def generate(root, shared, dispatch):
                       '    panel_run(code, globals, art_builtin, local, data, ret);',
                       f'    return local[{slots["mask"]}].u;']
         else:
-            lines.append('    art_run(code, NULL, globals, transport_native);')
+            lines.append('    ART_INVOKE(transport, code, NULL, globals, transport_native);')
         yield name + '.inc', lines + ['}'], [len(slots), 0, depth, ret]

@@ -80,5 +80,22 @@ typedef union Art {
 } Art;
 
 _Static_assert(sizeof(Art) <= 10760, "animation workspace exceeds pool budget");
+#ifdef G1_ART_FILES
+/* The native bindings require a stable base address. Only the active
+ * owner's prefix is live. Its decoded file occupies the bytes immediately
+ * after that prefix, never the active state itself. Size the shared region
+ * by the largest real pair, not by two independent worst cases. */
+#define ART_PAIR(name, size) uint8_t name[sizeof(((Art *)0)->name) + (size)];
+typedef union {
+    Art state;
+    G1_ART_FILES(ART_PAIR)
+} ArtStorage;
+#undef ART_PAIR
+extern ArtStorage art_storage;
+#define g_art art_storage.state
+void g1_art_reset(void);
+const uint8_t *g1_forth_prepare(unsigned key);
+#else
 extern Art g_art;
+#endif
 #define ART_COUNT(a) ((int)(sizeof(a) / sizeof((a)[0])))

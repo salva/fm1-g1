@@ -28,11 +28,13 @@ void __wrap_eng_post(int type, int a)
 
 #if EXPECT_VM
 #include "../core/artforth.h"
-void __real_art_run(const uint8_t *, const Vis *, void *const *, ArtNative);
-void __wrap_art_run(const uint8_t *code, const Vis *vis, void *const *globals, ArtNative native)
+void __real_art_execute(const uint8_t *, const Vis *, void *const *, ArtNative,
+                        ArtCell *, ArtCell *, const uint8_t **, f32 *);
+void __wrap_art_execute(const uint8_t *code, const Vis *vis, void *const *globals, ArtNative native,
+                        ArtCell *local, ArtCell *data, const uint8_t **ret, f32 *scratch)
 {
     entries++;
-    __real_art_run(code, vis, globals, native);
+    __real_art_execute(code, vis, globals, native, local, data, ret, scratch);
 }
 #endif
 

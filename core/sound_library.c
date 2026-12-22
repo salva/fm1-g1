@@ -11,8 +11,12 @@ unsigned sound_count;
  * Neither Control nor audio can invoke these words. */
 static const Vis *frame;
 static const SoundEntry *loaded;
-uint32_t sound_window[512] __attribute__((aligned(32)));
-static uint8_t program[1024];
+uint32_t sound_window[512] __attribute__((aligned(32), section(".sound_code")));
+void sound_code_window(unsigned size);
+/* The combined allocation is bounded by the largest program and 24 cells.
+ * The cells belong to the selected sound, not to the shared VM stacks. */
+static struct { ArtCell cells[24]; uint8_t code[1024]; } display;
+static int ready;
 static const SoundGraphics graphics = {g_line, g_disc, g_ring, g_rect, g_glow};
 void art_builtin(unsigned, ArtCell *);
 /* SYS1 LZ tokens, independent history per file. */
@@ -55,17 +59,23 @@ static int valid_display(unsigned n, int module)
 {
     unsigned depth = 0, pos = 0;
     while (pos < n) {
-        unsigned op = program[pos++];
+        unsigned op = display.code[pos++];
         if (!op) return pos == n && !depth;
         if (op == 8) {
             if (n-pos < 4 || ++depth > 17) return 0;
-            unsigned bits = halfword(program+pos) | halfword(program+pos+2) << 16;
+            unsigned bits = halfword(display.code+pos) | halfword(display.code+pos+2) << 16;
             if ((bits & 0x7fffffffu) > 0x44800000u) return 0;
             pos += 4;
             continue;
         }
         if (pos == n) return 0;
-        unsigned id = program[pos++], take, give = 0;
+        unsigned id = display.code[pos++], take, give = 0;
+        if (op == 9 || op == 10) { /* GET/SET: scalar locals only, never pointers */
+            if (id >= ART_COUNT(display.cells)) return 0;
+            if (op == 9) { if (++depth > 17) return 0; }
+            else { if (!depth) return 0; --depth; }
+            continue;
+        }
         if (id == 7 || id == 25) take = 4;
         else if (id == 9) take = 6;
         else if (id == 11 || id == 15) take = 5;
@@ -84,6 +94,7 @@ void sound_mount(const uint8_t *p, unsigned available)
 {
     const SoundLibrary *lib = (const SoundLibrary *)p;
     loaded = NULL;
+    ready = 0;
     sound_count = 0;
     sound_samples = sound_drums = NULL;
     sound_library = NULL;
@@ -113,7 +124,7 @@ void sound_mount(const uint8_t *p, unsigned available)
         if (e->program) {
             if (e->program < end || e->program > lib->sources-4) return;
             const uint8_t *q = p + e->program;
-            if (!halfword(q) || halfword(q) > sizeof program || halfword(q+2) > lib->sources-e->program-4) return;
+            if (!halfword(q) || halfword(q) > sizeof display.code || halfword(q+2) > lib->sources-e->program-4) return;
         }
     }
     if (!visible) return;
@@ -137,9 +148,47 @@ static void sound_word(unsigned id, ArtCell *s)
     }
 }
 
-void sound_draw(const SoundEntry *entry, const Vis *v)
+/* Only Render can retire a session, once all suspended calls have returned. */
+void sound_end(void)
+{
+    if (!ready) return;
+    if (loaded && loaded->module) sound_code_window(0);
+    ready = 0;
+    loaded = NULL;
+    g1_art_reset();
+}
+
+/* Consume the pending selection before any yielding decode. */
+void sound_begin(const SoundEntry *entry, unsigned fallback)
 {
     const uint8_t *base = (const uint8_t *)sound_library;
+    sound_end();
+    unsigned owner = entry ? entry->display : fallback;
+    if (owner < NINST && !g1_forth_prepare(SYS_FILES + 1 + owner)) return;
+    if (entry && entry->program) {
+        const uint8_t *q = base + entry->program;
+        unsigned n = halfword(q);
+        if (!n || n > sizeof display.code ||
+            sound_unpack(q+4, halfword(q+2), display.code, n) || !valid_display(n, entry->module != 0)) goto fail;
+        for (unsigned i = 0; i < ART_COUNT(display.cells); i++) display.cells[i].u = 0;
+        if (entry->module) {
+            if (sound_unpack(base+entry->module, entry->packed, (uint8_t *)sound_window, entry->raw)) goto fail;
+#ifndef SOUND_TEST
+            __asm__ volatile("csync\n\tssync" ::: "memory");
+#endif
+            sound_code_window(entry->raw);
+        }
+    }
+    loaded = entry;
+    ready = 1;
+    return;
+fail:
+    g1_art_reset();
+}
+
+void sound_draw(const SoundEntry *entry, const Vis *v)
+{
+    if (!ready || loaded != entry) return;
     if (entry->display < NINST) {
         Vis copy = *v;
         if (copy.algo >= NALGOS(entry->display)) copy.algo = 0;
@@ -147,21 +196,8 @@ void sound_draw(const SoundEntry *entry, const Vis *v)
         insts[entry->display]->draw(&copy);
     }
     if (!entry->program) return;
-    if (loaded != entry) {
-        loaded = 0;
-        if (entry->module) {
-            if (sound_unpack(base+entry->module, entry->packed, (uint8_t *)sound_window, entry->raw)) return;
-#ifndef SOUND_TEST
-            __asm__ volatile("csync\n\tssync" ::: "memory");
-#endif
-        }
-        const uint8_t *q = base + entry->program;
-        if (sound_unpack(q+4, halfword(q+2), program, halfword(q)) ||
-            !valid_display(halfword(q), entry->module != 0)) return;
-        loaded = entry;
-    }
     frame = v;
-    art_run(program, v, NULL, sound_word);
+    art_execute(display.code, v, NULL, sound_word, display.cells, art_frames.custom, NULL, NULL);
     frame = NULL;
 }
 #endif

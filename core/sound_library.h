@@ -23,4 +23,6 @@ static inline const SoundEntry *sound_find(int i)
     return (unsigned)i < sound_count ? sound_library->entries + i : 0;
 }
 void sound_draw(const SoundEntry *, const Vis *);
+void sound_begin(const SoundEntry *, unsigned fallback);
+void sound_end(void);
 void sound_mount(const uint8_t *, unsigned);
