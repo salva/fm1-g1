@@ -79,3 +79,41 @@ diff --git a/device/main_fm1.c b/device/main_fm1.c
              last_frame = fm1_ms;
              fm1b_dbg.ui_frames++;
              fm1b_dbg.stage = 5;
+diff --git a/tools/gen_font.py b/tools/gen_font.py
+--- a/tools/gen_font.py
++++ b/tools/gen_font.py
+@@ -79,2 +79,4 @@
+-HUF_LEN = 12                    # the longest code (a longer one: the counts halved until none is)
++# G1: four coverage levels require at most three bits per Huffman code.
++HUF_LEVELS = 4
++HUF_LEN = HUF_LEVELS - 1
+ HUF_CODES = 3
+@@ -219,4 +221,4 @@
+ def huff_code(lengths):
+-    """-> (the table's bytes: counts of lengths 1..HUF_LEN, then the alphas in code order, padded to 16), {alpha: (code,
++    """-> (the table's bytes: counts of lengths 1..HUF_LEN, then the alphas in code order, padded to 4), {alpha: (code,
+     length)}: the canonical code (by length, then alpha)"""
+     order = sorted(lengths, key=lambda k: (lengths[k], k))
+@@ -230,6 +232,6 @@
+             at += 1
+         code <<= 1
+-    return counts + order + [0] * (16 - len(order)), codes
++    return counts + order + [0] * (HUF_LEVELS - len(order)), codes
+-
+-
++
++
+ def ctx_of(prev):
+@@ -276,3 +278,3 @@
+-                      f"#define FONT_HUF_LEN {HUF_LEN}", f"#define FONT_HUF_SZ {HUF_LEN + 16}", ""]
++                      f"#define FONT_HUF_LEN {HUF_LEN}", f"#define FONT_HUF_SZ {HUF_LEN + HUF_LEVELS}", ""]
+     box_max = 0                 # the largest glyph box's alphas (FONT_BOX_MAX: device/gfx.c APP_FONT_CACHE holds one)
+     for name, ttf, px, scale, pixel, first, last in SIZES:
+@@ -282,3 +284,7 @@
+         for adv, bw, g in glyphs:
++            if PACK:
++                # Quantize before trimming. Keep the decoder's 0..15 blend
++                # scale: two-bit coverage maps to 0, 5, 10 and 15.
++                g = [5 * ((a + 2) // 5) for a in g]
+             offs.append(len(data))
+             x0, y0, w, n = 0, 0, bw, h
