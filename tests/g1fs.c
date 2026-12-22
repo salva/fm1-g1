@@ -157,6 +157,15 @@ static void completion_test(void)
 int main(void)
 {
     memset(flash, 255, sizeof flash);
+    for (unsigned i = 1; i < 28; i++) {
+        fs_header(i, i, 0);
+        wr32(fs.page + 20, fs_crc(fs.page));
+        memcpy(flash + fs_sector(i)*4096, fs.page, i);
+        assert(!fs_mount() && !ops && fs_free() == (FS_N-i)*14);
+    }
+    flash[fs_sector(1)*4096+256] = 0;
+    assert(fs_mount() && !ops);
+    memset(flash, 255, sizeof flash);
 #ifdef G1_LIBRARY
     flash[0xd2000] = flash[0xe9fff] = 0;
     assert(!fs_mount() && fs_capacity() == 94 && fs_free() == 94*14);

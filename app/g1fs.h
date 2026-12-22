@@ -418,6 +418,16 @@ static int fs_mount(void)
         if (ring_blank(h, 4096)) continue; /* lazy sector initialisation */
         if (rd32(h) != FS_SECTOR || rd32(h + 4) != FS_VOLUME || rd32(h + 24) != fs_sector(s) ||
             rd32(h + 20) != fs_crc(h)) {
+            /* Several first-use opens can be interrupted on successive
+             * boots. Only quarantine an exact nonempty prefix with no
+             * records. A reclaim victim is resolved separately below. */
+            fs_header(s, fs_id(h + 8), 0);
+            wr32(fs.page + 20, fs_crc(fs.page));
+            for (i = 0; i < 28 && h[i] == fs.page[i]; i++) {}
+            if (i && ring_blank(h + i, 4096 - i)) {
+                fs.used[s] = 14;
+                continue;
+            }
             if (bad != FS_N) return fs_fail();
             bad = s;
             continue;
@@ -451,20 +461,7 @@ static int fs_mount(void)
             bad = FS_N; fs.valid[s] = 0; fs.used[s] = 14; /* never read a half-erased victim */
         }
     }
-    if (bad != FS_N) {
-        /* A torn first header with no records: quarantine, never erase it.
-         * Anything else may be another firmware's data. */
-        const uint8_t *p = FS_SECTOR_AT(bad);
-        if (rd32(p) != FS_SECTOR || !ring_blank(p + 28, 4096 - 28)) return fs_fail();
-        /* A different profile may use the same magic. Only accept a prefix
-         * of our own first-use header, including the physical sector. */
-        uint8_t *expected = fs.page;
-        fs_header(bad, fs_id(p + 8), 0);
-        wr32(expected + 20, fs_crc(expected));
-        for (i = 4; i < 28 && p[i] == expected[i]; i++) {}
-        if (!ring_blank(p + i, 28 - i)) return fs_fail();
-        fs.used[bad] = 14;
-    }
+    if (bad != FS_N) return fs_fail();
     if (fs_index(-1) || fs.blocked) return fs_fail();
     return FS_OK;
 }
