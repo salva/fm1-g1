@@ -74,7 +74,8 @@ static int mtp_usb_event(unsigned epoch, const uint8_t *src, unsigned n)
 }
 #include "../app/mtp_protocol.h"
 
-static unsigned transaction(unsigned op, unsigned count, unsigned p1)
+static unsigned request(unsigned op, unsigned count, unsigned p1, unsigned p2,
+                        unsigned p3, unsigned status)
 {
     request_len = 12 + count*4;
     received = 0;
@@ -82,6 +83,8 @@ static unsigned transaction(unsigned op, unsigned count, unsigned p1)
     wr32(cmd+4, op*65536 + 1);
     wr32(cmd+8, txid);
     wr32(cmd+12, p1);
+    wr32(cmd+16, p2);
+    wr32(cmd+20, p3);
     for (unsigned i = 0; i < WIRE_MAX; ++i) {
         ++now;
         work_service();
@@ -91,35 +94,83 @@ static unsigned transaction(unsigned op, unsigned count, unsigned p1)
         unsigned data = wire[4] == 2 ? rd32(wire) : 0;
         if (data) assert(data >= 12 && data <= WIRE_MAX+12 &&
                          rd32(wire+4) == op*65536+2 && rd32(wire+8) == txid);
-        if (received < data+12) continue;
-        assert(received == data+12 && rd32(wire+data) == 12);
-        assert(rd32(wire+data+4) == 0x20010003 && rd32(wire+data+8) == txid);
+        unsigned reply = op == 0x1006 && status == MTP_OK ? 16 : 12;
+        if (received < data+reply) continue;
+        assert(received == data+reply && rd32(wire+data) == reply);
+        assert(rd32(wire+data+4) == status*65536+3 && rd32(wire+data+8) == txid);
         ++txid;
         return data ? data-12 : 0;
     }
     abort();
 }
 
-#ifdef G1_EXTENTS
-/* Return the actual ObjectInfo and GetObject datasets to the independent
- * corpus checker. Keep Storage fenced throughout immutable transfers. */
-static unsigned check_extents(void)
+static unsigned transaction(unsigned op, unsigned count, unsigned p1)
 {
-    unsigned handles[MTP_KEYS], count = MTP_JOURNAL + fs_pins.count;
-    assert(transaction(0x1007, 3, ~0u) == 4 + 4*count && rd32(wire+12) == count);
+    return request(op, count, p1, 0, 0, MTP_OK);
+}
+
+#ifdef G1_EXTENTS
+static unsigned all[MTP_OBJECTS], total, seen[MTP_OBJECTS];
+
+static unsigned list(unsigned format, unsigned parent, unsigned *handles)
+{
+    assert(!request(0x1006, 3, MTP_VOLUME, format, parent, MTP_OK));
+    unsigned count = rd32(wire+12);
+    assert(count <= MTP_OBJECTS);
+    assert(request(0x1007, 3, ~0u, format, parent, MTP_OK) == 4 + 4*count);
+    assert(rd32(wire+12) == count);
     memcpy(handles, wire+16, count*4);
-    storage_pause(1);
-    for (unsigned i = MTP_JOURNAL; i < count; ++i) {
+    return count;
+}
+
+/* Return handle, ObjectInfo and immutable GetObject data in tree order. */
+static void walk(unsigned parent)
+{
+    unsigned handles[MTP_OBJECTS], filtered[MTP_OBJECTS];
+    unsigned selector = parent ? parent : ~0u;
+    unsigned count = list(0, selector, handles);
+    unsigned files = list(0x3000, selector, filtered);
+    assert(files <= count && !memcmp(handles, filtered, 4*files));
+    assert(list(0x3001, selector, filtered) == count-files);
+    assert(!memcmp(handles+files, filtered, 4*(count-files)));
+    for (unsigned i = 0; i < count; ++i) {
+        unsigned h = handles[i], j = 0;
+        while (j < total && all[j] != h) ++j;
+        assert(h && j < total && !seen[j]++);
         mtp_refresh();
         mtp_poll(++now);
-        unsigned info = transaction(0x1008, 1, handles[i]);
+        unsigned folder = i >= files, format = 0x3000 + folder;
+        assert(request(0x9803, 2, h, 0xdc0b, 0, MTP_OK) == 4 && rd32(wire+12) == parent);
+        assert(request(0x9803, 2, h, 0xdc02, 0, MTP_OK) == 2 && (rd32(wire+12)&65535) == format);
+        unsigned info = transaction(0x1008, 1, h);
+        assert(rd32(wire+16) == 65536 + format && rd32(wire+50) == parent);
+        assert(rd32(wire+54) == folder);
+        assert(fwrite(&h, 4, 1, stdout) == 1);
         assert(info >= 52 && fwrite(wire+12, 1, info, stdout) == info);
         unsigned size = rd32(wire+20);
-        assert(transaction(0x1009, 1, handles[i]) == size);
-        assert(fwrite(wire+12, 1, size, stdout) == size);
+        if (folder) {
+            assert(!size && !request(0x1009, 1, h, 0, 0, 0x2009));
+            walk(h);
+        } else if (j >= MTP_JOURNAL) {
+            assert(transaction(0x1009, 1, h) == size);
+            assert(fwrite(wire+12, 1, size, stdout) == size);
+        }
     }
+}
+
+static unsigned check_extents(void)
+{
+    assert(transaction(0x1005, 1, MTP_VOLUME) >= 26 && rd32(wire+12) == 0x00030003);
+    assert(transaction(0x9801, 1, 0x3001) > 4);
+    assert(request(0x9802, 2, 0xdc0b, 0x3001, 0, MTP_OK) > 4);
+    total = list(0, 0, all);
+    assert(total == MTP_JOURNAL + fs_pins.count + FS_DRAWERS);
+    assert(!request(0x1007, 3, ~0u, 0, all[0], 0x201a));
+    storage_pause(1);
+    walk(0);
     storage_pause(0);
-    return handles[FS_WORK];
+    for (unsigned i = 0; i < total; ++i) assert(seen[i]);
+    return all[FS_WORK];
 }
 #endif
 

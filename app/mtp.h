@@ -7,8 +7,10 @@
 #define MTP_JOURNAL 64u
 #ifdef G1_EXTENTS
 #define MTP_EXTENTS 64u
+#define MTP_OBJECTS (MTP_KEYS + FS_DRAWERS)
 #else
 #define MTP_EXTENTS 0u
+#define MTP_OBJECTS MTP_KEYS
 #endif
 #define MTP_KEYS (MTP_JOURNAL + MTP_EXTENTS)
 #define MTP_CHUNK 1640u
@@ -17,7 +19,7 @@ typedef struct {
     uint32_t size;
     FsName name;
 } MtpEntry;
-static MtpEntry mtp_catalog[MTP_KEYS];
+static MtpEntry mtp_catalog[MTP_OBJECTS];
 
 /* Control calls mtp_poll(now) after Storage admission. mtp_read(key, id,
  * offset, &data, &length) is nonblocking: 0 pending, 1 copied chunk valid

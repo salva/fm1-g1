@@ -8,16 +8,33 @@
 enum { MTP_RX, MTP_DATA, MTP_FILE, MTP_ZLP, MTP_REPLY };
 /* StorageID consists of physical store 1 and logical store 1. */
 enum { MTP_VOLUME = (1u << 16) | 1u, MTP_BINARY = 0x3000, MTP_OK = 0x2001 };
+enum { MTP_HIERARCHICAL = MTP_OBJECTS > MTP_KEYS };
 static struct {
     unsigned epoch, generation, session, serial;
     uint64_t id[MTP_JOURNAL];
-    uint32_t handle[MTP_KEYS], announced[MTP_JOURNAL];
+    uint32_t handle[MTP_OBJECTS], announced[MTP_JOURNAL];
     uint32_t cmd[8], since, result;
     unsigned received, phase, status, extra;
-    uint8_t meta[16 + 4 * MTP_KEYS], packet[64];
+    uint8_t meta[16 + 4 * MTP_OBJECTS], packet[64];
     unsigned len, sent, key, size, offset, left, filled;
     const uint8_t *chunk;
 } mtp;
+
+static unsigned mtp_parent(unsigned k)
+{
+#ifdef G1_EXTENTS
+    unsigned p = fs_parent(k);
+    if (p) return mtp.handle[MTP_KEYS + p - 1];
+#else
+    (void)k;
+#endif
+    return 0;
+}
+
+static unsigned mtp_format(unsigned k)
+{
+    return MTP_BINARY + (k >= MTP_KEYS); /* 0x3001 Association */
+}
 
 static void mtp_reset(void)
 {
@@ -76,7 +93,10 @@ static void mtp_device(void)
     mtp_array(events, 2);
     mtp32(1); mtp16(0xd402);
     mtp32(0);
-    mtp32(1); mtp16(MTP_BINARY);
+    mtp32(1 + MTP_HIERARCHICAL); mtp16(MTP_BINARY);
+#ifdef G1_EXTENTS
+    mtp16(0x3001);
+#endif
     mtp_string("M-VAVE"); mtp_string("G1");
 #ifdef APP_VERSION
     _Static_assert(sizeof(APP_VERSION) <= 17, "MTP version string");
@@ -113,7 +133,7 @@ static void mtp_sync(int opening)
         }
         if (opening) mtp.announced[k] = mtp.handle[k];
     }
-    if (opening) for (; k < MTP_KEYS; k++)
+    if (opening) for (; k < MTP_OBJECTS; k++)
         mtp.handle[k] = mtp_catalog[k].id ? ++mtp.serial : 0;
 }
 
@@ -149,10 +169,10 @@ static unsigned mtp_property(unsigned prop, unsigned k, int desc)
         mtp.meta[mtp.len++] = 0;
     } else switch (prop) {
     case 0xdc01: mtp32(MTP_VOLUME); break;
-    case 0xdc02: mtp16(MTP_BINARY); break;
+    case 0xdc02: mtp16(mtp_format(k)); break;
     case 0xdc03: mtp16(1); break;
     case 0xdc04: mtp64(mtp_catalog[k].size); break;
-    case 0xdc0b: mtp32(0); break;
+    case 0xdc0b: mtp32(mtp_parent(k)); break;
     case 0xdc41: mtp64(mtp_object_id(k)); mtp64(mtp_catalog[k].name); break;
     default: mtp_name(k);
     }
@@ -176,18 +196,21 @@ static unsigned mtp_command(void)
     if (op >= 0x9801 && op <= 0x9803 && n != (op == 0x9801 ? 1u : 2u)) return 0x201d;
     if (op == 0x1008 || op == 0x1009 || op == 0x9803) {
         if (!a) return 0x2009;
-        for (k = 0; k < MTP_KEYS && mtp.handle[k] != a; k++) {}
-        if (k == MTP_KEYS) return 0x2009;
+        for (k = 0; k < MTP_OBJECTS && mtp.handle[k] != a; k++) {}
+        if (k == MTP_OBJECTS) return 0x2009;
         if (op == 0x9803) return mtp_property(b, k, 0);
         if (op == 0x1009) {
+            if (k >= MTP_KEYS) return 0x2009;
             mtp.key = k;
             mtp.size = mtp_catalog[k].size;
             mtp.phase = MTP_FILE;
             mtp.offset = mtp.left = 0;
             return MTP_OK;
         }
-        mtp32(MTP_VOLUME); mtp16(MTP_BINARY); mtp16(1); mtp32(mtp_catalog[k].size);
-        mtp.len += 40; /* no thumb, image, parent, association or sequence */
+        mtp32(MTP_VOLUME); mtp16(mtp_format(k)); mtp16(1); mtp32(mtp_catalog[k].size);
+        mtp.len += 26; /* no thumb or image */
+        mtp32(mtp_parent(k)); mtp16(k >= MTP_KEYS); /* generic folder */
+        mtp.len += 8;
         mtp_name(k);
         mtp.len += 3; /* unknown dates and keywords */
         return MTP_OK;
@@ -205,18 +228,27 @@ static unsigned mtp_command(void)
     case 0x1004: mtp32(1); mtp32(MTP_VOLUME); break;
     case 0x1005:
         if (a != MTP_VOLUME) return 0x2008;
-        mtp16(3); mtp16(2); mtp16(1); /* fixed RAM, flat, read only */
+        mtp16(3); mtp16(2 + MTP_HIERARCHICAL); mtp16(1);
         for (k = 0; k < MTP_KEYS; k++) if (mtp.handle[k]) count += mtp_catalog[k].size;
         mtp64(count); mtp64(0); mtp32(0);
         mtp_string("G1"); mtp_string("GFP1");
         break;
     case 0x1006: case 0x1007:
         if (a != MTP_VOLUME && a != 0xffffffffu) return 0x2008;
-        if (c && c != 0xffffffffu) return 0x201a;
-        for (k = 0; k < MTP_KEYS; k++) if (mtp.handle[k] && (!b || b == MTP_BINARY)) count++;
+        if (c && c != 0xffffffffu) {
+            for (k = MTP_KEYS; k < MTP_OBJECTS && mtp.handle[k] != c; k++) {}
+            if (k == MTP_OBJECTS) return 0x201a;
+        }
+        /* Stage matching handles after the count; only GetObjectHandles
+         * publishes a data phase. */
+        for (k = 0; k < MTP_OBJECTS; k++) {
+            if (!mtp.handle[k] || (b && b != mtp_format(k))) continue;
+            if (c && mtp_parent(k) != (c == 0xffffffffu ? 0 : c)) continue;
+            memcpy(mtp.meta + 16 + 4*count++, &mtp.handle[k], 4);
+        }
         if (op == 0x1006) return mtp_result(count);
         mtp32(count);
-        if (count) for (k = 0; k < MTP_KEYS; k++) if (mtp.handle[k]) mtp32(mtp.handle[k]);
+        mtp.len += 4*count;
         break;
     case 0x1014: case 0x1015:
         if (n != 1) return 0x201d;
@@ -229,11 +261,11 @@ static unsigned mtp_command(void)
         if (op == 0x1014) mtp.len++;
         break;
     case 0x9801:
-        if (a && a != MTP_BINARY) return 0x2014;
+        if (a && a - MTP_BINARY > MTP_HIERARCHICAL) return 0x2014;
         mtp_array(mtp_props, sizeof mtp_props / 2);
         break;
     case 0x9802:
-        if (b && b != MTP_BINARY) return 0x2014;
+        if (b && b - MTP_BINARY > MTP_HIERARCHICAL) return 0x2014;
         return mtp_property(a, 0, 1);
     case 0x100b: case 0x100c: case 0x100d: case 0x100f: case 0x1012:
     case 0x1019: case 0x101a: case 0x9808: return 0x200e;

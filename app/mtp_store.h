@@ -50,6 +50,10 @@ static void mtp_init_extents(void)
             fs_id(e + 16), rd32(e + 16), fs_id(e) & FS_NAME_MASK
         };
     }
+    for (unsigned i = 0; i < FS_DRAWERS; ++i) {
+        FsName name = fs_drawer_name(i);
+        if (name) mtp_catalog[MTP_KEYS + i] = (MtpEntry){ FS_RESERVED, 0, name };
+    }
 }
 
 /* Control only. Each GetObject starts at zero, including after cancel.
