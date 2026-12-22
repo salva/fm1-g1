@@ -97,6 +97,25 @@ const uint8_t *g1_forth_file(unsigned key)
     } else if (key == SYS_TRANSPORT) {
         tag = &have_transport; dst = transport; capacity = sizeof transport;
     }
+#ifdef G1_ART_CRC
+    if (key > SYS_FILES) {
+        extern const uint8_t *sound_art_file(unsigned);
+        static const uint32_t expected[] = G1_ART_CRC;
+        unsigned owner = key - SYS_FILES - 1;
+        if (owner >= sizeof expected / sizeof *expected) return 0;
+        const uint8_t *file = sound_art_file(owner);
+        if (!file) return 0;
+        if (current != key) {
+            current = 0;
+            unsigned n = rd32(file) & 65535u;
+            if (!n || n > sizeof art || crc32_of(_g1_system, SYS_DIR) != SYS_DIRECTORY_CRC ||
+                sys_unpack(_g1_system + SYS_TABLE, file+4, rd32(file) >> 16, art, n, g_poll_fn) ||
+                crc32_of(art, n) != expected[owner]) return 0;
+            current = (uint8_t)key;
+        }
+        return art;
+    }
+#endif
     if (!key || key > SYS_FILES) return 0;
     if (*tag != key) {
         *tag = 0;

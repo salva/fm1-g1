@@ -1,4 +1,4 @@
-# Sonidos de usuario: SND1, mapa USB 3 (experimental)
+# Sonidos de usuario: SND2, mapas USB 3 y 4 (experimental)
 
 Cada subdirectorio de `/sounds` con `config.json` es un preset. El nombre
 del directorio es su identidad: cambiar `name` o `priority` la conserva;
@@ -10,15 +10,25 @@ hasta 128 entradas, al menos una visible.
 ```json
 {
   "name": "MOON", "engine": "haunt", "algorithm": 2,
-  "knobs": [30, 65, 50, 80], "display": null,
+  "knobs": [30, 65, 50, 80], "display": "moon/display.fs",
   "priority": 35, "listed": true
 }
 ```
 
 Los motores son los 16 originales en minúsculas. `algorithm` empieza en
 cero. Sin `algorithm` o `knobs` se conserva el valor actual del motor.
-`display` elige una animación original, o `null` para dibujar desde cero.
-Un `display.fs` adicional se ejecuta después de la animación elegida.
+`display` es una ruta desde `/sounds`. Por ejemplo, `"display":
+"haunt/display.g1f"` usa la animación de HAUNT con cualquier motor.
+`"display": "moon/display.fs"` ejecuta el programa de MOON junto con
+su extensión, si existe. Para superponerlo a HAUNT, usa `"display":
+"haunt/display.g1f", "overlay": "moon/display.fs"`. Un propietario
+oculto (`listed: false`) sigue disponible. El empaquetador resuelve las
+rutas y almacena una sola copia de cada programa compartido.
+
+Los `.g1f` son programas Forth de fábrica compilados para la tabla de
+palabras nativas del propietario. El primer enlace genera cada uno en
+`$out/sounds/<propietario>/display.g1f`. `extract` los incluye junto a
+la configuración. Para editar una animación de usuario, usa `display.fs`.
 Los proyectos conservan los números originales de motor y algoritmo;
 la selección de la biblioteca se anexa como cuatro bytes al estado de
 3344 bytes dentro de G1W1. Al cargar se restaura la pantalla sin reaplicar
@@ -80,17 +90,17 @@ No usar firmware de mapa 2 sobre un mapa 3: desconocería parte del volumen.
   ELF de destino. Solo Render la carga y ejecuta; sin datos persistentes,
   llamadas anidadas, interrupciones ni DSP. Es código nativo de confianza
   con los mismos privilegios que el firmware. El CRC no autentica código.
-* SND1 guarda directorio, bancos contiguos para XIP, programas y módulos
-  comprimidos por separado, y fuentes comprimidas para reedición. Los
-  dibujos originales con offsets privados permanecen en SYS2. Las
+* SND2 guarda directorio, bancos contiguos para XIP, programas y módulos
+  comprimidos por separado, y fuentes comprimidas para reedición. SYS2
+  sólo contiene los programas de transporte y botones y la tabla Huffman. Las
   primitivas gráficas y los motores siguen residentes.
 
 ## Capacidad y recuperación
 
-El comienzo de SND1 sigue al final alineado de SYS2. En la compilación
-dual con 16 entradas, ejecutable + SYS2 = 315172 B y SND1 = 110114 B.
-El límite de ambos sigue siendo 581564 B. El cargador actual reescribe
-el intervalo `[0x4000,0x93000)`: el hueco sirve para ampliar SND1, **no**
+El comienzo de SND2 sigue al final alineado de SYS2. En el [mapa 4](MAP4.md)
+se usa `G1_DYNAMIC=1` y el Companion reconstruye el volumen de proyectos.
+En el mapa 3 el cargador reescribe el intervalo `[0x4000,0x93000)`:
+el hueco sirve para ampliar SND2, **no**
 para autoguardado. La biblioteca se cambia mediante paquete, no en caliente.
 Conservar la copia completa y el paquete previo para recuperación.
 
@@ -100,8 +110,7 @@ por otros formatos. Son como máximo 96 sectores (384 KiB brutos), 14
 páginas de 232 bytes de datos por sector antes de índices y reservas.
 No se mueve el SPL, la zona de registros inferior, la preparación OTA ni
 los globales y MAC finales. Se importa el panel a la clave 33 y se
-mantiene la copia antigua. La migración con reconstrucción de todo el
-volumen y un límite OTA variable sigue pendiente.
+mantiene la copia antigua.
 
 Pruebas: `python3 tests/sounds.py`, `cc -O2 -DG1_FREERTOS -DG1_LIBRARY
 tests/g1fs.c -o build/fs-sounds` y `build/fs-sounds`. Para el ensayo de

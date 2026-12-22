@@ -1,10 +1,15 @@
 # G1FS: perfil implementado 1, mapa USB 2
 
-El experimento opcional [SND1 y mapa USB 3](SOUNDS.md) amplía GFP1 y
+El experimento opcional [SND2 y mapas USB 3 y 4](SOUNDS.md) amplía GFP1 y
 separa los sonidos editables de los proyectos y de SYS2. Las direcciones
 y límites de mapa 2 siguientes son los de la compilación normal.
 
 ## Volumen de sistema SYS2
+
+En las compilaciones con `G1_SOUNDS`, SYS2 sólo contiene `transport`
+y `buttons` y la tabla de compresión compartida. Las 16 animaciones
+residen en sus carpetas de sonido en SND2. Lo que sigue describe el
+perfil sin biblioteca de sonidos.
 
 `--freertos --forth` usa dos volúmenes distintos. SYS2 contiene los
 programas Forth de solo lectura y GFP1 los datos de usuario. SYS2 no ocupa

@@ -9,6 +9,7 @@ import tempfile
 root = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(root / 'tools'))
 from g1fs_system import FILES, unpack
+from sounds import ENGINES, stock_files
 
 
 def main(out):
@@ -16,8 +17,23 @@ def main(out):
     files = unpack(system)
     executable = (out / 'executable.bin').read_bytes()
     image = executable + system
+    image += b'\xff' * (-len(image) % 4)
+    names = list(files)
+    fixture = ''
+    if (out/'sounds.g1fs').exists():
+        sounds = (out/'sounds.g1fs').read_bytes()
+        image += sounds
+        assert names == ['transport', 'buttons']
+        stock, _ = stock_files(sounds)
+        for i, owner in enumerate(ENGINES):
+            data = stock[owner]
+            assert data not in system and sounds.count(data) == 1
+            fixture += f'static const uint8_t art{i}[] = {{' + ','.join(map(str, data)) + '};\n'
+        fixture += ('const uint8_t *sound_art_file(unsigned i) { static const uint8_t *a[] = {'
+                    + ','.join(f'art{i}' for i in range(len(ENGINES))) + '}; return a[i]; }\n')
+        names += ENGINES
     assert (out / 'g1.bin').read_bytes() == image + b'\xff' * (-len(image) % 4)
-    for name in FILES:
+    for name in files:
         assert files[name] == (out / 'forth-raw' / (name + '.bin')).read_bytes()
         assert files[name] not in executable
     config = out.parents[1] / 'core/system_files.h'
@@ -25,11 +41,11 @@ def main(out):
         src = Path(folder) / 'fixture.c'
         src.write_text('#include <stdint.h>\n#include "system_files.h"\n'
                        'const uint8_t _g1_system[] = {' + ','.join(map(str, system)) + '};\n'
-                       '#include "g1fs_system.c"\n')
+                       + fixture + '#include "g1fs_system.c"\n')
         exe = Path(folder) / 'verify'
         subprocess.run([os.environ.get('CC', 'cc'), '-std=c99', '-O2', '-I', root / 'tests',
                         '-I', config.parent, src, '-o', exe], check=True)
-        subprocess.run([exe, *[out / 'forth-raw' / (name + '.bin') for name in FILES]], check=True)
+        subprocess.run([exe, *[out / 'forth-raw' / (name + '.bin') for name in names]], check=True)
 
 
 if __name__ == '__main__':

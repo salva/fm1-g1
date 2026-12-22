@@ -103,7 +103,7 @@ if forth and '--host' not in sys.argv:
     import g1fs_system
     g1fs_system.install_hook(target)
     subprocess.run(command, check=True)
-    g1fs_system.stage(target)
+    g1fs_system.stage(target, library=bool(library))
     if library:
         # Both banks share their translation units with resident decoder
         # tables. Remove only the payloads, even on linkers merging rodata.

@@ -17,9 +17,9 @@ void (*g_poll_fn)(void) = nested_control;
 int main(int argc, char **argv)
 {
     uint8_t raw[SYS_ART_SIZE + 1], decoded[SYS_ART_SIZE], damaged[SYS_SIZE];
-    assert(argc == SYS_FILES + 1 && sizeof _g1_system == SYS_SIZE);
-    assert(!g1_forth_file(0) && !g1_forth_file(SYS_FILES + 1));
-    for (unsigned key = 1; key <= SYS_FILES; ++key) {
+    assert(argc == 19 && sizeof _g1_system == SYS_SIZE);
+    assert(!g1_forth_file(0) && !g1_forth_file(argc));
+    for (unsigned key = 1; key < (unsigned)argc; ++key) {
         FILE *file = fopen(argv[key], "rb");
         assert(file);
         unsigned size = fread(raw, 1, sizeof raw, file);
@@ -30,6 +30,7 @@ int main(int argc, char **argv)
         /* Suspended return addresses stay valid across a Control pass. */
         assert(g1_forth_file(SYS_BUTTONS) && g1_forth_file(SYS_TRANSPORT));
         assert(g1_forth_file(key) == program && !memcmp(program, raw, size));
+        if (key > SYS_FILES) continue;
         assert(sys_read(_g1_system, key, decoded, size - 1, NULL));
         memcpy(damaged, _g1_system, SYS_SIZE);
         unsigned entry = 16 + (key - 1) * 12;

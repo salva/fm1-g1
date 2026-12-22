@@ -1,7 +1,7 @@
 #pragma once
 #include "internal.h"
 
-/* G1FS SND1, a host-managed user directory. All offsets are volume-relative.
+/* G1FS SND2, a host-managed user directory. All offsets are volume-relative.
  * The host binds executable content to this build, not to an engine ordinal
  * supplied by a project. No file parsing or filesystem IO on the audio path. */
 typedef struct {
@@ -14,7 +14,7 @@ typedef struct {
     uint32_t magic, profile, length, count, samples, drums, sources, crc;
     SoundEntry entries[];
 } SoundLibrary;
-_Static_assert(sizeof(SoundEntry) == 44, "SND1 ABI");
+_Static_assert(sizeof(SoundEntry) == 44, "SND2 ABI");
 extern const SoundLibrary *sound_library;
 extern const uint8_t *sound_samples, *sound_drums;
 extern unsigned sound_count;

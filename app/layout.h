@@ -1,4 +1,4 @@
-/* Map 4. The linker resolves the SND1 address; its checked length sets
+/* Map 4. The linker resolves the SND2 address; its checked length sets
  * the first writable sector. The SDK trailer is outside the sound CRC. */
 #define G1_MIN_SECTOR 0x50u
 #define G1_MAX_SECTOR 0x93u

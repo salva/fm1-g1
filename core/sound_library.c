@@ -39,6 +39,16 @@ static int sound_unpack(const uint8_t *p, unsigned bytes, uint8_t *out, unsigned
 unsigned sound_crc(const uint8_t *, unsigned);
 static unsigned halfword(const uint8_t *p) { return p[0] | (unsigned)p[1] << 8; }
 
+/* The display index identifies the owner, not the current audio engine.
+ * The table follows the XIP drum bank; no path lookup on the render path. */
+const uint8_t *sound_art_file(unsigned owner)
+{
+    if (!sound_library || owner >= NINST) return NULL;
+    const uint8_t *p = (const uint8_t *)sound_library;
+    const uint8_t *e = p + sound_library->drums + 25696 + 4*owner;
+    return p + halfword(e) + ((unsigned)halfword(e+2) << 16);
+}
+
 /* User displays are a strict subset of Art Forth. In particular, never
  * let a file select a pointer-taking native or specify its own stack effect. */
 static int valid_display(unsigned n, int module)
@@ -77,12 +87,18 @@ void sound_mount(const uint8_t *p, unsigned available)
     sound_count = 0;
     sound_samples = sound_drums = NULL;
     sound_library = NULL;
-    if (available < sizeof *lib || lib->magic != 0x53463147 || lib->profile != 0x31444e53 ||
+    if (available < sizeof *lib || lib->magic != 0x53463147 || lib->profile != 0x32444e53 ||
         lib->length > available || !lib->count || lib->count > 128 ||
         lib->samples != sizeof *lib + sizeof(SoundEntry)*lib->count ||
-        lib->drums != lib->samples + 83276 || lib->sources < lib->drums + 25696 ||
+        lib->drums != lib->samples + 83276 || lib->sources < lib->drums + 25696 + 4*NINST ||
         lib->sources > lib->length || sound_crc(p, lib->length) != lib->crc) return;
-    unsigned visible = 0;
+    unsigned visible = 0, end = lib->drums + 25696 + 4*NINST;
+    for (unsigned i = 0; i < NINST; i++) {
+        const uint8_t *e = p + lib->drums + 25696 + 4*i;
+        if ((halfword(e) | (unsigned)halfword(e+2) << 16) != end || end > lib->sources-4 ||
+            !halfword(p+end) || !halfword(p+end+2) || halfword(p+end+2) > lib->sources-end-4) return;
+        end += 4 + halfword(p+end+2);
+    }
     for (unsigned i = 0; i < lib->count; i++) {
         const SoundEntry *e = &lib->entries[i];
         if (e->engine >= NINST || e->name[15] || e->listed > 1 ||
@@ -91,10 +107,11 @@ void sound_mount(const uint8_t *p, unsigned available)
         for (unsigned k = 0; k < 4; k++)
             if (e->knobs[0] == 255 ? e->knobs[k] != 255 : e->knobs[k] > 100) return;
         if (e->listed && i != visible++) return;
-        if (e->module && (!e->program || !e->raw || e->raw > sizeof sound_window ||
+        if (e->display == 255 && !e->program) return;
+        if (e->module && (e->module < end || !e->packed || !e->program || !e->raw || e->raw > sizeof sound_window ||
             e->module > lib->sources || e->packed > lib->sources-e->module)) return;
         if (e->program) {
-            if (e->program > lib->sources-4) return;
+            if (e->program < end || e->program > lib->sources-4) return;
             const uint8_t *q = p + e->program;
             if (!halfword(q) || halfword(q) > sizeof program || halfword(q+2) > lib->sources-e->program-4) return;
         }

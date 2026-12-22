@@ -1,4 +1,4 @@
-"""Editable /sounds tree <-> pinned SND1 volume. Only pack trusted sources."""
+"""Editable /sounds tree <-> SND2 volume. Only pack trusted sources."""
 import hashlib
 import json
 import os
@@ -92,12 +92,14 @@ def write_banks(tree, mixed, drums):
     (tree/'plunk/drums.adpcm').write_bytes(drums)
 
 
-def init(tree):
+def init(tree, build=None):
     tree.mkdir(parents=True)
     for i, engine in enumerate(ENGINES):
         folder = tree/engine
         folder.mkdir()
-        config = dict(name=engine.upper(), engine=engine, display=engine, priority=10*i, listed=True)
+        config = dict(name=engine.upper(), engine=engine, display=f'{engine}/display.g1f', priority=10*i, listed=True)
+        if build:
+            (folder/'display.g1f').write_bytes((build/'sounds'/engine/'display.g1f').read_bytes())
         (folder/'config.json').write_text(json.dumps(config, indent=2)+'\n')
     text = (ROOT/'core/plunk_data.c').read_text().split('const uint8_t plunk_data[25696] = {')[1].split('}')[0]
     write_banks(tree, (ROOT/'assets/xq/mixed.adpcm').read_bytes(), bytes(map(int, re.findall(r'\d+', text))))
@@ -124,21 +126,79 @@ def banks(tree):
     return mixed + bytes(4) + drums
 
 
+def display_paths(cfg, folder):
+    """Resolve paths from /sounds, never relative to the referring preset."""
+    display = cfg['display']
+    overlay = cfg.get('overlay')
+    if display is None or display in ENGINES:  # SND1 source tree
+        if (folder/'display.fs').is_file():
+            overlay = f'{folder.name}/display.fs'
+        display = f'{display}/display.g1f' if display else overlay
+        if display == overlay:
+            overlay = None
+    if not isinstance(display, str):
+        raise ValueError('missing display path')
+    if display.endswith('.fs'):
+        if overlay is not None:
+            raise ValueError('overlay needs a stock base display')
+        overlay, display = display, None
+    if display is not None and display not in (f'{e}/display.g1f' for e in ENGINES):
+        raise ValueError('unknown stock display path')
+    if overlay is not None and (not isinstance(overlay, str) or not re.fullmatch(r'[a-z0-9_-]{1,32}/display\.fs', overlay)):
+        raise ValueError('invalid Forth display path')
+    return (ENGINES.index(display.split('/')[0]) if display else 255), overlay
+
+
+def art_block(files, start):
+    offsets = bytearray()
+    payload = bytearray()
+    for engine in ENGINES:
+        data = files[engine]
+        if len(data) <= 4 or struct.unpack_from('<H', data, 2)[0] != len(data)-4:
+            raise ValueError(f'invalid {engine}/display.g1f')
+        offsets.extend(struct.pack('<I', start+4*len(ENGINES)+len(payload)))
+        payload.extend(data)
+    return offsets + payload
+
+
+def stock_files(data):
+    """Return each owner's compressed file once, without the render dictionary."""
+    _, profile, n, count, samples, drums, sources, _ = HEADER.unpack_from(data)
+    if (profile != b'SND2' or n != len(data) or not 1 <= count <= 128 or
+            samples != HEADER.size + count*ENTRY.size or drums != samples+83276 or sources > n):
+        raise ValueError('invalid SND2 geometry')
+    start = drums + 25696
+    end = start + 4*len(ENGINES)
+    files = {}
+    for i, name in enumerate(ENGINES):
+        if end+4 > sources or struct.unpack_from('<I', data, start+i*4)[0] != end:
+            raise ValueError('invalid sound file offset')
+        size, packed = struct.unpack_from('<HH', data, end)
+        if not size or not packed or end+4+packed > sources:
+            raise ValueError('truncated sound animation')
+        files[name] = data[end:end+4+packed]
+        end += 4+packed
+    return files, end
+
+
 def pack(tree, out, *, elf=None):
     from g1fs_system import compress
     configs = []
     sources = {}
     for path in sorted(tree.glob('*/config.json')):
         folder = path.parent
-        if not re.fullmatch('[a-z0-9_-]{1,32}', folder.name) or folder.name == 'samples':
+        if (not re.fullmatch('[a-z0-9_-]{1,32}', folder.name) or folder.name == 'samples'
+                or folder.is_symlink() or path.is_symlink()):
             raise ValueError('invalid sound directory')
         cfg = json.loads(path.read_text())
-        if set(cfg) - {'name', 'engine', 'display', 'priority', 'listed', 'algorithm', 'knobs'}:
+        if set(cfg) - {'name', 'engine', 'display', 'overlay', 'priority', 'listed', 'algorithm', 'knobs'}:
             raise ValueError(f'unknown sound option in {path}')
         if type(cfg['listed']) is not bool or type(cfg['priority']) is not int:
             raise ValueError('listed must be boolean and priority integer')
         configs.append((folder, cfg))
         for name in ('config.json', 'display.fs', 'extension.c'):
+            if (folder/name).is_symlink():
+                raise ValueError(f'unsafe source: {folder/name}')
             if (folder/name).is_file():
                 sources[f'{folder.name}/{name}'] = (folder/name).read_text()
     configs.sort(key=lambda c: (not c[1]['listed'], c[1]['priority'], c[0].name))
@@ -146,6 +206,21 @@ def pack(tree, out, *, elf=None):
         raise ValueError('need 1..128 sounds and at least one visible')
     samples = HEADER.size + len(configs)*ENTRY.size
     buf = bytearray(samples) + banks(tree)
+    build = elf.parent if elf else out
+    stock = {}
+    for engine in ENGINES:
+        path = Path(engine)/'display.g1f'
+        target = build/'sounds'/path
+        local = tree/path
+        if local.is_symlink() or local.parent.is_symlink():
+            raise ValueError(f'unsafe animation: {path}')
+        if not target.is_file() and not local.is_file():
+            raise ValueError(f'missing animation {path}; use a G1 sound build')
+        stock[engine] = (target if target.is_file() else local).read_bytes()
+        if local.exists() and local.read_bytes() != stock[engine]:
+            raise ValueError(f'{path} belongs to another firmware build')
+    buf.extend(art_block(stock, len(buf)))
+    programs = {}
     identities = {0}
     for i, (folder, cfg) in enumerate(configs):
         identity = zlib.crc32(folder.name.encode())
@@ -153,36 +228,45 @@ def pack(tree, out, *, elf=None):
             raise ValueError('sound ID collision; rename the directory')
         identities.add(identity)
         engine = ENGINES.index(cfg['engine'])
-        display = ENGINES.index(cfg['display']) if cfg['display'] is not None else 255
+        display, path = display_paths(cfg, folder)
+        if cfg['display'] is None or cfg['display'] in ENGINES:
+            cfg['display'] = f'{ENGINES[display]}/display.g1f' if display != 255 else path
+            if display != 255 and path:
+                cfg['overlay'] = path
+            sources[f'{folder.name}/config.json'] = json.dumps(cfg, indent=2)+'\n'
         algo = cfg.get('algorithm', 255)
         knobs = cfg.get('knobs', [255]*4)
         if ('algorithm' in cfg and (type(algo) is not int or not 0 <= algo < (9 if engine == 9 else 8))
                 or 'knobs' in cfg and (len(knobs) != 4 or any(type(k) is not int or not 0 <= k <= 100 for k in knobs))
                 or not re.fullmatch('[ -~]{1,15}', cfg['name'])):
             raise ValueError(f'invalid preset: {folder}')
-        ext = folder/'extension.c'
-        forth = folder/'display.fs'
         program = offset = packed = raw = 0
-        if forth.exists():
+        if path and path not in programs:
+            forth = tree/path
+            ext = forth.with_name('extension.c')
+            if (not forth.is_file() or forth.is_symlink() or forth.parent.is_symlink() or
+                    ext.is_symlink() or path not in sources):
+                raise ValueError(f'missing or unsafe display: {path}')
             code = compile_display(forth.read_text(), ext.exists())
             coded = compress(code)
             program = len(buf)
             buf.extend(struct.pack('<HH', len(code), len(coded)) + coded)
-        elif ext.exists() or display == 255:
-            raise ValueError('missing display.fs')
-        if ext.exists():
-            data = module(ext, out, elf)
-            coded = compress(data)
-            offset, packed, raw = len(buf), len(coded), len(data)
-            buf.extend(coded)
+            if ext.exists():
+                data = module(ext, out, elf)
+                coded = compress(data)
+                offset, packed, raw = len(buf), len(coded), len(data)
+                buf.extend(coded)
+            programs[path] = program, offset, packed, raw
+        if path:
+            program, offset, packed, raw = programs[path]
         ENTRY.pack_into(buf, HEADER.size + i*ENTRY.size, cfg['name'].encode(), engine, algo,
                         display, *knobs, cfg['listed'], identity, program, offset, packed, raw)
     start = len(buf)
     buf.extend(zlib.compress(json.dumps(sources, sort_keys=True).encode(), 9))
-    HEADER.pack_into(buf, 0, b'G1FS', b'SND1', len(buf), len(configs), samples, samples+83276, start, 0)
+    HEADER.pack_into(buf, 0, b'G1FS', b'SND2', len(buf), len(configs), samples, samples+83276, start, 0)
     struct.pack_into('<I', buf, 28, zlib.crc32(buf[:28]+buf[32:]))
     (out/'sounds.g1fs').write_bytes(buf)
-    print(f'SND1: {len(configs)} sounds, {len(buf)} bytes')
+    print(f'SND2: {len(configs)} sounds, {len(buf)} bytes')
     return buf
 
 
@@ -213,14 +297,16 @@ def extract(volume, tree):
             raise ValueError('backup predates SND1')
         app = bytearray(flash[0x4000:pkg.FLASH_SIZE])
         pkg.sfc(app, 0, len(app), 0, pkg.KEY)
-        start = app.find(b'G1FSSND1', 0x120)
+        start = app.find(b'G1FSSND2', 0x120)
+        if start < 0:
+            start = app.find(b'G1FSSND1', 0x120)
         if start < 0:
             raise ValueError('no sound directory')
         data = app[start:start+HEADER.unpack_from(app, start)[2]]
     else:
         data = volume.read_bytes()
     magic, profile, n, count, samples, drums, start, crc = HEADER.unpack_from(data)
-    if (magic != b'G1FS' or profile != b'SND1' or n != len(data) or
+    if (magic != b'G1FS' or profile not in (b'SND1', b'SND2') or n != len(data) or
             samples != HEADER.size + count*ENTRY.size or drums != samples+83276 or
             not drums+25696 <= start < n or zlib.crc32(data[:28]+data[32:]) != crc):
         raise ValueError('invalid SND1 volume')
@@ -232,6 +318,10 @@ def extract(volume, tree):
         (tree/name).parent.mkdir(exist_ok=True)
         (tree/name).write_text(text)
     write_banks(tree, data[samples:samples+83272], data[drums:drums+25696])
+    if profile == b'SND2':
+        for owner, code in stock_files(data)[0].items():
+            (tree/owner).mkdir(exist_ok=True)
+            (tree/owner/'display.g1f').write_bytes(code)
 
 
 def read_records(flash, first=None, mode='files'):

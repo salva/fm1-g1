@@ -9,6 +9,7 @@ from compile_art import MODULES
 import forth_lz
 
 FILES = (*MODULES, 'transport', 'buttons')
+PANEL = ('transport', 'buttons')
 HEADER = struct.Struct('<4sIII')
 ENTRY = struct.Struct('<HHHHI')
 
@@ -61,12 +62,13 @@ def compress(raw):
     return bytes(out)
 
 
-def volume(files, legacy=False):
+def volume(files, legacy=False, *, encoded=None):
     directory = bytearray()
     payload = bytearray()
-    table, packed = (b'', {k: compress(v) for k, v in files.items()}) if legacy else forth_lz.encode(files)
-    base = HEADER.size + len(FILES) * ENTRY.size + len(table)
-    for key, name in enumerate(FILES, 1):
+    table, packed = encoded or ((b'', {k: compress(v) for k, v in files.items()}) if legacy else forth_lz.encode(files))
+    names = PANEL if set(files) == set(PANEL) else FILES
+    base = HEADER.size + len(names) * ENTRY.size + len(table)
+    for key, name in enumerate(names, 1):
         raw = files[name]
         coded = packed[name]
         directory.extend(ENTRY.pack(key, base + len(payload), len(coded), len(raw), zlib.crc32(raw)))
@@ -74,7 +76,7 @@ def volume(files, legacy=False):
     total = base + len(payload)
     if total > 65535:
         raise ValueError('G1FS system volume exceeds 16-bit offsets')
-    return HEADER.pack(b'G1FS', 0x31535953 if legacy else 0x32535953, len(FILES), total) + directory + table + payload
+    return HEADER.pack(b'G1FS', 0x31535953 if legacy else 0x32535953, len(names), total) + directory + table + payload
 
 
 def unpack(system):
@@ -82,9 +84,10 @@ def unpack(system):
     if len(system) < HEADER.size:
         raise ValueError('short G1FS header')
     magic, profile, count, size = HEADER.unpack_from(system)
-    if magic != b'G1FS' or profile not in (0x31535953, 0x32535953) or count != len(FILES) or size != len(system):
+    names = PANEL if count == len(PANEL) else FILES
+    if magic != b'G1FS' or profile not in (0x31535953, 0x32535953) or count != len(names) or size != len(system):
         raise ValueError('bad G1FS system header')
-    offset = HEADER.size + len(FILES) * ENTRY.size
+    offset = HEADER.size + len(names) * ENTRY.size
     decode = None
     if profile == 0x32535953:
         end = offset + forth_lz.TABLE.size
@@ -95,7 +98,7 @@ def unpack(system):
     files = {}
     if offset > len(system):
         raise ValueError('short G1FS system directory')
-    for key, name in enumerate(FILES, 1):
+    for key, name in enumerate(names, 1):
         number, start, size, raw, crc = ENTRY.unpack_from(system, HEADER.size + (key-1)*ENTRY.size)
         if number != key or start != offset or not raw or start + size > len(system):
             raise ValueError(f'{name}: invalid directory entry')
@@ -133,20 +136,39 @@ def unpack(system):
     return files
 
 
-def stage(target):
+def stage(target, library=False):
     out = target / 'app/build'
     raw = out / 'forth-raw'
     subprocess.run([sys.executable, 'tools/forth_inventory.py', out / 'g1.elf', '--export', raw], check=True)
     files = {name: (raw / (name + '.bin')).read_bytes() for name in FILES}
-    system = volume(files)
-    if unpack(system) != files:
+    names = PANEL if library else FILES
+    encoded = forth_lz.encode(files)
+    if library:
+        # A stock .g1f uses its owner's native word table. Keep the one
+        # shared prefix dictionary, but put the actual code in the sound.
+        decode = forth_lz.decoder(encoded[0])
+        for name in MODULES:
+            data = encoded[1][name]
+            if decode(data, len(files[name])) != files[name]:
+                raise ValueError(f'bad stock animation: {name}')
+            folder = out/'sounds'/name
+            folder.mkdir(parents=True, exist_ok=True)
+            (folder/'display.g1f').write_bytes(struct.pack('<HH', len(files[name]), len(data)) + data)
+    selected = {name: files[name] for name in names}
+    system = volume(selected, encoded=encoded)
+    if unpack(system) != selected:
         raise ValueError('G1FS system compression changed bytecode')
-    directory = system[:HEADER.size + len(FILES) * ENTRY.size + forth_lz.TABLE.size]
+    directory = system[:HEADER.size + len(names) * ENTRY.size + forth_lz.TABLE.size]
     (out / 'system.g1fs').write_bytes(system)
-    config = ['#define G1_SYSTEM 1', f'#define SYS_FILES {len(FILES)}u',
+    config = ['#define G1_SYSTEM 1', f'#define SYS_FILES {len(names)}u',
               f'#define SYS_SIZE {len(system)}u', f'#define SYS_DIRECTORY_CRC {zlib.crc32(directory)}u',
               f'#define SYS_ART_SIZE {max(len(files[m]) for m in MODULES)}u']
-    for key, name in enumerate(FILES, 1):
+    if library:
+        from sounds import ENGINES
+        config.append('#define G1_ART_CRC {' + ','.join(str(zlib.crc32(files[m]))+'u' for m in ENGINES) + '}')
+        for key, name in enumerate(ENGINES, len(names)+1):
+            config.append(f'#define SYS_{name.upper()} {key}u')
+    for key, name in enumerate(names, 1):
         config.append(f'#define SYS_{name.upper()} {key}u')
         if name not in MODULES:
             config.append(f'#define SYS_{name.upper()}_SIZE {len(files[name])}u')

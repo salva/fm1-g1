@@ -2,7 +2,7 @@
 
 Set `G1_DYNAMIC=1` and `G1_SOUNDS` for a FreeRTOS Forth release. The
 output `.g1update` is a template for G1 Companion. The application,
-SYS2, SND1 and 1102-byte SDK trailer precede the first aligned writable
+SYS2, [SND2](SOUNDS.md) and 1102-byte SDK trailer precede the first aligned writable
 sector. GFP1 spans `[first, 0xe0)` and `[0xe5, 0xff)` in 4 KiB sectors.
 The loader never installs the template SPL or overwrites the factory
 sector. The five staging sectors are excluded from file storage.
