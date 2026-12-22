@@ -462,7 +462,7 @@ void app_init(void)
 #ifdef G1_LIBRARY
     library_panel();
 #ifdef G1_MTP
-    mtp_refresh();
+    /* work_boot published the catalogue; any panel write refreshed it. */
     mtp_reset();
 #endif
 #endif

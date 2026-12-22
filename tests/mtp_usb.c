@@ -186,6 +186,11 @@ int main(void)
     assert(tx[1] && tx[2] && tx[3] && tx[4] && rx[1] && rx[3]);
     assert(common[S_INTRRX1E] == 10 && (enabled & 30) == 30);
     unsigned e = mtp_usb_epoch(), s = mtp_usb_session();
+    out(17, 12);                    /* command during boot splash */
+    mtp_usb_pause(0);               /* first app_ui_init, no prior pause */
+    usb_poll();
+    assert(mtp_usb_epoch() == e && mtp_usb_session() == s);
+    assert(mtp_usb_rx(e, b) == 12 && b[0] == 17);
     assert(setup(0xa167, 0, 3, 64) == 10 && sent[0] == 4);
     assert(!memcmp(tx[0], "\x04\0\x01\x20", 4));
     assert(setup(0x2166, 0, 2, 0) == 0x60);

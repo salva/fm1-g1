@@ -6,8 +6,12 @@ import sys
 import tempfile
 
 root = Path(__file__).resolve().parents[1]
-with tempfile.TemporaryDirectory(prefix='mtp-usb-') as tmp:
+(root/'build').mkdir(exist_ok=True)
+with tempfile.TemporaryDirectory(dir=root/'build', prefix='mtp-usb-') as tmp:
     stage = Path(tmp)
+    # git apply in a subdirectory of the outer repository can skip the
+    # platform patch silently. Give this private BSP its own root.
+    subprocess.run(['git', 'init', '-q'], cwd=stage, check=True)
     chip = stage / 'bsp/chip'
     shutil.copytree(root / 'base/bsp/chip', chip)
     subprocess.run(['git', 'apply', '--include=bsp/chip/usb.c', root / 'tools/rtos-platform.patch'],

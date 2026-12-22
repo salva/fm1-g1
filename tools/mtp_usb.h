@@ -69,6 +69,9 @@ static void mtpu_drop(int cancel)
  * If both edges occur between polls the resume flush covers both. */
 static void mtp_usb_pause(int on)
 {
+    /* USB enumeration can precede the very first control_reset(). Only
+     * foreground changes bit zero; an initial resume must retain early OUT. */
+    if (!on && !(mtpu.gate & 1u)) return;
     uint32_t f = irq_save();
     mtpu.gate = on ? 3 : 2;
     mtpu_drop(0);

@@ -43,6 +43,11 @@ checked out and `libmtp-dev` and `libusb-1.0-0-dev` installed. This uses
 simulated USB endpoints; it does not operate a connected instrument.
 `build/mtp-roundtrip IMAGE FIRST` also accepts a migrated one-file NOR
 fixture (1 MiB) and its first writable sector, e.g. `0x6d`.
+For musical regression testing, run `./build.sh --freertos --forth --host`
+and then `python3 tests/mtp_music.py`. The test builds a second, private
+host with a continuous MTP reader, including backpressure and reads
+interrupted by autosave. It compares all ten recorded channels, muted
+stems, outgoing MIDI and the exported LOOP to the normal host.
 
 With the device toolchain, SDK and sound tree configured as in
 [SOUNDS.md](SOUNDS.md), the opt-in build is:
@@ -53,6 +58,8 @@ G1_MTP=1 G1_DYNAMIC=1 G1_SOUNDS=build/sounds-v2 \
 ```
 
 The staged output is `build/freertos-forth-sounds-dynamic-mtp/app/build`.
+The MTP profile selects the BSP's `-Oz` unity option. Core translation
+units (including synthesis and graphics) and scheduler stay at `-O2`.
 The build checks the first writable sector against `0x6d` for the
 17-sound reference. `G1_MTP_MEASURE=1` permits an oversized experiment
 for measurements only. The regular map-4 build does not enable MTP.
