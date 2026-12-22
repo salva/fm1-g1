@@ -16,6 +16,37 @@ static unsigned project, confirm, project_save, wait_release;
 static uint32_t confirm_at;
 
 enum WorkOp { WORK_NONE, WORK_SAVE, WORK_COPY, WORK_LOAD, WORK_DELETE, WORK_GC };
+#if G1_FORTH
+#include "../core/forth/policy.h"
+#else
+static unsigned policy_slot(int current, int delta)
+{
+    int slot = current + delta;
+    return slot < 1 ? 1 : slot > 32 ? 32 : slot;
+}
+static unsigned policy_confirm(unsigned pending, uint32_t elapsed, int moved)
+{
+    return moved || elapsed > 3000u ? 0 : pending;
+}
+static unsigned policy_project(unsigned request, unsigned pending, int exists, int busy)
+{
+    if (busy) return 3;
+    if (!exists) return request == 1 ? 2 : 0;
+    return request == pending ? 2 : 1;
+}
+static unsigned policy_prompt(unsigned pending, int exists) { return pending ? pending : exists ? 4 : 0; }
+#ifdef G1_FREERTOS
+static int policy_collect(int reclaim, int after_gc, int stalled, int low)
+{
+    return reclaim || (!after_gc && !stalled && low);
+}
+static int policy_retry(int released, int asked, int previous) { return released || (asked && !previous); }
+static int policy_autosave(int loop, int idle, int asked, uint32_t elapsed)
+{
+    return asked || (elapsed >= 350 && (idle || loop));
+}
+#endif
+#endif
 #ifdef G1_FREERTOS
 #include "rtos/storage.h"
 #else
@@ -79,28 +110,29 @@ static int project_input(uint32_t keys, uint32_t buttons)
         project = confirm = 0; wait_release = 1; h1_toast("HOME"); return 1;
     }
     if (delta) {
-        int slot = (int)project + delta;
-        project = slot < 1 ? 1 : slot > 32 ? 32 : (unsigned)slot;
-        confirm = 0;
+        project = policy_slot(project, delta);
+        if (!project) { wait_release = 1; return 1; }
     }
-    if (confirm && plat_ms() - confirm_at > 3000u) confirm = 0;
-    if (down && (down == (1u << B_SAVE) || down == (1u << B_EDIT) || down == (1u << B_REC))) {
-        if (work_busy() || h1_voices_active() || !h1_loop_quiet()) { h1_toast("BUSY"); return 1; }
-        if (down != (1u << B_SAVE) && !project_exists(project)) confirm = 0;
-        else if (project_exists(project) && confirm != down) { confirm = down; confirm_at = plat_ms(); }
-        else {
+    if (confirm) confirm = policy_confirm(confirm, plat_ms() - confirm_at, delta != 0);
+    unsigned request = down == (1u << B_SAVE) ? 1 : down == (1u << B_EDIT) ? 2 : down == (1u << B_REC) ? 3 : 0;
+    int exists = project_exists(project);
+    if (request) {
+        switch (policy_project(request, confirm, exists, work_busy() || h1_voices_active() || !h1_loop_quiet())) {
+        case 3: h1_toast("BUSY"); return 1;
+        case 1: confirm = request; confirm_at = plat_ms(); break;
+        case 2:
             confirm = 0;
-            status = project_submit(down == (1u << B_SAVE) ? WORK_COPY :
-                                    down == (1u << B_EDIT) ? WORK_LOAD : WORK_DELETE);
+            status = project_submit(request == 1 ? WORK_COPY : request == 2 ? WORK_LOAD : WORK_DELETE);
             if (!project_save) {
                 project = 0; wait_release = 1;
                 h1_toast(status == FS_OK ? "DELETED" : status == FS_SPACE ? "NO SPACE" : "G1FS ERROR");
             }
             return 1;
+        default: confirm = 0; break;
         }
     }
-    project_show(confirm == (1u << B_SAVE) ? "SAVE REPLACE?" : confirm == (1u << B_EDIT) ? "EDIT LOAD?" :
-                 confirm == (1u << B_REC) ? "REC DELETE?" : project_exists(project) ? "EDIT SAVE REC" : "EMPTY SAVE");
+    static const char *const prompts[] = {"EMPTY SAVE", "SAVE REPLACE?", "EDIT LOAD?", "REC DELETE?", "EDIT SAVE REC"};
+    project_show(prompts[policy_prompt(confirm, exists)]);
     return 1;
 }
 typedef char work_fits_frame[H1_LOOP_MAX + H1_SONG_MAX <= H1_FB_BYTES ? 1 : -1];

@@ -117,7 +117,7 @@ Los botones siguen usando una pila independiente en Control.
   con los mismos privilegios que el firmware. El CRC no autentica código.
 * SND2 guarda directorio, bancos contiguos para XIP, programas y módulos
   comprimidos por separado, y fuentes comprimidas para reedición. SYS2
-  sólo contiene los programas de transporte y botones y la tabla Huffman. Las
+  sólo contiene transporte, botones, `policy` y la tabla Huffman. Las
   primitivas gráficas y los motores siguen residentes.
 
 ## Capacidad y recuperación

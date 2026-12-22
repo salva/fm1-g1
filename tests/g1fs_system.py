@@ -23,7 +23,7 @@ def main(out):
     if (out/'sounds.g1fs').exists():
         sounds = (out/'sounds.g1fs').read_bytes()
         image += sounds
-        assert names == ['transport', 'buttons']
+        assert names == ['transport', 'buttons', 'policy']
         stock, _ = stock_files(sounds)
         for i, owner in enumerate(ENGINES):
             data = stock[owner]

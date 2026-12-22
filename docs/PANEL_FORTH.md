@@ -2,7 +2,8 @@
 
 La fuente de las luces del panel es [buttons.fs](../core/forth/buttons.fs).
 La del indicador LOOP/STEP es [transport.fs](../core/forth/transport.fs).
-Editar esos archivos directamente. Las versiones en `ui.c` son la referencia
+Las decisiones de Control están en [policy.fs](../core/forth/policy.fs).
+Editar esos archivos directamente. Las versiones en C son la referencia
 nativa para comparar y para las compilaciones sin `--forth`. El compilador
 del panel no lee el AST de esas funciones.
 
@@ -28,13 +29,37 @@ qué debe ver el músico. No escribir números de opcode ni offsets a mano.
 Los nombres en mayúsculas son constantes de C comprobadas al compilar para
 el destino. No hay intérprete de texto ni diccionario en el FM-1.
 
+## Decisiones de Control
+
+`policy.fs` agrupa entradas independientes en un fichero. Por ejemplo:
+
+```forth
+entry confirm ( pending elapsed moved -- valid )
+    moved elapsed 3000 u> or if 0 else pending then
+```
+
+Cada `entry` recibe hasta cuatro celdas por nombre y devuelve una. La
+pila empieza vacía; el compilador comprueba que queda un resultado.
+Las palabras auxiliares son privadas de esa entrada. No hay bucles,
+punteros, primitivas nativas ni estado compartido. `policy.h` y `policy.inc`
+son generados: no editar sus offsets. Las llamadas usan la pila de Control
+(cuatro argumentos, hasta cuatro datos y un retorno en esta versión).
+
+Forth elige la ranura y la confirmación de proyectos, cuándo intentar
+GC o autoguardado, los efectos de ajustes, el destino de SELECT, la
+aceleración, los avisos hablados y USB y los cálculos de rendimiento.
+El código nativo toma la instantánea, aplica los efectos en orden (por
+ejemplo, silencia el canal MIDI anterior antes de cambiarlo), forma el
+texto y conserva las barreras de escritura, reintento y publicación.
+
 ## Carga bajo demanda
 
 En el FM-1 los programas son ficheros independientes del volumen de sistema
 [G1FS SYS2](G1FS.md#volumen-de-sistema-sys2). Se comprimen en el ordenador.
-La primera llamada lee el fichero, lo descomprime y comprueba su CRC antes
-de entrar en la VM. Las siguientes reutilizan la copia hasta cambiar de
-instrumento. No se cargan todos al arrancar. La compilación de referencia
+Con biblioteca de sonidos, `app_init` prepara los tres programas del panel
+una vez por arranque, con CRC y memoria independiente. Las animaciones se
+preparan al seleccionar el sonido. Las llamadas posteriores sólo consultan
+la copia preparada. La compilación de referencia
 para el host conserva vectores locales: sus offsets y punteros no tienen
 las dimensiones de PI32v2.
 

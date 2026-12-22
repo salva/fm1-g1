@@ -8,8 +8,8 @@ import zlib
 from compile_art import MODULES
 import forth_lz
 
-FILES = (*MODULES, 'transport', 'buttons')
-PANEL = ('transport', 'buttons')
+PANEL = ('transport', 'buttons', 'policy')
+FILES = (*MODULES, *PANEL)
 HEADER = struct.Struct('<4sIII')
 ENTRY = struct.Struct('<HHHHI')
 
@@ -84,8 +84,8 @@ def unpack(system):
     if len(system) < HEADER.size:
         raise ValueError('short G1FS header')
     magic, profile, count, size = HEADER.unpack_from(system)
-    names = PANEL if count == len(PANEL) else FILES
-    if magic != b'G1FS' or profile not in (0x31535953, 0x32535953) or count != len(names) or size != len(system):
+    names = {len(n): n for n in (PANEL, FILES, PANEL[:-1], FILES[:-1])}.get(count, ())
+    if magic != b'G1FS' or profile not in (0x31535953, 0x32535953) or not names or size != len(system):
         raise ValueError('bad G1FS system header')
     offset = HEADER.size + len(names) * ENTRY.size
     decode = None

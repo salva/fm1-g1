@@ -262,7 +262,7 @@ static void work_service(void)
      * reclaim intent always takes precedence, even over an explicit SAVE. */
     int save_turn = storage.after_gc && (h1_loop_dirty() || h1_state_dirty());
     storage.after_gc = 0;
-    if (storage.reclaim || (!save_turn && !storage.stalled && storage.free < FS_KEEP + FS_WORK_PAGES + 14)) {
+    if (policy_collect(storage.reclaim, save_turn, storage.stalled, storage.free < FS_KEEP + FS_WORK_PAGES + 14)) {
         if (idle && erase_quiet()) { storage_post(WORK_GC, 0); return; }
         if (storage.reclaim) return;
     }
@@ -270,12 +270,12 @@ static void work_service(void)
     /* A failed request retains its image. Retry once per SAVE or actual
      * change, even if GC found no victim and loop generation did not move. */
     if (work_pending == 2) {
-        if (!storage.retry && (!h1_state_asked() || storage.asked) && work_compare() != 0) return;
+        if (!policy_retry(storage.retry, h1_state_asked(), storage.asked) && work_compare() != 0) return;
         work_pending = 1;
     }
     int loop = h1_loop_dirty();
     if (!loop && !h1_state_dirty()) { work_pending = 0; return; }
     if (!work_pending) { work_pending = 1; work_wait = now; }
-    if (!h1_state_asked() && (now - work_wait < 350u || (!idle && !loop))) return;
+    if (!policy_autosave(loop, idle, h1_state_asked(), now - work_wait)) return;
     if (work_capture()) storage_post(WORK_SAVE, 0);
 }

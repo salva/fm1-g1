@@ -6,8 +6,8 @@ y límites de mapa 2 siguientes son los de la compilación normal.
 
 ## Volumen de sistema SYS2
 
-En las compilaciones con `G1_SOUNDS`, SYS2 sólo contiene `transport`
-y `buttons` y la tabla de compresión compartida. Las 16 animaciones
+En las compilaciones con `G1_SOUNDS`, SYS2 sólo contiene `transport`,
+`buttons`, `policy` y la tabla de compresión compartida. Las 16 animaciones
 residen en sus carpetas de sonido en SND2. Lo que sigue describe el
 perfil sin biblioteca de sonidos.
 

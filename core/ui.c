@@ -1010,6 +1010,31 @@ static APART void fx_all(void)
             st.ip[k].fx[j] = st.ip[st.inst].fx[j];
 }
 
+#if G1_FORTH && !defined(G1_NATIVE_PANEL)
+#include "forth/policy.inc"
+#else
+static unsigned policy_settings(int pg, int i, int v, int linked)
+{
+    if (pg == PG_SEQ && !i) return 1;
+    if (pg == PG_KEYS && i == 3 && v != 1) return 4;
+    if (pg == PG_FX && linked) return 8;
+    if (pg == PG_PLAY) return !i && v ? 24 : 16;
+    if (pg == PG_SETUP) return 16;
+    if (pg != PG_MIDI) return 0;
+    if (i == OPT_CHAN) return 18;
+    if (v) return 16;
+    return 16 | (i == OPT_PEDAL ? 32 : i == OPT_BEND ? 64 : i == OPT_WHEEL ? 128 : 0);
+}
+static int policy_select(int layer, int editing, int cursor, int home)
+{
+    return layer ? 1 : editing ? 2 : cursor ? 3 : home ? 4 : 5;
+}
+static int policy_accelerate(int kind, int span)
+{
+    return kind != PK_ENUM && !(kind == PK_INT && span < 16);
+}
+#endif
+
 static APART void set_param(int i, int v)
 {
     const ParamDef *p = page_param(page, i);
@@ -1018,28 +1043,23 @@ static APART void set_param(int i, int v)
     active_col = i;
     if (v == *q)
         return;
-    if (page == PG_SEQ && i == 0) {
+#if defined(G1_SYSTEM) && G1_FORTH && !defined(G1_NATIVE_PANEL)
+    if (!g1_forth_file(SYS_POLICY)) return;
+#endif
+    unsigned effects = policy_settings(page, i, v, !!opt[OPT_FX]);
+    if (effects & 1) {
         set_seq_mode(v);
         return;
     }
-    if (page == PG_MIDI && i == OPT_CHAN)
+    if (effects & 2)
         eng_mout3(0xB0u, 123u, 0u);              /* (what was sent on the old channel is let go there) */
     *q = (uint8_t)v;
-    if (page == PG_KEYS && i == 3 && v != 1)
-        eng_post(EV_UNLATCH, 0);
-    if (page == PG_FX && opt[OPT_FX])            /* FX ALL: every instrument's FX the same, so a change of */
-        fx_all();                                /* instrument (or a layer of another) keeps the sound's FX */
-    if (page == PG_MIDI || page == PG_SETUP || page == PG_PLAY) {
-        opt_pack();
-        if (page == PG_PLAY && i == 0 && v)
-            fx_all();
-        if (page == PG_MIDI && i == OPT_PEDAL && !v)
-            eng_post(EV_SUSTAIN, 0);             /* (a pedal down when it was switched off lets go) */
-        if (page == PG_MIDI && i == OPT_BEND && !v)
-            eng_bend = 0.0f;
-        if (page == PG_MIDI && i == OPT_WHEEL && !v)
-            eng_wheel = 0.0f;
-    }
+    if (effects & 4) eng_post(EV_UNLATCH, 0);
+    if (effects & 16) opt_pack();
+    if (effects & 8) fx_all();
+    if (effects & 32) eng_post(EV_SUSTAIN, 0);
+    if (effects & 64) eng_bend = 0.0f;
+    if (effects & 128) eng_wheel = 0.0f;
     mark_dirty();
 }
 
@@ -1077,17 +1097,17 @@ SMALL void h1_encoder(int enc, int d)
         set_algo(st.ip[st.inst].algo + d);
         break;
     case H1_ENC_SELECT:
-        if (lv_play && lv_key >= 0)              /* the layer view, a layer's key held: its volume */
-            layview_volume(accel(enc, d));
-        else if (btn_held & (1u << H1_BTN_EDIT)) {    /* EDIT held: the instrument's volume, on any page */
+        switch (policy_select(lv_play && lv_key >= 0, !!(btn_held & (1u << H1_BTN_EDIT)),
+                              step_cursor_live(), page == PG_HOME)) {
+        case 1: layview_volume(accel(enc, d)); break;
+        case 2:
             btn_fired[H1_BTN_EDIT] = 1;
             set_inst_vol(INST_VOL(st.inst) + accel(enc, d));
-        } else if (step_cursor_live())
-            eng_post(EV_STEP_MOVE, iclamp(d, -100, 100) + 128);
-        else if (page == PG_HOME)
-            set_tempo(st.glo[0] + accel(enc, d));
-        else
-            goto_page(page + (d > 0 ? 1 : -1));
+            break;
+        case 3: eng_post(EV_STEP_MOVE, iclamp(d, -100, 100) + 128); break;
+        case 4: set_tempo(st.glo[0] + accel(enc, d)); break;
+        case 5: goto_page(page + (d > 0 ? 1 : -1)); break;
+        }
         break;
     default: {
         int i = enc - H1_ENC_K1;
@@ -1095,7 +1115,7 @@ SMALL void h1_encoder(int enc, int d)
             set_knob(i, KNOBS_NOW(st.inst)[i] + accel(enc, d));
         else {
             const ParamDef *p = page_param(page, i);
-            int step = p->kind == PK_ENUM || (p->kind == PK_INT && p->max - p->min < 16) ? d : accel(enc, d);
+            int step = policy_accelerate(p->kind, p->max - p->min) ? accel(enc, d) : d;
             set_param(i, *page_value(page, i) + step);
         }
         break;

@@ -91,6 +91,8 @@ if os.getenv('G1_BENCH_CC'):
     }'''))
 header = app / 'app.h'
 header.write_text('#define G1_FREERTOS 1\n' + header.read_text())
+if forth:
+    header.write_text('#define G1_FORTH 1\n' + header.read_text())
 config = app / 'fm1.toml'
 text = config.read_text()
 if os.environ.get('FM1B_CPU2') == '0':

@@ -29,7 +29,7 @@ Los índices constantes de arrays temporales se incorporan a la dirección.
 El compilador de destino resuelve `offsetof` y los pasos de arrays. Las
 celdas admiten punteros del host sin truncarlos; en PI32v2 ocupan 32 bits.
 La referencia original ejecutaba las tablas de `core/forth/` desde flash.
-En `more-forth` con biblioteca de sonidos, los botones y el transporte
+En `more-forth` con biblioteca de sonidos, los botones, el transporte y `policy`
 se descomprimen desde [G1FS SYS2](G1FS.md#volumen-de-sistema-sys2)
 al arrancar. Las animaciones se cargan desde [SND2](SOUNDS.md) al
 iniciar cada selección. El espacio compartido se dimensiona por el máximo

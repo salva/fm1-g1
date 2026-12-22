@@ -99,6 +99,7 @@ const uint8_t *g1_forth_file(unsigned key)
 #endif
 {
     static uint8_t transport[SYS_TRANSPORT_SIZE], buttons[SYS_BUTTONS_SIZE];
+    static uint8_t policy[SYS_POLICY_SIZE], have_policy;
 #ifdef G1_ART_FILES
     uint8_t *dst = 0;
     unsigned capacity = 0;
@@ -109,7 +110,9 @@ const uint8_t *g1_forth_file(unsigned key)
 #endif
     static uint8_t current, have_transport, have_buttons;
     uint8_t *tag = &current;
-    if (key == SYS_BUTTONS) {
+    if (key == SYS_POLICY) {
+        tag = &have_policy; dst = policy; capacity = sizeof policy;
+    } else if (key == SYS_BUTTONS) {
         tag = &have_buttons; dst = buttons; capacity = sizeof buttons;
     } else if (key == SYS_TRANSPORT) {
         tag = &have_transport; dst = transport; capacity = sizeof transport;

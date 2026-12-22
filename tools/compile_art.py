@@ -502,6 +502,7 @@ def generate(draws):
         lines += ['    };', '#endif', f'    ART_INVOKE({d.module}, code, vis, globals, art_native);', '}']
         yield d.module + '.inc', lines
     import panel_forth
+    yield from panel_forth.policy(ROOT / 'core/forth')
     for name, lines, limits in panel_forth.generate(ROOT / 'core/forth', shared, dispatch):
         peaks = list(map(max, peaks, limits))
         if name == 'transport.inc':

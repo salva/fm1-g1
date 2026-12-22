@@ -3,7 +3,14 @@
 #include <stdio.h>
 #include <string.h>
 #define G1_NATIVE_PANEL 1
+#define policy_settings native_settings
+#define policy_select native_select
+#define policy_accelerate native_accelerate
 #include "../core/ui.c"
+#undef policy_settings
+#undef policy_select
+#undef policy_accelerate
+#include "../core/forth/policy.inc"
 #define draw_seq_mark forth_mark
 #define h1_button_leds forth_buttons
 #include "../core/forth/transport.inc"
@@ -18,10 +25,43 @@ static void control_pass(void)
      * Exercise nested execution while transport locals and returns are live. */
     ++polls;
     assert(forth_buttons() == h1_button_leds());
+    assert(policy_settings(PG_MIDI, OPT_PEDAL, 0, 0) == (16 | 32));
+}
+
+static void check_policy(void)
+{
+    for (int pg = 0; pg < NPAGE; ++pg)
+        for (int i = 0; i < 4; ++i)
+            for (int v = 0; v <= 255; ++v)
+                for (int linked = 0; linked < 2; ++linked)
+                    assert(policy_settings(pg, i, v, linked) == (unsigned)native_settings(pg, i, v, linked));
+    for (int i = 0; i < 16; ++i) {
+        int a = i & 1, b = i >> 1 & 1, c = i >> 2 & 1, d = i >> 3;
+        assert(policy_select(a,b,c,d) == (unsigned)native_select(a,b,c,d));
+        assert(policy_announce(a,b,c,d) == (unsigned)(d | (a || b ? 2 : 0) | (a || c ? 4 : 0)));
+        assert(policy_collect(a,b,c,d) == (a || (!b && !c && d)));
+        assert(policy_autosave(a,b,c,349+d) == (c || (d && (a || b))));
+        for (int k = 0; k < H1_NENC; k++)
+            assert(policy_knob(k,a,b) == (a && !b && k != H1_ENC_PRESET && k != H1_ENC_ALGO));
+    }
+    for (int span = 0; span < 256; ++span)
+        for (int k = 0; k <= 8; ++k)
+            assert(policy_accelerate(k, span) == (unsigned)native_accelerate(k, span));
+    assert(policy_confirm(2, 3000, 0) == 2 && !policy_confirm(2, 3001, 0));
+    assert(!policy_confirm(2, UINT32_MAX, 0) && !policy_confirm(2, 0, 1));
+    assert(policy_slot(1, -10) == 1 && policy_slot(31, 10) == 32);
+    assert(policy_project(3, 1, 1, 0) == 1 && policy_project(3, 3, 1, 0) == 2);
+    assert(!policy_project(3, 3, 0, 0) && policy_project(3, 3, 1, 1) == 3);
+    assert(policy_usb(3, 0) == 2 && policy_usb(3, 1) == 1 && policy_usb(6, 0) == 5);
+    assert(!policy_load(1, 0, 5804) && !policy_fps(1, 0));
+    assert(policy_load(2902, 1, 5804) == 50 && policy_fps(100, 2500) == 40);
+    assert(policy_millis(3000, 2) == 2 && policy_traffic(3072, 2) == 2);
+    assert(policy_rectangles(5, 2) == 3 && policy_millis(0x80000000u, 2) == 1073742);
 }
 
 int main(void)
 {
+    check_policy();
     static uint8_t expected[sizeof g_fb_w];
     h1_init(44100);
     for (int i = 0; i < 2048; ++i) {

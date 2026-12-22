@@ -31,6 +31,7 @@ def main():
 def extract(elf):
     names = {m + '_draw.code': m for m in MODULES}
     names.update({'draw_seq_mark.code': 'transport', 'h1_button_leds.code': 'buttons'})
+    names['policy_eval.code'] = 'policy'
     sections = subprocess.check_output(['readelf', '-SW', elf], text=True)
     text = re.search(r'\[\s*(\d+)\]\s+\.text\s+PROGBITS\s+(\w+)\s+(\w+)\s+(\w+)', sections)
     if not text:

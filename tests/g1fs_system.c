@@ -17,10 +17,11 @@ void (*g_poll_fn)(void) = nested_control;
 int main(int argc, char **argv)
 {
     uint8_t raw[SYS_ART_SIZE + 1], decoded[SYS_ART_SIZE], damaged[SYS_SIZE];
-    assert(argc == 19 && sizeof _g1_system == SYS_SIZE);
+    assert(argc == 20 && sizeof _g1_system == SYS_SIZE);
     assert(!g1_forth_file(0) && !g1_forth_file(argc));
 #ifdef G1_ART_FILES
     assert(g1_forth_prepare(SYS_BUTTONS) && g1_forth_prepare(SYS_TRANSPORT));
+    assert(g1_forth_prepare(SYS_POLICY));
 #endif
     for (unsigned key = 1; key < (unsigned)argc; ++key) {
         FILE *file = fopen(argv[key], "rb");

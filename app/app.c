@@ -2,6 +2,29 @@
  * passes the panel in, and the sound, the lights and the changed parts of the picture out. */
 #include "app.h"
 #include "../core/h1.h"
+#if G1_FORTH
+#include "../core/forth/policy.h"
+#else
+/* Reference policy for native-only builds. */
+static unsigned policy_usb(int msg, int named)
+{
+    return msg == USBH_MSG_MIDI ? (named ? 1 : 2) : msg == USBH_MSG_NOMIDI ? 3 :
+           msg == USBH_MSG_LOW ? 4 : msg == USBH_MSG_LOST ? 5 : 0;
+}
+static unsigned policy_announce(int where, int changed, int navigated, int layers)
+{
+    return layers | (where || changed ? 2 : 0) | (where || navigated ? 4 : 0);
+}
+static int policy_knob(int k, int changed, int quiet)
+{
+    return changed && !quiet && k != H1_ENC_PRESET && k != H1_ENC_ALGO;
+}
+static unsigned policy_fps(unsigned frames, unsigned ms) { return ms ? (frames*1000u + ms/2)/ms : 0; }
+static unsigned policy_millis(unsigned us, unsigned n) { return (us/n + 500)/1000; }
+static unsigned policy_load(unsigned us, unsigned n, unsigned budget) { return n ? (us/n)*100u/budget : 0; }
+static unsigned policy_traffic(unsigned bytes, unsigned n) { return (bytes/n + 512)/1024; }
+static unsigned policy_rectangles(unsigned count, unsigned n) { return (count + n/2)/n; }
+#endif
 #ifdef G1_FREERTOS
 #include "rtos/scheduler.h"
 #endif
@@ -102,16 +125,14 @@ static void usb_news(void)
         if (ann_on())
             ann_say(host_was ? "USB HOST" : "USB COMPUTER", 0, ANN_NOW);
     }
-    switch (plat_usb_host_msg()) {
-    case USBH_MSG_MIDI: {
-        const char *nm = plat_usb_host_name();
-        usb_tell(nm && nm[0] ? nm : "KEYBOARD");
-        break;
-    }
-    case USBH_MSG_NOMIDI: usb_tell("NOT MIDI"); break;
-    case USBH_MSG_LOW: usb_tell("NOT SUPPORTED"); break;
-    case USBH_MSG_LOST: usb_tell("UNPLUGGED"); break;
-    default: break;
+    int msg = plat_usb_host_msg();
+    if (msg) {
+        _Static_assert(USBH_MSG_MIDI == 3 && USBH_MSG_NOMIDI == 4 &&
+                       USBH_MSG_LOW == 5 && USBH_MSG_LOST == 6, "policy.fs USB messages");
+        static const char *const labels[] = {0, 0, "KEYBOARD", "NOT MIDI", "NOT SUPPORTED", "UNPLUGGED"};
+        const char *name = msg == USBH_MSG_MIDI ? plat_usb_host_name() : 0;
+        unsigned label = policy_usb(msg, name && name[0]);
+        if (label) usb_tell(label == 1 ? name : labels[label]);
     }
 }
 
@@ -378,6 +399,7 @@ void app_init(void)
     /* Panel programs live for the whole boot, outside the sound session. */
     (void)g1_forth_prepare(SYS_BUTTONS);
     (void)g1_forth_prepare(SYS_TRANSPORT);
+    int policy_ready = g1_forth_prepare(SYS_POLICY) != 0;
 #ifdef G1_DYNAMIC
     extern unsigned sound_count;
     if (sound_count && flash_ok) {
@@ -399,7 +421,13 @@ void app_init(void)
 #if PLAT_USB_CH >= 8
     h1_stems(plat_usb_ch, PLAT_USB_CH_STRIDE);              /* USB audio's channels 3..10: four stereo stems */
 #endif
-    work_boot(last_start_failed());
+    int safe = last_start_failed();
+#ifdef G1_LIBRARY
+    /* A damaged decision program must surface as read-only, not silently
+     * suppress saves while the panel still appears writable. */
+    if (!policy_ready) safe = 1;
+#endif
+    work_boot(safe);
 #ifdef G1_LIBRARY
     library_panel();
 #endif
@@ -677,23 +705,23 @@ static void say_perf(void)
     pf_blocks = pf_audio = pf_audio_max = 0;
     plat_unlock(f);
     d = say_cat(t, end, "PERF. FPS ");
-    d = say_num(d, end, ms ? (pf.frames * 1000u + ms / 2u) / ms : 0u);
+    d = say_num(d, end, policy_fps(pf.frames, ms));
     d = say_cat(d, end, ". DRAW ");
-    d = say_num(d, end, (pf.draw / n + 500u) / 1000u);
+    d = say_num(d, end, policy_millis(pf.draw, n));
     d = say_cat(d, end, " MAX ");
-    d = say_num(d, end, (pf.draw_max + 500u) / 1000u);
+    d = say_num(d, end, policy_millis(pf.draw_max, 1));
     d = say_cat(d, end, ". SEND ");
-    d = say_num(d, end, (pf.send / n + 500u) / 1000u);
+    d = say_num(d, end, policy_millis(pf.send, n));
     d = say_cat(d, end, " MAX ");
-    d = say_num(d, end, (pf.send_max + 500u) / 1000u);
+    d = say_num(d, end, policy_millis(pf.send_max, 1));
     d = say_cat(d, end, ". AUDIO ");
-    d = say_num(d, end, nb ? (au / nb) * 100u / pf_block_us : 0u);
+    d = say_num(d, end, policy_load(au, nb, pf_block_us));
     d = say_cat(d, end, " MAX ");
-    d = say_num(d, end, am * 100u / pf_block_us);
+    d = say_num(d, end, policy_load(am, 1, pf_block_us));
     d = say_cat(d, end, ". KB ");                           /* sent to the panel a frame, and in how many rectangles */
-    d = say_num(d, end, (sent.bytes / n + 512u) / 1024u);
+    d = say_num(d, end, policy_traffic(sent.bytes, n));
     d = say_cat(d, end, " RECTS ");
-    d = say_num(d, end, (sent.rects + n / 2u) / n);
+    d = say_num(d, end, policy_rectangles(sent.rects, n));
     sent.bytes = sent.rects = 0;
     if (plat_stack_left(PLAT_STK_MAIN) >= 0 && plat_stack_left(PLAT_STK_IRQ) >= 0) {
         d = say_cat(d, end, ". STACK ");                    /* bytes never used since the start */
@@ -738,9 +766,11 @@ static void speak(void)
     int inst = h1_instrument(), algo = h1_algorithm(), page = h1_page(), lay = h1_layers(), k, quiet = 0;
     if (ann_on()) {
         int where = ann_where();
-        if (lay != lay_was && lay_was >= 0)                 /* SEQ and REC together */
+        unsigned messages = policy_announce(where, inst != inst_was || algo != algo_was,
+                                            page != page_was, lay != lay_was && lay_was >= 0);
+        if (messages & 1)
             ann_say(lay ? "LAYERS ON" : "LAYERS OFF", 0, ANN_NOW);
-        if (where || inst != inst_was || algo != algo_was) {
+        if (messages & 2) {
             d = say_cat(t, end, where ? APP_NAME ". " : "");
             d = say_cat(d, end, h1_instrument_name(inst));
             d = say_cat(d, end, ". ");
@@ -748,7 +778,7 @@ static void speak(void)
             ann_say(t, 0, ANN_NOW);
             quiet = 1;                                      /* the knobs all changed with it: not said */
         }
-        if (where || page != page_was) {
+        if (messages & 4) {
             d = say_cat(t, end, page ? "PAGE" : "HOME");
             for (k = H1_ENC_K1; k <= H1_ENC_K4; k++) {
                 const char *name = 0;
@@ -762,7 +792,7 @@ static void speak(void)
         for (k = 0; k < H1_NENC; k++) {
             const char *name = 0, *text = 0;
             int v = h1_control(k, 0, 0, &name, &text);
-            if (v != val_was[k] && !quiet && k != H1_ENC_PRESET && k != H1_ENC_ALGO) {
+            if (v != val_was[k] && policy_knob(k, 1, quiet)) {
                 d = say_cat(t, end, name);
                 d = say_cat(d, end, " ");
                 say_cat(d, end, text);

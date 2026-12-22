@@ -18,7 +18,8 @@ timeout 30 build/rtos-display
 timeout 30 build/rtos-comms
 "${CC:-cc}" -std=c99 -O2 tests/usb_retry.c -o build/rtos-usb-retry
 build/rtos-usb-retry
-"${CC:-cc}" -std=c99 -O2 -DG1_FREERTOS tests/g1fs.c -o build/rtos-storage
+"${CC:-cc}" -std=c99 -O2 -DG1_FREERTOS "$art" -ffunction-sections -fdata-sections \
+    -Wl,--gc-sections tests/g1fs.c core/artforth.c core/ui.c -o build/rtos-storage
 build/rtos-storage
 for test in control panic snapshots; do
     "${CC:-cc}" -std=c99 -O2 -ffp-contract=off "$art" core/*.c "tests/$test.c" -lm -o "build/rtos-$test"
