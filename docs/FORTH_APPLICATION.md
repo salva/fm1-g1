@@ -4,6 +4,8 @@
 `05f210f`, dual-core FreeRTOS + Forth + SND2, map 4. The first implementation
 should be a vertical slice of the instrument, not another batch of translated
 functions. [Acceptance and migration](FORTH_MIGRATION.md) is part of this design.
+The [Forth memory model](FORTH_MEMORY.md) gives every running program
+instance a private arena, automatically reclaimed by the supervisor.
 
 ## The dividing line
 
@@ -35,7 +37,9 @@ over application modes runs the instrument.
                               └─ CPU1: bounded DSP jobs only
 ```
 
-There are **two execution contexts, not two applications**. Only Control
+There are **two execution contexts, not two applications**. Many program
+instances can run on them; a private arena does not imply a private task
+or a separate interpreter. Only Control
 can change application state. Render consumes a frozen view, owns visual
 time and session state, and can be suspended while Control runs. Neither
 context gets a file descriptor, device address, scheduler handle or raw
@@ -378,14 +382,11 @@ replaceable code window. Split Control and Render state even when their
 entries share one image. DLLs are trusted machine code, not sandboxed by
 the Forth verifier.
 
-**One physical window.** Keep the existing 2,048-byte executable window
-as the initial cap, shared by application and sound modules. This is a
-firmware reservation (`sound_window[512]` in `core/sound_library.c`),
-not a 2 KiB hardware limit. Size it from the largest aligned module in
-the target package once representative DLLs exist. Account for the SRAM
-delta and rebuild the runtime and affected modules if the layout changes.
-At link time
-compute the union of required module IDs for each simultaneously active
+**One execution address, no dedicated buffer.** Replace `sound_window[512]`
+with a lease at the aligned low end of the Forth pool. The linked address
+is stable; the length is the current module's aligned size, zero when
+absent. The same bytes hold ordinary session data in a scene without a DLL.
+At link time compute the union of required module IDs for each simultaneously active
 scene. One distinct ID fits; a second requires a declared Forth fallback,
 a single combined module, or a different scene. Reject unresolved conflicts.
 For example, a translucent editor over MOON cannot evict MOON's native
@@ -396,7 +397,7 @@ Sound generation continues in either case. Never alternate DLLs per frame.
 **Ownership.** Control requests a scene. Render coordinates preparation
 with the resident loader at a session boundary. Stop admitting calls to
 the retiring generation, finish the outstanding continuation, close the
-old session, revoke execution, load and verify the replacement, synchronize
+old session, revoke execution, release its region, acquire and verify the replacement, synchronize
 instruction visibility, enable the exact code range and publish readiness
 last. A stale completion is discarded. A lookup never loads code. Control
 continues scanning during preparation and never waits on the window.

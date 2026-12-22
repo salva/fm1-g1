@@ -48,8 +48,9 @@ compressed stock art. Don't extrapolate a compression ratio from `policy`.
   and show the actual image delta. Host-only experiments can exceed the
   gate. Do not recover space by dropping sounds or reducing sample quality.
 * **SRAM:** first target **≤8 KiB net added at peak**, leaving ≥38,904 B
-  free in the same fixture. Provisional allocation below. This is a
-  design cap, not permission to allocate the entire amount up front.
+  free in the same fixture. Provisional costs below are accounting targets,
+  **not** carved-out regions. Compare free RAM at the worst admitted
+  simultaneous peak, not just at link time. See [Forth memory](FORTH_MEMORY.md).
 
   | Additional simultaneous use | Cap (B) |
   |---|---:|
@@ -64,8 +65,8 @@ compressed stock art. Don't extrapolate a compression ratio from `policy`.
   high-water margins; charge stack growth in the linked delta. Report
   effective stack headroom too. Include preparation, cancellation, nested
   transport/art calls, raw-read fallback, storage and DMA **together**.
-  Share the existing 2,048-byte executable window between application and
-  sound DLLs. Charge all additional session state against the caps above.
+  Eliminate the dedicated 2,048-byte window. Charge the actual aligned DLL
+  and concurrent session state against the shared pool, once per scene.
   Keep both DMA bands intact. No allocator or hidden C buffer per frame.
 * **Time:** at 240 MHz a 1,500 µs Render threshold spans 360,000 elapsed
   cycles, **not** 360,000 available VM cycles. Start with a provisional
@@ -93,7 +94,9 @@ tooling; never switch application versions halfway through a session.
 1. Instrument the boundaries of `app/app.c`, `core/ui.c`, `core/synth.c`,
    `app/rtos/{control,render,storage}.h` and `core/sound_library.c`. Inventory
    each shared field, all writers including audio, and all reads across a
-   yield. Resolve every ambiguous writer before migrating that domain.
+   yield. Classify each RAM symbol as hardware/runtime minimum, fixed
+   framebuffer or DSP data, or a Forth-owned lifetime. Record size, alignment,
+   pins and overlapping uses. Resolve every ambiguous writer before migrating.
 2. Record deterministic host traces at identical virtual clocks, initial
    project, preset, RNG, audio block boundaries and injected worker delays.
    Record input samples, ordered engine effects with audio-consumer index,
@@ -118,6 +121,11 @@ without requiring a new musical format.
   bounded iterators, calls and service contracts. First run the actual
   `app.scan` root on host, then use SYS2's existing policy slot. Keep other
   code behind temporary native adapters **outside** the new feature.
+* Implement the shared region allocator and lifetime checks with this
+  slice. Give the project browser its own instance arena. Prove automatic
+  reclamation without a close word on normal exit, failed open, VM trap
+  and cancellation with a storage ticket outstanding. Account for
+  pinned boot state and the maximum legal save before admitting the modal.
 * Replace `project_input`, `project_show`, the project-specific part of
   `storage_complete`, confirmation globals and the callback wrappers for
   slot, prompt, confirmation and project action. Implement slot selection,
@@ -180,7 +188,7 @@ latency and scan gaps. Exercise HOME with MOON → editor → HOME, a transparen
 overlay conflict, a switch during preparation, Control during a suspended
 DLL call, stale handles, bad ABI, oversized code and failed initialization.
 Require zero in-frame loads, no nested calls, no stale execution and no
-additional executable window. The resident runtime must not dispatch on
+dedicated DLL buffer. The resident runtime must not dispatch on
 the editor's identity.
 
 **Exit:** no visual code updates application state. All 16 instruments,
