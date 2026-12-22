@@ -31,7 +31,8 @@ size, = struct.unpack_from('<I', mapped, 40)
 image = (build/'g1.bin').read_bytes()
 assert len(image) == size and image == mapped[0x120:0x120+size]
 end = 0x4120 + size + 1102
-detached = image.endswith(b'G1KERN01')
+catalogue = image.endswith(b'G1CAT001')
+detached = catalogue or image.endswith(b'G1KERN01')
 if detached:
     assert (end+4095)//4096 < 0x50
     start = (end+31) & ~31
@@ -39,7 +40,13 @@ if detached:
     total, = struct.unpack_from('<I', mapped, start-0x4000+12)
     end = start+total
     assert end <= 0x93000
-    assert mapped[start-0x4000:end-0x4000] == (build/'extents.g1fs').read_bytes()
+    if catalogue:
+        import c4_image
+        sector, volume, paths, roots = c4_image.read(flash)
+        assert sector == (end+4095)//4096
+        assert mapped[start-0x4000:end-0x4000] == volume
+    else:
+        assert mapped[start-0x4000:end-0x4000] == (build/'extents.g1fs').read_bytes()
 elif mode in ('corrupt', 'oversize'):
     raise ValueError('detached build required')
 first = (end+4095)//4096
@@ -52,7 +59,10 @@ if mode == 'oversize':
     struct.pack_into('<I', replacement, 12, 0xfffffffc)
     flash[start:start+32] = replacement
     pkg.sfc(flash, start, 32, 0x4000, pkg.KEY)
-if mode == 'broken':
+if mode == 'broken' and catalogue:
+    pos = roots['startup.fs']
+    flash[pos:pos+256] = b'\xff'*256
+elif mode == 'broken':
     # Lose only the startup root; work and all DATA records remain intact.
     alphabet = ' abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_'
     name = sum(alphabet.index(c) << (6*i) for i, c in enumerate('startup fs'))
@@ -109,6 +119,18 @@ else:
     assert value('cur_i') == engine and value('preset') == preset, (value('cur_i'),value('preset'))
     assert not value('ev_overflows') and 'starved: 0' in proc.stdout
     assert not value('fm1_lcd_timeouts') and value('g1_first') == first
+    assert not value('scan.3'), 'input queue drops'
+    base, length = objects['stacks']
+    mark = struct.pack('<I', 0x4753544b)
+    remaining = {}
+    pos = base
+    for task, n in zip(('idle','lcd','storage','comms','render'), (2048,4096,6144,4096,6144)):
+        assert ram[pos:pos+8] == mark*2, task
+        pos += 8
+        remaining[task] = next((i for i in range(0,n,4) if ram[pos+i:pos+i+4] != mark), n)
+        pos += n
+    assert pos == base+length and min(remaining.values()) > 0
+    (out/'stacks.txt').write_text(''.join(f'{k} {v}\n' for k,v in remaining.items()))
     if mode != 'reference':
         assert value('launch', 38*8) == (0 if mode == 'edited' else 3)
     print(mode, 'frames/draw_us/input_us/audio_us', value('pf.0'),

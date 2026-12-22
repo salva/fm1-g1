@@ -166,3 +166,18 @@ to diagnose oversized builds. `C=build/freertos-forth-sounds-dynamic-mtp-gfx1-in
    failure leaves I4. During interrupted write resume only same validated
    job with matching receipt and migration loader. After reboot retry only
    dump and verify, never reflash on read error.
+7. **G after firmware qualification — OS architecture review**. Freeze
+   qualified firmware, maps and traces. Two independent non-authors inspect
+   ownership, layering, calls crossing task/ISR/VM boundaries, lifecycle,
+   unnecessary abstractions and obsolete features. Compare simplified
+   designs and challenge the deletion list against every supported profile
+   (including recovery, tools and Companion). Use `readelf -sW "$C/g1.elf"`,
+   `git grep`, build dependency graphs and measured execution, not symbol
+   absence in one build. Publish the evidence and independent review;
+   never classify an active capability as dead solely because it is optional.
+8. **H after G — plan only**. Build a separate prioritized implementation
+   plan from actual OS findings, with architecture alternatives, counterexamples,
+   batch dependencies, exclusive scopes, removal prerequisites, checks,
+   measured thresholds and rollback. Have a fresh reviewer walk it from
+   the frozen qualified build; revise and re-review. Stop this later OS
+   improvement phase at the reviewed plan, not speculative deletions.
