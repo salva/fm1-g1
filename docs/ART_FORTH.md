@@ -1,5 +1,11 @@
 # Art Forth: animaciones sobre FreeRTOS
 
+En la rama `more-forth`, ver también [Forth de aplicación](PANEL_FORTH.md).
+`--listing build/listings` añade a cada dibujo el mapa de locales y globales,
+las funciones originales y comentarios sobre las fases del dibujo. Los
+comentarios no ocupan espacio en la imagen. Las cifras siguientes son
+históricas, anteriores al experimento del panel.
+
 `experiment/forth-animations` parte de `ad653ba`. **Mantener el dibujo
 nativo por defecto.** La variante `--freertos --forth` de los 16 instrumentos
 ahorra 55 388 B de flash en dos núcleos a cambio de 2048 B de SRAM.
