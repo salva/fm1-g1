@@ -23,8 +23,10 @@ static int mtp_valid_root(const uint8_t *r, unsigned k)
  * every checkpoint; the final copy never yields on this single CPU. */
 static void mtp_refresh(void)
 {
-    memset(fs.raw, 0, sizeof mtp_catalog);
-    for (unsigned k = 0; k < MTP_KEYS && !fs.blocked; ++k) {
+    enum { bytes = MTP_JOURNAL * sizeof(MtpEntry) };
+    _Static_assert(MTP_JOURNAL == FS_KEYS && bytes <= sizeof fs.raw, "MTP journal staging");
+    memset(fs.raw, 0, bytes);
+    for (unsigned k = 0; k < MTP_JOURNAL && !fs.blocked; ++k) {
         if (!fs.root[k]) continue;
         fs_checkpoint();
         const uint8_t *r = fs_at(fs.root[k]);
@@ -32,9 +34,56 @@ static void mtp_refresh(void)
         MtpEntry entry = { fs_id(r + 8), rd32(r + 24), fs.names[k] & FS_NAME_MASK };
         memcpy(fs.raw + k * sizeof entry, &entry, sizeof entry);
     }
-    if (fs.blocked) memset(mtp_catalog, 0, sizeof mtp_catalog);
-    else memcpy(mtp_catalog, fs.raw, sizeof mtp_catalog);
+    if (fs.blocked) memset(mtp_catalog, 0, bytes);
+    else memcpy(mtp_catalog, fs.raw, bytes);
 }
+
+#ifdef G1_EXTENTS
+/* Boot only. The validated directory and its payloads stay mapped through
+ * journal remounts. Pair logical CRC and size with the name for the UID. */
+static void mtp_init_extents(void)
+{
+    if (fs_pins.count > MTP_EXTENTS) return;
+    for (unsigned i = 0; i < fs_pins.count; ++i) {
+        const uint8_t *e = fs_extent_entry(&fs_pins, i);
+        mtp_catalog[MTP_JOURNAL + i] = (MtpEntry){
+            fs_id(e + 16), rd32(e + 16), fs_id(e) & FS_NAME_MASK
+        };
+    }
+}
+
+/* Control only. Each GetObject starts at zero, including after cancel.
+ * The packetizer drains one token before asking for the next. */
+static int mtp_read_extent(unsigned key, unsigned offset, const uint8_t **data, unsigned *length)
+{
+    static uint8_t token[128];
+    static unsigned cursor, next, active;
+    const uint8_t *e = fs_extent_entry(&fs_pins, key - MTP_JOURNAL);
+    const uint8_t *p = fs_pins.base + rd32(e + 8);
+    unsigned left = mtp_catalog[key].size - offset;
+    if (!(fs_id(e) & FS_COMPRESSED)) {
+        *data = p + offset;
+        *length = left;
+        return 1;
+    }
+    if (!offset) {
+        active = key;
+        cursor = next = 0;
+    }
+    unsigned bytes = rd32(e + 12);
+    if (active != key || next != offset || cursor >= bytes) return -1;
+    p += cursor;
+    unsigned n = (*p & 127u) + 1;
+    unsigned take = (*p & 128u) ? 2 : 1 + n;
+    if (take > bytes - cursor || n > left || (take == bytes - cursor) != (n == left) ||
+        fs_unpack(p, take, token, n)) return -1;
+    cursor += take;
+    next += n;
+    *data = token;
+    *length = n;
+    return 1;
+}
+#endif
 
 /* Storage owns the codec and page scratch for exactly one fragment. The
  * rolling raw NOR views will be displaced by fs_find, even on the first
@@ -68,7 +117,11 @@ static int mtp_read(unsigned key, uint64_t id, unsigned offset,
                     const uint8_t **data, unsigned *length)
 {
     if (key >= MTP_KEYS || !id || mtp_catalog[key].id != id ||
-        offset >= mtp_catalog[key].size || fs.blocked) return -1;
+        offset >= mtp_catalog[key].size) return -1;
+#ifdef G1_EXTENTS
+    if (key >= MTP_JOURNAL) return mtp_read_extent(key, offset, data, length);
+#endif
+    if (fs.blocked) return -1;
     if (storage.read.phase != MTP_IDLE) {
         if (key != storage.read.key || id != storage.read.id || offset != storage.read.offset)
             return -1;

@@ -4,14 +4,14 @@
 
 /* Control owns this state. AC79 and the host harness are little endian.
  * Allow DeviceInfo with 31 serial digits and a 16-character version,
- * or 64 handles (272 bytes). */
+ * or a complete GetObjectHandles response. */
 enum { MTP_RX, MTP_DATA, MTP_FILE, MTP_ZLP, MTP_REPLY };
 /* StorageID consists of physical store 1 and logical store 1. */
 enum { MTP_VOLUME = (1u << 16) | 1u, MTP_BINARY = 0x3000, MTP_OK = 0x2001 };
 static struct {
     unsigned epoch, generation, session, serial;
-    uint64_t id[MTP_KEYS];
-    uint32_t handle[MTP_KEYS], announced[MTP_KEYS];
+    uint64_t id[MTP_JOURNAL];
+    uint32_t handle[MTP_KEYS], announced[MTP_JOURNAL];
     uint32_t cmd[8], since, result;
     unsigned received, phase, status, extra;
     uint8_t meta[16 + 4 * MTP_KEYS], packet[64];
@@ -92,24 +92,31 @@ static void mtp_device(void)
 #endif
 }
 
+static uint64_t mtp_object_id(unsigned k)
+{
+    return k < MTP_JOURNAL ? mtp.id[k] : mtp_catalog[k].id;
+}
+
 /* Handles never alias a replacement in the same session. Coalesce changes
  * while interrupt IN is blocked, but always remove before adding. */
 static void mtp_sync(int opening)
 {
     unsigned k;
-    for (k = 0; k < MTP_KEYS; k++) {
+    for (k = 0; k < MTP_JOURNAL; k++) {
         if (opening || mtp.id[k] != mtp_catalog[k].id) {
             mtp.id[k] = mtp_catalog[k].id;
             mtp.handle[k] = mtp.id[k] ? ++mtp.serial : 0;
         }
         if (opening) mtp.announced[k] = mtp.handle[k];
     }
+    if (opening) for (; k < MTP_KEYS; k++)
+        mtp.handle[k] = mtp_catalog[k].id ? ++mtp.serial : 0;
 }
 
 static void mtp_notify(void)
 {
     unsigned k;
-    for (k = 0; k < MTP_KEYS; k++) {
+    for (k = 0; k < MTP_JOURNAL; k++) {
         uint32_t old = mtp.announced[k], h = mtp.handle[k];
         if (old != h) {
             uint32_t event[] = { 16, old ? 0x40030004 : 0x40020004, 0xffffffffu, old ? old : h };
@@ -142,7 +149,7 @@ static unsigned mtp_property(unsigned prop, unsigned k, int desc)
     case 0xdc03: mtp16(1); break;
     case 0xdc04: mtp64(mtp_catalog[k].size); break;
     case 0xdc0b: mtp32(0); break;
-    case 0xdc41: mtp64(mtp.id[k]); mtp64(mtp_catalog[k].name); break;
+    case 0xdc41: mtp64(mtp_object_id(k)); mtp64(mtp_catalog[k].name); break;
     default: mtp_name(k);
     }
     return MTP_OK;
@@ -267,10 +274,11 @@ static void mtp_file(void)
 {
     unsigned k = mtp.key;
     int rc = -1;
-    if (mtp_catalog[k].id != mtp.id[k]) goto failed;
+    uint64_t id = mtp_object_id(k);
+    if (mtp_catalog[k].id != id) goto failed;
     if (mtp.filled < 64 && mtp.offset < mtp.size) {
         if (!mtp.left) {
-            rc = mtp_read(k, mtp.id[k], mtp.offset, &mtp.chunk, &mtp.left);
+            rc = mtp_read(k, id, mtp.offset, &mtp.chunk, &mtp.left);
             if (rc <= 0 || !mtp.left || mtp.left > mtp.size - mtp.offset) {
                 mtp.left = 0;
                 if (!rc) return;

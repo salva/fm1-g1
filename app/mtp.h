@@ -1,11 +1,16 @@
 #pragma once
 #include <stdint.h>
 
-/* Private unity-build boundary. The MTP store is the persisted GFP1
- * namespace: work, 32 projects, panel settings and archived factory data.
+/* Private unity-build boundary. Journal keys precede pinned GFX1 files.
  * A zero id denotes absence. Never expose a movable NOR address to USB. */
 #include "fs_name.h"
-#define MTP_KEYS 64u
+#define MTP_JOURNAL 64u
+#ifdef G1_EXTENTS
+#define MTP_EXTENTS 64u
+#else
+#define MTP_EXTENTS 0u
+#endif
+#define MTP_KEYS (MTP_JOURNAL + MTP_EXTENTS)
 #define MTP_CHUNK 1640u
 typedef struct {
     uint64_t id;
