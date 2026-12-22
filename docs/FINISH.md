@@ -82,6 +82,9 @@ worker. Keep CRC-protected DATA and ROOT layouts, named ROOTs only.
 Namespace owns graph promotion, `fs_pinned`, `fs_parent`, boot after
 `fs_mount`, and `mtp_catalog` index translation; `fs_lookup` remains
 physical. Check `FS_CAT_KEY` before general lookup (holes in sparse cache).
+`tests/c4_vectors.py` fixes independent wire examples. B1 storage and
+packer first, B2 namespace and Python can code against these contracts but
+run cross-owner tests only after B1 lands. Rust independent throughout.
 
 ## Dependency order and exclusive scopes
 
@@ -107,10 +110,22 @@ to diagnose oversized builds. `C=build/freertos-forth-sounds-dynamic-mtp-gfx1-in
    `fm1/updates.py`, `fm1/catalogue.py`, `tests/test_catalogue.py`: importer,
    editor, preflight and verification. `python3 -m unittest discover -s tests`.
    All legacy paths must remain selectable. Rollback by disabling C4.
-3. **C, coordinator**: integrate B, build B, plan live copy and PLUNK via
+3. **C, coordinator**: integrate B, build B. Own `tests/startup_boot.py`,
+   `tests/c4_replay.py`, `tests/kernel_bench.py`, `tests/c4_nor.c` and
+   `tests/c4_stress.py`. Recognize both terminal tags, check decoded
+   GFX2 independently of template, locate startup by catalogue reference.
+   `python3 tests/c4_replay.py "$C" NEW_DIR` must use absolute paths:
+   `build/kernel-ref-9d5952a/device.zip` and
+   `../g1-companion/backups/init-20261222-221420/after.zip` (verified
+   identical to `build/init4-job/emulated.bin`). Plan each into a new JOB via
    `./g1-companion plan UPDATE BACKUP JOB` in Companion, then
    `python3 tests/migrate_loader.py JOB` and `python3 tests/startup_boot.py JOB "$C" OUT`.
-   Compare complete graphs and data; test corruption, stale/partial install,
+   Wrap emulated.bin in a distinctly named simulated snapshot with matching
+   hashes, run `./g1-companion verify JOB JOB/simulated.zip` and
+   `target/release/g1-core songs list JOB/simulated.zip`. Swap cozy/plunk
+   and remove optional callbacks via `--startup`; mutate visible dependency
+   or remove startup ROOT on a test copy only. Compare complete graphs and data;
+   test corruption, stale/partial install,
    interrupted GC and same-name reuse. On failure discard candidate, retain
    before.zip, correct responsible layer before D.
 4. **D, Control owner**: `app/control.h`, `app/app.c`, `app/work.h`,
@@ -134,10 +149,20 @@ to diagnose oversized builds. `C=build/freertos-forth-sounds-dynamic-mtp-gfx1-in
 6. **F, coordinator + fresh reviewer**: compare identical audio, RNG, cues,
    projects and display first. `python3 tests/kernel_bench.py build/init4-job build/kernel-ref-2cac210 JOB "$C" OUT`
    (warmup + 3 alternating measured pairs), `python3 tools/forth_ram.py "$C/g1.elf"`,
-   `python3 tests/mtp_music.py` after host build, 12000-edit NOR and power
+   `python3 tests/mtp_music.py` after host build, plus
+   `python3 tests/c4_stress.py "$C" JOB` compiling C4 NOR/MTP tests against
+   actual payloads and recording stack watermarks from strict RAM dumps.
+   `python3 tests/artbench.py --runs 1` also against frozen reference source
+   (`git archive 9d5952a core tests` in isolated build directory); compare
+   original raw audio/cues and frame bytes where exactness is required.
+   Use C4-specific 12000-edit NOR and power
    cuts. Require all 17 presets ≤5% median frame regression, ≤8 ms input,
    no starvation/event loss, eight FP32 voices, unchanged ADPCM, ten-channel
    USB, ≤8192 B added peak incl stack and ≥137 sectors. Independently audit
    fixes and repeat affected gates. Only then qualify an installable profile
-   and verify fresh live backup, readback, recovery, music and MTP. If a
-   gate fails keep installed I4; never retry a completed write on read error.
+   (`G1R4`, never relabel Q4; separate explicit build digest allowlist
+   in Companion, plan anew from fresh dump, replay and recheck all source
+   sector CRCs). Verify readback, recovery, music and MTP. Before write,
+   failure leaves I4. During interrupted write resume only same validated
+   job with matching receipt and migration loader. After reboot retry only
+   dump and verify, never reflash on read error.
