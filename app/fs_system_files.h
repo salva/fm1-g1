@@ -36,6 +36,20 @@ int g1_file_copy(uint64_t name, uint8_t *dst, unsigned capacity, int executable)
     return (int)f.size;
 }
 
+#if G1_CATALOGUE
+/* The generated program table excludes Moon. Bind the C4 display and
+ * PI32v2 extension by logical content, independent of names and packing.
+ * GFX2 mount has already verified both logical CRCs against the bytes. */
+int g1_moon_abi(uint64_t program, uint64_t module)
+{
+    FsExtent f;
+    return !fs_extent_lookup(&fs_pins, program, &f) && !(f.name & FS_RAM_EXEC) &&
+           f.size == 41 && f.crc == 0x8ee88675u &&
+           !fs_extent_lookup(&fs_pins, module, &f) && (f.name & FS_RAM_EXEC) &&
+           f.size == 88 && f.crc == 0x96c446ceu;
+}
+#endif
+
 /* Bind all trusted programs to this build's native word tables. Only the
  * current animation owns mutable state. No file lookup on a steady scan. */
 #ifdef G1_INIT
@@ -77,6 +91,9 @@ const uint8_t *g1_forth_prepare(unsigned key)
 static int g1_system_start(void)
 {
     const uint8_t *app = fm1_xip_ptr(0x4000u);
+#if G1_CATALOGUE
+    sound_count = 0;
+#endif
     g1_first = 0;
     fs_pins = (FsExtents){0};
     g1_art_reset();

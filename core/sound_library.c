@@ -6,6 +6,9 @@
 #ifdef G1_EXTENTS
 int g1_file_copy(uint64_t name, uint8_t *dst, unsigned capacity, int executable);
 const uint8_t *g1_file_raw(uint64_t name, unsigned expected_size);
+#if G1_CATALOGUE
+int g1_moon_abi(uint64_t program, uint64_t module);
+#endif
 SoundEntry sound_library[NINST + 1];
 static uint64_t moon_program, moon_module;
 static int has_module(const SoundEntry *e) { return e->display == 255; }
@@ -168,6 +171,11 @@ void sound_mount_extents(void)
     if (stock != (1u << NINST) - 1) return;
 #endif
     if (!moon_module) return;
+#if G1_CATALOGUE
+    if (!g1_moon_abi(moon_program, moon_module)) return;
+    int n = g1_file_copy(moon_program, display.code, sizeof display.code, 0);
+    if (n <= 0 || (unsigned)n > sizeof display.code || !valid_display(n, 1)) return;
+#endif
     sound_samples = samples;
     sound_drums = kit;
     sound_count = NINST + 1;

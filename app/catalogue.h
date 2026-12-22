@@ -93,5 +93,6 @@ static int fs_catalogue_mount(void)
 static int fs_read_visible(FsName name, FsSink sink)
 {
     unsigned k = fs_visible_key(name, 0, FS_CAT_KEY);
-    return k == FS_CAT_KEY ? -1 : fs_read(k, sink, 0, -1);
+    if (k == FS_CAT_KEY || (fs_cat.name[k] & FS_RAM_EXEC)) return -1;
+    return fs_read(k, sink, 0, -1);
 }

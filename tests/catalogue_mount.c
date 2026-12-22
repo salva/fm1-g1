@@ -176,5 +176,10 @@ int main(void)
     row(115, start, 41, source+1);
     row(116, source, 0, source+1); publish(0);
     row(116, 0, 0, 0); publish(1);
+    /* A consistent CAT2 binding must still reject executable startup source. */
+    write_file(source | FS_RAM_EXEC);
+    row(115, start | FS_RAM_EXEC, 41, source+1);
+    publish(1);
+    assert(fs_read_visible(start, sink));
     puts("C4 catalogue mount and MTP OK");
 }
