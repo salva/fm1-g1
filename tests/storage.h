@@ -13,6 +13,10 @@ static unsigned quiet = 1, interrupted, dirty, asked, acks, restarts;
 static unsigned permit = 1, notes_n = H1_LOOP_MAX;
 static int erase_quiet(void) { return permit; }
 static uint8_t state_bytes[3344], notes[H1_LOOP_MAX], song[H1_SONG_MAX], scratch[H1_FB_BYTES];
+#ifdef G1_LIBRARY
+static uint32_t sound_selected(void) { return 0x746e7561u; }
+static void sound_restore(uint32_t id) { assert(id == sound_selected()); }
+#endif
 static int h1_taking(void) { return 0; }
 static int h1_loop_quiet(void) { return quiet; }
 static int h1_silent(void) { return quiet; }
@@ -131,6 +135,10 @@ static void run_job(void)
 static void dense_volume(void)
 {
     memset(flash, 255, sizeof flash);
+#ifdef G1_LIBRARY
+    /* Model migration with every additional sector still occupied. */
+    for (unsigned s = FS_ORIGINAL; s < FS_N; s++) flash[4096*fs_sector(s)] = 0;
+#endif
     assert(!fs_mount());
     notes_n = sizeof notes;
     for (unsigned k = 1; k <= 4; ++k) {
@@ -226,7 +234,10 @@ static void storage_test(void)
     run_job();
     assert(parks == 2 && passes > 70 && !acks && dirty && asked);
     assert(!fs_read(FS_WORK, collect, 0, -1) && result[storage.song_at + 7] == 0);
-    assert(!memcmp(result + 12 + sizeof state_bytes, notes, sizeof notes));
+#ifdef G1_LIBRARY
+    assert(rd32(result + 12 + sizeof state_bytes) == sound_selected());
+#endif
+    assert(!memcmp(result + 12 + rd32(result+4), notes, sizeof notes));
     now += 16;
     work_service();
     run_job();
@@ -262,7 +273,7 @@ static void storage_test(void)
     /* Exhaust foreground headroom in playback. No repeated capture/wake
      * on FS_SPACE; once quiet, one maintenance request resumes progress. */
     quiet = 0;
-    for (unsigned i = 1; i <= 8 && work_pending != 2; i++) {
+    for (unsigned i = 1; i <= FS_N && work_pending != 2; i++) {
         for (unsigned j = 0; j < sizeof notes; ++j) notes[j]++;
         ++generation;
         dirty = asked = 1;

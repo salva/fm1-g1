@@ -14,7 +14,15 @@ static uint32_t plat_ticks24(void) { return ticks; }
 #define US(t) ((t) / 24u)
 #endif
 static jmp_buf power;
-static const uint8_t *plat_data(unsigned off) { assert(off >= 0xA3000 && off < 0xC8000); return flash + off; }
+static const uint8_t *plat_data(unsigned off)
+{
+#ifdef G1_LIBRARY
+    assert((off >= 0x97000 && off < 0xe0000) || (off >= 0xe5000 && off < 0xfc000));
+#else
+    assert(off >= 0xA3000 && off < 0xC8000);
+#endif
+    return flash + off;
+}
 static int plat_data_write(unsigned off, const void *buf, unsigned n)
 {
     const uint8_t *src = buf;
@@ -148,6 +156,15 @@ static void completion_test(void)
 int main(void)
 {
     memset(flash, 255, sizeof flash);
+#ifdef G1_LIBRARY
+    flash[0xd2000] = flash[0xe9fff] = 0;
+    assert(!fs_mount() && fs_capacity() == 94 && fs_free() == 94*14);
+    for (unsigned s = 0; s < FS_N; s++) {
+        assert(fs_sector(s) == 0xd2 || fs_sector(s) == 0xe9 ? fs.used[s] == 14 : !fs.used[s]);
+        for (unsigned j = 0; j < s; j++) assert(fs_sector(s) != fs_sector(j));
+    }
+    flash[0xd2000] = flash[0xe9fff] = 255;
+#endif
     flash[FS_BASE+1000] = 3;
     assert(fs_mount() && !ops);
     flash[FS_BASE+1000] = 255;

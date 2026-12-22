@@ -1,5 +1,8 @@
 /* h1 - playing the recordings: see smp.h. */
 #include "smp.h"
+#ifdef G1_LIBRARY
+#include "sound_library.h"
+#endif
 #ifdef G1_XQ
 #include "plunk_data.h"
 extern const int32_t xq_transition[89][16];
@@ -45,7 +48,15 @@ void smp_fit(const SmpZone *z, f32 pitch, f32 *g, f32 *t60)
 
 void smp_read(const SmpZone *z, SmpR *r, uint32_t inc, f32 gain, f32 *out, int n, int add)
 {
+#ifdef G1_LIBRARY
+    if (!sound_samples) {
+        if (!add) for (int j = 0; j < n; j++) out[j] = 0;
+        return;
+    }
+    const uint8_t *d = sound_samples + z->off;
+#else
     const uint8_t *d = smp_data + z->off;
+#endif
     uint32_t len = z->len, loop = z->loop, frac = r->frac & 0xFFFFu, idx = r->idx;
     f32 a = r->w[0], b = r->w[1], c = r->w[2], e = r->w[3], pre = z->pre;
     int i;

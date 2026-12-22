@@ -1,0 +1,9 @@
+{
+  "name": "MOON",
+  "engine": "haunt",
+  "algorithm": 2,
+  "knobs": [30, 65, 50, 80],
+  "display": null,
+  "priority": 35,
+  "listed": true
+}

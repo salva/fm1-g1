@@ -1,5 +1,9 @@
 # G1FS: perfil implementado 1, mapa USB 2
 
+El experimento opcional [SND1 y mapa USB 3](SOUNDS.md) amplía GFP1 y
+separa los sonidos editables de los proyectos y de SYS2. Las direcciones
+y límites de mapa 2 siguientes son los de la compilación normal.
+
 ## Volumen de sistema SYS2
 
 `--freertos --forth` usa dos volúmenes distintos. SYS2 contiene los

@@ -60,6 +60,8 @@ primero en simulación. No validado aún en un FM‑1 físico. Las imágenes
 
 [Formato, migración y desgaste](docs/G1FS.md) · [Overlays](docs/OVERLAYS.md)
 
+[Biblioteca de sonidos, programas de dibujo y extensiones nativas](docs/SOUNDS.md)
+
 [Comparación con FM1 Open: arquitectura, RTOS y plan de trabajo](docs/FM1-OPEN-COMPARISON.md)
 
 [Experimento FreeRTOS 10.6.2: compilación, arquitectura y pruebas](docs/FREERTOS.md)

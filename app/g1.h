@@ -48,7 +48,12 @@ static int g1_live(void)
 
 static int g1_request(const uint8_t *p, uint32_t n)
 {
-    static const uint8_t info[] = "G1 " APP_VERSION " H1@144e131 1 1048576 256 2 READ";
+    static const uint8_t info[] = "G1 " APP_VERSION " H1@144e131 1 1048576 256 "
+#ifdef G1_LIBRARY
+        "3 READ";
+#else
+        "2 READ";
+#endif
     uint8_t sum[5], op;
     uint32_t token, index, i;
     if (n < 3 || p[0] != 0x7D || p[1] != 'g' || p[2] != '1')

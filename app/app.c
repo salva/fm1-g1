@@ -318,7 +318,39 @@ static uint32_t ring_scan(int slot, uint32_t *at, uint32_t *len, uint32_t *seq)
 }
 
 #include "g1fs.h"
+#ifdef G1_LIBRARY
+uint32_t sound_selected(void);
+void sound_restore(uint32_t);
+#endif
 #include "work.h"
+#ifdef G1_LIBRARY
+void sound_mount(const uint8_t *, unsigned);
+unsigned sound_crc(const uint8_t *p, unsigned n)
+{
+    return ~crc32_run(crc32_run(~0u, p, 28), p+32, n-32);
+}
+static panel_t saved_panel;
+static int panel_sink(unsigned at, const uint8_t *src, unsigned n)
+{
+    if (at || n != sizeof saved_panel) return -1;
+    memcpy(&saved_panel, src, n);
+    return 0;
+}
+static int library_save_panel(void)
+{
+    return fs_write(FS_SETTINGS, (const uint8_t *)&panel, sizeof panel) == FS_OK;
+}
+static void library_panel(void)
+{
+    if (fs.blocked) return;
+    if (fs.root[FS_SETTINGS]) {
+        if (!fs_read(FS_SETTINGS, panel_sink, 0, -1) && panel_valid(&saved_panel))
+            panel = saved_panel;
+    } else if (memcmp(&panel, &PANEL_DEFAULT, sizeof panel)) {
+        (void)library_save_panel();
+    }
+}
+#endif
 
 void app_init(void)
 {
@@ -333,6 +365,11 @@ void app_init(void)
 #endif
     discard_midi();
     comms_reset();
+#ifdef G1_LIBRARY
+    const uint8_t *sounds = _g1_system + ((SYS_SIZE+3u) & ~3u);
+    extern uint8_t _app_xip_end[];
+    sound_mount(sounds, (uintptr_t)_app_xip_end - (uintptr_t)sounds);
+#endif
     h1_init(44100);
     h1_midi_out(midi_send);
     h1_usb_host_fn(usb_host);
@@ -344,6 +381,9 @@ void app_init(void)
     h1_stems(plat_usb_ch, PLAT_USB_CH_STRIDE);              /* USB audio's channels 3..10: four stereo stems */
 #endif
     work_boot(last_start_failed());
+#ifdef G1_LIBRARY
+    library_panel();
+#endif
 }
 
 void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)

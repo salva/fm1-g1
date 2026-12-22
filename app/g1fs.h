@@ -3,7 +3,23 @@
  * Dependencies: plat_data[_write/_erase], rd32, wr32, crc32_run, ring_blank. */
 #define FS_BASE 0xA3000u /* 64 KiB after the end of the updater's application */
 #define FS_END  0xC8000u /* first byte of H1's ring: never claim it */
-#define FS_N ((FS_END - FS_BASE) / 4096u)
+#define FS_ORIGINAL ((FS_END - FS_BASE) / 4096u)
+#ifdef G1_LIBRARY
+/* Keep the first 37 logical numbers (including pending GC victims) stable.
+ * The loader owns E0..E4. The last page stays erased on every sector. */
+#define FS_N (FS_ORIGINAL + 12u + 24u + 23u)
+static unsigned fs_sector(unsigned s)
+{
+    if (s < FS_ORIGINAL) return 0xA3 + s;
+    s -= FS_ORIGINAL;
+    if (s < 12) return 0x97 + s;
+    if (s < 36) return 0xC8 + s - 12;
+    return 0xE5 + s - 36;
+}
+#else
+#define FS_N FS_ORIGINAL
+#define fs_sector(s) (FS_BASE / 4096u + (s))
+#endif
 #define FS_PAY 232u
 #define FS_CHUNK 1640u
 #define FS_MAX 24576u
@@ -50,7 +66,17 @@ static struct {
 
 static uint64_t fs_id(const uint8_t *p) { return rd32(p) | ((uint64_t)rd32(p + 4) << 32); }
 static void fs_putid(uint8_t *p, uint64_t id) { wr32(p, (uint32_t)id); wr32(p + 4, (uint32_t)(id >> 32)); }
-static const uint8_t *fs_at(unsigned p) { return plat_data(FS_BASE + p * 256u); }
+static unsigned fs_address(unsigned p) { return fs_sector(p / 16) * 4096u + (p % 16) * 256u; }
+static const uint8_t *fs_at(unsigned p) { return plat_data(fs_address(p)); }
+static unsigned fs_capacity(void)
+{
+    unsigned n = FS_N;
+#ifdef G1_LIBRARY
+    for (unsigned s = FS_ORIGINAL; s < FS_N; s++)
+        if (!fs.ready[s] && fs.used[s]) n--;
+#endif
+    return n;
+}
 static unsigned fs_compressed(unsigned key) { return key < FS_SAMPLES && key != FS_SETTINGS; }
 static unsigned fs_fail(void)
 {
@@ -81,7 +107,7 @@ static int fs_program(unsigned page, uint8_t *p)
 #ifdef G1_FREERTOS
     uint32_t start = plat_ticks24();
 #endif
-    int rc = plat_data_write(FS_BASE + page * 256, p, 256);
+    int rc = plat_data_write(fs_address(page), p, 256);
 #ifdef G1_FREERTOS
     fs_timing(0, plat_ticks24() - start);
 #endif
@@ -94,7 +120,7 @@ static void fs_header(unsigned s, uint64_t epoch, uint32_t wear)
     uint8_t *p = fs.page;
     memset(p, 255, 256);
     wr32(p, FS_SECTOR); wr32(p + 4, FS_VOLUME); fs_putid(p + 8, epoch);
-    wr32(p + 16, wear); wr32(p + 24, FS_BASE / 4096 + s);
+    wr32(p + 16, wear); wr32(p + 24, fs_sector(s));
 }
 static int fs_open_sector(unsigned s, uint64_t epoch, uint32_t wear)
 {
@@ -281,9 +307,18 @@ static int fs_mount(void)
     memset(&fs, 0, sizeof fs);
     for (s = 0; s < FS_N; s++) {
         const uint8_t *h = fs_at(s * 16);
+#ifdef G1_LIBRARY
+        /* Existing legacy, panel and radio records are never free space.
+         * A torn erase may only resume via an already committed GC record. */
+        if (s >= FS_ORIGINAL && h && !ring_blank(h, 4096) &&
+            (rd32(h) != FS_SECTOR || rd32(h + 4) != FS_VOLUME)) {
+            fs.used[s] = 14;
+            continue;
+        }
+#endif
         if (!h || !ring_blank(h + 3840, 256)) return fs_fail();
         if (ring_blank(h, 4096)) continue; /* lazy sector initialisation */
-        if (rd32(h) != FS_SECTOR || rd32(h + 4) != FS_VOLUME || rd32(h + 24) != FS_BASE / 4096 + s ||
+        if (rd32(h) != FS_SECTOR || rd32(h + 4) != FS_VOLUME || rd32(h + 24) != fs_sector(s) ||
             rd32(h + 20) != fs_crc(h)) {
             if (bad != FS_N) return fs_fail();
             bad = s;
@@ -351,7 +386,7 @@ static int fs_finish_gc(void)
 #ifdef G1_FREERTOS
         uint32_t start = plat_ticks24();
 #endif
-        int rc = plat_data_erase(FS_BASE + v * 4096);
+        int rc = plat_data_erase(fs_sector(v) * 4096);
 #ifdef G1_FREERTOS
         fs_timing(1, plat_ticks24() - start);
 #endif
@@ -418,7 +453,7 @@ static int fs_admit(unsigned key, unsigned n)
     if (key != FS_WORK) {
         if (fs_mark(-1)) return fs_fail();
         for (i = 0; i < FS_N; i++) live += fs_bits(fs.live[i]);
-        if (live + need + FS_WORK_PAGES > 10 * FS_N) return FS_SPACE;
+        if (live + need + FS_WORK_PAGES > 10 * fs_capacity()) return FS_SPACE;
     }
     if (fs_free() < need + FS_KEEP + (key == FS_WORK ? 0 : FS_WORK_PAGES)) return FS_SPACE;
     return FS_OK;
@@ -620,7 +655,7 @@ static int fs_publish(unsigned dst, int src)
     if (fs_free() <= FS_KEEP + (src < 0 ? 0 : FS_WORK_PAGES)) return FS_SPACE;
     if (fs_mark(-1)) return fs_fail();
     for (k = 0; k < FS_N; k++) n += fs_bits(fs.live[k]);
-    if (src >= 0 && dst && n + FS_WORK_PAGES + 1 > FS_N * 10) return FS_SPACE;
+    if (src >= 0 && dst && n + FS_WORK_PAGES + 1 > fs_capacity() * 10) return FS_SPACE;
     if (fs_prepare_page(-1)) return fs_fail();
     if (src < 0) fs_record(fs.page, FS_DELETE, dst, ++fs.high, 0, 0);
     else {

@@ -131,6 +131,11 @@ static int work_capture(void)
     p = h1_state(&state);
     if (state > sizeof work_state) return 0;
     memcpy(work_state, p, state);
+#ifdef G1_LIBRARY
+    if (state != 3344 || state + 4 > sizeof work_state) return 0;
+    work_state[state/4] = sound_selected();
+    state += 4;
+#endif
     if (h1_loop_copy(image + 12 + state, &loop) || loop > H1_LOOP_MAX) return 0;
     storage.song_at = 12 + state + loop;
     p = h1_song(&song);
@@ -155,7 +160,11 @@ static int work_compare(void)
     __asm__ volatile ("" ::: "memory");
     if (h1_taking() || h1_loop_gen() != work_gen) return 0;
     p = h1_state(&n);
+#ifdef G1_LIBRARY
+    same = n + 4 == rd32(work_head + 4) && sound_selected() == work_state[n/4] && !memcmp(p, work_state, n);
+#else
     same = n == rd32(work_head + 4) && !memcmp(p, work_state, n);
+#endif
     if (same) {
         p = h1_song(&n);
         same = n == storage.size - storage.song_at &&

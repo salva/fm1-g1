@@ -13,6 +13,11 @@ if {'--web', '--rfm1'}.intersection(sys.argv):
 forth = '--forth' in sys.argv
 build_args = [arg for arg in sys.argv[1:] if arg != '--forth']
 name = 'freertos-forth' if forth else 'freertos'
+library = os.getenv('G1_SOUNDS')
+if library:
+    if not forth or '--host' in sys.argv or os.getenv('G1_XQ', 'assets/xq') != 'assets/xq':
+        sys.exit('G1_SOUNDS requires a device --freertos --forth build with the default XQ geometry')
+    name += '-sounds'
 bank = os.environ.get('G1_XQ', 'assets/xq')
 if bank == '0':
     name += '-mu'
@@ -94,6 +99,31 @@ if forth and '--host' not in sys.argv:
     g1fs_system.install_hook(target)
     subprocess.run(command, check=True)
     g1fs_system.stage(target)
+    if library:
+        # Both banks share their translation units with resident decoder
+        # tables. Remove only the payloads, even on linkers merging rodata.
+        for stem in ('plunk_data', 'smp_data'):
+            source = core / (stem + '.c')
+            before, body = source.read_text().split('const uint8_t ' + stem + '[')
+            source.write_text(before + body.split('};', 1)[1])
+        for path in (header, core / 'internal.h', core / 'sound_library.c'):
+            path.write_text('#define G1_LIBRARY 1\n' + path.read_text())
+        panel = base / 'device/panel.c'
+        old = 'plat_store_save(OBJ_PANEL, &panel, sizeof panel);'
+        if panel.read_text().count(old) != 1:
+            sys.exit('Review panel persistence hook')
+        panel.write_text('static int library_save_panel(void);\n' +
+                         panel.read_text().replace(old, 'if (!library_save_panel()) panel = old;'))
+        hook = base / 'tools/build.py'
+        marker = '    (OUT / (NAME + ".bin")).write_bytes(img)\n    errors, notes = check(img, syms, dis, rt)'
+        src = hook.read_text()
+        if src.count(marker) != 1:
+            sys.exit('Review sound placement')
+        hook.write_text(src.replace(marker, f'''    subprocess.run([sys.executable, {str(Path("tools/sounds.py").resolve())!r},
+                    "pack", {str(Path(library).resolve())!r}, str(OUT.resolve())], check=True)
+    img += (OUT / "sounds.g1fs").read_bytes()
+    img += b"\\xff" * (-len(img) % 4)
+''' + marker))
 result = subprocess.run(command)
 if result.returncode:
     sys.exit(result.returncode)

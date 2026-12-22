@@ -19,6 +19,9 @@
 #include "dsp.h"
 #include "artpath.h"
 #include "plunk_data.h"
+#ifdef G1_LIBRARY
+#include "sound_library.h"
+#endif
 
 /* ---- sound ------------------------------------------------------------------------------ */
 enum { KICK, RIM, SNARE, CLAP, TOML, TOMM, HAT, TOMH, SHAKE, COW, OHAT, CRASH, NDRUM };
@@ -106,7 +109,15 @@ static void plunk_note(Voice *v, const Blk *b)
 static void plunk_render(Voice *v, const Blk *b, f32 *out, int n)
 {
     const PlunkZone *z = &plunk_zones[v->q[3] < VZ_N ? v->q[3] : 0];
+#ifdef G1_LIBRARY
+    if (!sound_drums) {
+        for (int j = 0; j < n; j++) out[j] = 0;
+        return;
+    }
+    const uint8_t *d = sound_drums + z->off;
+#else
     const uint8_t *d = plunk_data + z->off;
+#endif
     int type = v->note % 12, i;
     f32 oct = ((f32)v->note - 60.0f - (f32)type) * (1.0f / 12.0f);
     f32 semis = v->s[5] + K.tune + oct * (K.algo == 4 ? 12.0f : 5.0f) + b->bend + K.wow * K.wind * 0.35f

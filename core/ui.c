@@ -23,6 +23,33 @@
  *   OCT- OCT+  octave; both, back to the middle
  */
 #include "internal.h"
+#ifdef G1_LIBRARY
+#include "sound_library.h"
+/* Only the browser uses directory positions. Layers, events and projects
+ * always use the original engine/algorithm numbers. */
+static int preset;
+uint32_t sound_selected(void)
+{
+    const SoundEntry *e = sound_find(preset);
+    return e ? e->identity : 0;
+}
+void sound_restore(uint32_t identity)
+{
+    /* Restore only the browser/display binding. Never apply factory
+     * defaults over the project's saved algorithm or live knobs. */
+    for (unsigned j = 0; j < sound_count; j++) {
+        const SoundEntry *e = sound_find(j);
+        if (e->engine == st.inst && e->identity == identity) { preset = j; break; }
+    }
+}
+static const char *preset_name(void)
+{
+    const SoundEntry *e = sound_find(preset);
+    return e ? e->name : insts[st.inst]->name;
+}
+#else
+#define preset_name() (insts[st.inst]->name)
+#endif
 
 /* ---- pages ------------------------------------------------------------------------------ */
 static const char *const O_ARPMODE[] = {"OFF", "UP", "DOWN", "UPDN", "RAND", "ORDER", "CHORD"};
@@ -1016,6 +1043,18 @@ static APART void set_param(int i, int v)
     mark_dirty();
 }
 
+#ifdef G1_LIBRARY
+static void select_sound(int index)
+{
+    const SoundEntry *e = sound_find(index);
+    if (!e) return;
+    preset = index;
+    if (e->algorithm != 255) st.ip[e->engine].algo = e->algorithm;
+    if (e->knobs[0] != 255)
+        for (int j = 0; j < 4; j++) KNOBS_NOW(e->engine)[j] = e->knobs[j];
+    set_instrument(e->engine);
+}
+#endif
 static int step_cursor_live(void) { return page == PG_HOME && seq.mode == SEQ_STEP && seq.write; }
 
 SMALL void h1_encoder(int enc, int d)
@@ -1024,6 +1063,14 @@ SMALL void h1_encoder(int enc, int d)
         return;
     switch (enc) {
     case H1_ENC_PRESET:
+#ifdef G1_LIBRARY
+        if (sound_count) {
+            int n = (int)sound_count;
+            int start = preset < 0 && d < 0 ? 0 : preset;
+            select_sound(((start + d % n) % n + n) % n);
+            break;
+        }
+#endif
         set_instrument(((st.inst + d) % NINST + NINST) % NINST);
         break;
     case H1_ENC_ALGO:
@@ -1071,7 +1118,10 @@ SMALL int h1_control(int enc, int *lo, int *hi, const char **name, const char **
     tx = d;
     switch (enc) {
     case H1_ENC_PRESET:
-        v = st.inst; b = NINST - 1; nm = "PRESETS"; tx = insts[st.inst]->name;
+        v = st.inst; b = NINST - 1; nm = "PRESETS"; tx = preset_name();
+#ifdef G1_LIBRARY
+        if (sound_count) { v = preset; b = sound_count - 1; }
+#endif
         break;
     case H1_ENC_ALGO:
         v = st.ip[st.inst].algo; b = NALGOS(st.inst) - 1; nm = "ALGORITHM"; tx = insts[st.inst]->algo[v];
@@ -1116,6 +1166,13 @@ SMALL void h1_control_set(int enc, int v)
         return;
     switch (enc) {
     case H1_ENC_PRESET:
+#ifdef G1_LIBRARY
+        if (sound_count) {
+            v = iclamp(v, 0, (int)sound_count - 1);
+            if (v != preset) select_sound(v);
+            break;
+        }
+#endif
         v = iclamp(v, 0, NINST - 1);
         if (v != st.inst)
             set_instrument(v);
@@ -1181,7 +1238,7 @@ static int visible_ink(f32 a) { return g_quant((int)(a * 255.0f + 0.5f)) != 0; }
 
 static void draw_name(void)
 {
-    const char *name = insts[st.inst]->name;
+    const char *name = preset_name();
     f32 t = name_t, size, w, a, y, scale;
     if (t > 1.05f)
         return;
@@ -1212,7 +1269,7 @@ static void draw_name(void)
 
 static APART void draw_still(void)
 {
-    fit_text(120.0f, 92.0f, insts[st.inst]->name, 40.0f, 200.0f, 0.9f);
+    fit_text(120.0f, 92.0f, preset_name(), 40.0f, 200.0f, 0.9f);
     fit_text(120.0f, 146.0f, insts[st.inst]->algo[st.ip[st.inst].algo], 14.0f, 200.0f, 0.5f);
 }
 
@@ -1534,6 +1591,10 @@ int art_cancelled;
 static void sliced_art(const InstDef *inst)
 {
     Vis frame = vis;
+#ifdef G1_LIBRARY
+    const SoundEntry *entry = sound_find(preset);
+    if (entry && entry->display < NINST) inst = insts[entry->display];
+#endif
     /* PIP reads the scope throughout its stroke. Keep the samples together
      * even if several audio interrupts run while the task is suspended. */
     f32 samples[SCOPE_N];
@@ -1542,7 +1603,11 @@ static void sliced_art(const InstDef *inst)
         frame.scope = samples;
     }
     g_poll_fn = slice_poll;
-    inst->draw(&frame);
+#ifdef G1_LIBRARY
+    if (entry) sound_draw(entry, &frame);
+    else
+#endif
+        inst->draw(&frame);
     g_poll_fn = art_step;
 }
 
@@ -1697,6 +1762,15 @@ void ui_frame(uint32_t now_ms, void (*dedicated_step)(void))
 SMALL void ui_init(void)
 {
     int i;
+#ifdef G1_LIBRARY
+    preset = -1;
+    for (unsigned j = 0; j < sound_count; j++) {
+        const SoundEntry *e = sound_find(j);
+        if (e->engine != st.inst) continue;
+        if (e->algorithm == 255) { preset = j; break; }
+        if (e->algorithm == st.ip[st.inst].algo && preset < 0) preset = j;
+    }
+#endif
     /* Also called on state load. Keep the port callbacks and loaded st,
      * but no pending input, gesture, save request or animation from before. */
     now = last_frame_ms = frame_n = 0;

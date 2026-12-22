@@ -1,0 +1,295 @@
+"""Editable /sounds tree <-> pinned SND1 volume. Only pack trusted sources."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import struct
+import subprocess
+import sys
+import tempfile
+import zipfile
+import zlib
+
+from g1fs_system import compress
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT/'base/tools'))
+import fm1pkg_make as pkg
+ENGINES = 'cozy orbit koi haunt tide pip bonk urchin twang lava knot ink bard turbo tilt plunk'.split()
+ENTRY = struct.Struct('<16s8B5I')
+HEADER = struct.Struct('<4s4s6I')
+# ABI 1: Art Forth native ID, input count, output count.
+WORDS = {'disc': (7, 4, 0), 'line': (9, 6, 0), 'ring': (11, 5, 0),
+         'rect': (15, 5, 0), 'glow': (25, 4, 0), 'sin': (0, 1, 1),
+         'cos': (8, 1, 1),
+         **{k: (64+i, 0, 1) for i, k in enumerate('time level k1 k2 k3 k4'.split())}}
+
+
+def compile_display(source, extension):
+    """A bounded straight-line Forth vocabulary; no addresses or branches."""
+    tokens = re.sub(r'\\[^\n]*', '', source).split()
+    if tokens[:5] != [':', 'draw', '(', '--', ')'] or tokens[-1] != ';':
+        raise ValueError('expected : draw ( -- ) ... ;')
+    code = bytearray()
+    depth = 0
+    for word in tokens[5:-1]:
+        if word in WORDS:
+            op, take, give = WORDS[word]
+        elif extension and re.fullmatch(r'ext[0-9]', word):
+            op, take, give = 70 + int(word[-1]), 0, 0
+        else:
+            literal = float(word)
+            if not -1024 <= literal <= 1024:
+                raise ValueError('display literal outside drawing range')
+            code.extend(struct.pack('<Bf', 8, literal))
+            depth += 1
+            continue
+        if depth < take or depth > 17 or depth-take+give > 17:
+            raise ValueError('display stack violation')
+        depth += give-take
+        code.extend((174 + 2*take + give, op))
+    if depth or len(code) >= 1024:
+        raise ValueError('display must fit 1024 bytes and leave an empty stack')
+    return bytes(code) + b'\0'
+
+
+def module(path, out, target=None):
+    """Link one RAM-only PI32v2 module at this executable's overlay address."""
+    tc = Path(os.environ['JIELI_TOOLCHAIN']).resolve()
+    symbols = subprocess.check_output(['readelf', '-sW', target or out/'g1.elf'], text=True)
+    address, = [int(s.split()[1], 16) for s in symbols.splitlines() if s.endswith(' sound_window')]
+    obj, elf, script, binary = (out/('sound.'+x) for x in ('o', 'elf', 'ld', 'bin'))
+    script.write_text(f'''SECTIONS {{
+      .text {address:#x} : {{ KEEP(*(.text.sound_draw)) *(.text*) *(.rodata*) }}
+      .state : {{ *(.data*) *(.bss*) *(COMMON) }}
+      ASSERT(SIZEOF(.state) == 0, "module must be stateless")
+      ASSERT(sound_draw == ADDR(.text), "bad entry")
+    }}''')
+    subprocess.run([tc/'pi32v2/bin/clang', '-target', 'pi32v2', '-mcpu=r3', '-mfprev1',
+                    '-ffp-contract=off', '-ffunction-sections', '-ffreestanding', '-Oz',
+                    '-I', ROOT/'core', '-c', path, '-o', obj], check=True)
+    subprocess.run([tc/'pi32v2/bin/ld', '-e', 'sound_draw', '-T', script, obj, '-o', elf], check=True)
+    subprocess.run([tc/'common/bin/objcopy', '-O', 'binary', '-j', '.text', elf, binary], check=True)
+    raw = binary.read_bytes()
+    if not 0 < len(raw) <= 2048:
+        raise ValueError('module exceeds RAM window')
+    return raw
+
+
+def zones():
+    for z in json.loads((ROOT/'assets/xq/mixed.json').read_text()):
+        bank = z['bank'].lower()
+        owner = ('shared' if bank == 'cello' else 'twang' if bank in
+                 ('concertharp', 'guitar_soft', 'guitar_hard', 'sitar', 'banjo', 'koto', 'bass') else 'bard')
+        yield z, Path(owner)/'samples'/f"{bank}-{z['zone']:02}.adpcm"
+
+
+def write_banks(tree, mixed, drums):
+    for z, path in zones():
+        (tree/path).parent.mkdir(parents=True, exist_ok=True)
+        (tree/path).write_bytes(mixed[z['offset']:z['offset']+z['size']])
+    (tree/'plunk').mkdir(exist_ok=True)
+    (tree/'plunk/drums.adpcm').write_bytes(drums)
+
+
+def init(tree):
+    tree.mkdir(parents=True)
+    for i, engine in enumerate(ENGINES):
+        folder = tree/engine
+        folder.mkdir()
+        config = dict(name=engine.upper(), engine=engine, display=engine, priority=10*i, listed=True)
+        (folder/'config.json').write_text(json.dumps(config, indent=2)+'\n')
+    text = (ROOT/'core/plunk_data.c').read_text().split('const uint8_t plunk_data[25696] = {')[1].split('}')[0]
+    write_banks(tree, (ROOT/'assets/xq/mixed.adpcm').read_bytes(), bytes(map(int, re.findall(r'\d+', text))))
+
+
+def banks(tree):
+    mixed = bytearray()
+    drums = (tree/'plunk/drums.adpcm').read_bytes()
+    for z, path in zones():
+        recording = (tree/path).read_bytes()
+        if len(recording) != z['size'] or len(mixed) != z['offset']:
+            raise ValueError(f'wrong recording geometry: {path}')
+        mixed.extend(recording)
+        pos = z['offset']
+        for n in (z['loop'], z['samples']-z['loop']):
+            if not n:
+                continue
+            if mixed[pos+2] > 88:
+                raise ValueError('invalid ADPCM restart index')
+            align = 32 if z['bits'] == 5 else 8
+            pos += 4 + (n-1+align-1)//align*align*z['bits']//8
+    if len(mixed) != 83272 or len(drums) != 25696:
+        raise ValueError('sample geometry mismatch')
+    return mixed + bytes(4) + drums
+
+
+def pack(tree, out, *, elf=None):
+    configs = []
+    sources = {}
+    for path in sorted(tree.glob('*/config.json')):
+        folder = path.parent
+        if not re.fullmatch('[a-z0-9_-]{1,32}', folder.name) or folder.name == 'samples':
+            raise ValueError('invalid sound directory')
+        cfg = json.loads(path.read_text())
+        if set(cfg) - {'name', 'engine', 'display', 'priority', 'listed', 'algorithm', 'knobs'}:
+            raise ValueError(f'unknown sound option in {path}')
+        if type(cfg['listed']) is not bool or type(cfg['priority']) is not int:
+            raise ValueError('listed must be boolean and priority integer')
+        configs.append((folder, cfg))
+        for name in ('config.json', 'display.fs', 'extension.c'):
+            if (folder/name).is_file():
+                sources[f'{folder.name}/{name}'] = (folder/name).read_text()
+    configs.sort(key=lambda c: (not c[1]['listed'], c[1]['priority'], c[0].name))
+    if not 1 <= len(configs) <= 128 or not configs[0][1]['listed']:
+        raise ValueError('need 1..128 sounds and at least one visible')
+    samples = HEADER.size + len(configs)*ENTRY.size
+    buf = bytearray(samples) + banks(tree)
+    identities = {0}
+    for i, (folder, cfg) in enumerate(configs):
+        identity = zlib.crc32(folder.name.encode())
+        if identity in identities:
+            raise ValueError('sound ID collision; rename the directory')
+        identities.add(identity)
+        engine = ENGINES.index(cfg['engine'])
+        display = ENGINES.index(cfg['display']) if cfg['display'] is not None else 255
+        algo = cfg.get('algorithm', 255)
+        knobs = cfg.get('knobs', [255]*4)
+        if ('algorithm' in cfg and (type(algo) is not int or not 0 <= algo < (9 if engine == 9 else 8))
+                or 'knobs' in cfg and (len(knobs) != 4 or any(type(k) is not int or not 0 <= k <= 100 for k in knobs))
+                or not re.fullmatch('[ -~]{1,15}', cfg['name'])):
+            raise ValueError(f'invalid preset: {folder}')
+        ext = folder/'extension.c'
+        forth = folder/'display.fs'
+        program = offset = packed = raw = 0
+        if forth.exists():
+            code = compile_display(forth.read_text(), ext.exists())
+            coded = compress(code)
+            program = len(buf)
+            buf.extend(struct.pack('<HH', len(code), len(coded)) + coded)
+        elif ext.exists() or display == 255:
+            raise ValueError('missing display.fs')
+        if ext.exists():
+            data = module(ext, out, elf)
+            coded = compress(data)
+            offset, packed, raw = len(buf), len(coded), len(data)
+            buf.extend(coded)
+        ENTRY.pack_into(buf, HEADER.size + i*ENTRY.size, cfg['name'].encode(), engine, algo,
+                        display, *knobs, cfg['listed'], identity, program, offset, packed, raw)
+    start = len(buf)
+    buf.extend(zlib.compress(json.dumps(sources, sort_keys=True).encode(), 9))
+    HEADER.pack_into(buf, 0, b'G1FS', b'SND1', len(buf), len(configs), samples, samples+83276, start, 0)
+    struct.pack_into('<I', buf, 28, zlib.crc32(buf[:28]+buf[32:]))
+    (out/'sounds.g1fs').write_bytes(buf)
+    print(f'SND1: {len(configs)} sounds, {len(buf)} bytes')
+    return buf
+
+
+def backup(path):
+    """Verify the complete Companion snapshot before considering a replacement."""
+    with zipfile.ZipFile(path) as archive:
+        manifest = archive.read('manifest.json')
+        if hashlib.sha256(manifest).hexdigest() != archive.read('manifest.sha256').decode().strip():
+            raise ValueError('backup manifest checksum mismatch')
+        meta = json.loads(manifest)
+        flash = archive.read('flash.bin')
+    if (meta['model'] != 'FM-1' or meta['firmware'] != 'G1' or meta['map'] not in (2, 3) or
+            len(flash) != meta['size'] or len(flash) != 1048576 or not meta['flash_read'] or
+            hashlib.sha256(flash).hexdigest() != meta['sha256'] or zlib.crc32(flash) != meta['crc32']):
+        raise ValueError('invalid Companion backup')
+    return flash, meta
+
+
+def extract(volume, tree):
+    if volume.suffix == '.zip':
+        flash, meta = backup(volume)
+        if meta['map'] != 3:
+            raise ValueError('backup predates SND1')
+        app = bytearray(flash[0x4000:pkg.FLASH_SIZE])
+        pkg.sfc(app, 0, len(app), 0, pkg.KEY)
+        start = app.find(b'G1FSSND1', 0x120)
+        if start < 0:
+            raise ValueError('no sound directory')
+        data = app[start:start+HEADER.unpack_from(app, start)[2]]
+    else:
+        data = volume.read_bytes()
+    magic, profile, n, count, samples, drums, start, crc = HEADER.unpack_from(data)
+    if (magic != b'G1FS' or profile != b'SND1' or n != len(data) or
+            samples != HEADER.size + count*ENTRY.size or drums != samples+83276 or
+            not drums+25696 <= start < n or zlib.crc32(data[:28]+data[32:]) != crc):
+        raise ValueError('invalid SND1 volume')
+    files = json.loads(zlib.decompress(data[start:]))
+    tree.mkdir(parents=True)
+    for name, text in files.items():
+        if not re.fullmatch(r'[a-z0-9_-]{1,32}/(config\.json|display\.fs|extension\.c)', name):
+            raise ValueError('invalid source path')
+        (tree/name).parent.mkdir(exist_ok=True)
+        (tree/name).write_text(text)
+    write_banks(tree, data[samples:samples+83272], data[drums:drums+25696])
+
+
+def projects(flash):
+    with tempfile.TemporaryDirectory(dir=ROOT/'build') as temp:
+        reader = Path(temp)/'check_library'
+        subprocess.run(['cc', '-O2', ROOT/'tools/check_library.c', '-o', reader], check=True)
+        records = subprocess.check_output([reader], input=flash)
+    files = {}
+    while records:
+        key, size = struct.unpack_from('<II', records)
+        if size > len(records)-8 or key in files:
+            raise ValueError('incomplete GFP1 extraction')
+        files[key] = records[8:8+size]
+        records = records[8+size:]
+    return files
+
+
+def update(snapshot, build, tree, output):
+    """Repackage without relinking G1. The existing OTA loader only writes
+    the application slot, so the GFP1 projects stay at their original offsets."""
+    flash, meta = backup(snapshot)
+    files = projects(flash)
+    print(f'Validated {len(files)} GFP1 files, {sum(map(len, files.values()))} logical bytes')
+    if output.exists():
+        raise ValueError('choose a new output file')
+    original, = build.glob('*.fwsc')
+    raw = original.read_bytes()
+    product = ''.join(chr(raw[48*i+47]-i-1) for i in range(20) if raw[48*i+47] != 125)
+    if product != meta['identity']:
+        raise ValueError('backup and target identities differ')
+    executable = (build/'executable.bin').read_bytes()
+    system = (build/'system.g1fs').read_bytes()
+    prefix = executable + system + b'\xff'*(-len(system)%4)
+    ota = (build/'loader/ota.bin').read_bytes()
+    def package(sounds):
+        image = prefix + sounds + b'\xff'*(-len(sounds)%4)
+        if len(image) > pkg.APP_SLOT:
+            raise ValueError(f'library exceeds slot by {len(image)-pkg.APP_SLOT} bytes')
+        return pkg.ufw(pkg.flash_image(image, pkg.KEY), ota, product)
+    if package((build/'sounds.g1fs').read_bytes()) != raw:
+        raise ValueError('target build artifacts disagree')
+    with tempfile.TemporaryDirectory(dir=build) as temp:
+        data = pack(tree, Path(temp), elf=build/'g1.elf')
+        candidate = package(data)
+    with output.open('xb') as file:
+        file.write(candidate)
+    print(f'{len(prefix)} B executable + SYS2; {pkg.APP_SLOT-len(prefix)-len(data)} B before padding')
+    print('Resident boot SHA256:', hashlib.sha256(flash[:0x4000]).hexdigest())
+
+
+def verify(before, package, after):
+    old, _ = backup(before)
+    new, meta = backup(after)
+    image = package.read_bytes()
+    if meta['map'] != 3 or old[:0x4000] != new[:0x4000] or old[0xff000:] != new[0xff000:]:
+        raise ValueError('unexpected map, boot or factory sector')
+    if new[0x4000:pkg.FLASH_SIZE] != image[1044+0x4000:1044+pkg.FLASH_SIZE]:
+        raise ValueError('application or sound readback mismatch')
+    if projects(old) != projects(new):
+        raise ValueError('GFP1 files differ; compare snapshots before accepting the migration')
+    print('Application and sound slot match; resident boot and factory sector unchanged')
+
+
+if __name__ == '__main__':
+    {'init': init, 'pack': pack, 'extract': extract, 'update': update,
+     'verify': verify}[sys.argv[1]](*map(Path, sys.argv[2:]))

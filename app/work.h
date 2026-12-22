@@ -133,6 +133,13 @@ static int work_load(void)
     const uint8_t *r = fs_at(fs.root[FS_WORK]);
     if (rd32(r + 24) < 12 || fs_read(FS_WORK, work_sink, 0, -1) ||
         12 + rd32(work_head + 4) + rd32(work_head + 8) != rd32(r + 24)) return -1;
+#ifdef G1_LIBRARY
+    if (rd32(work_head + 4) == 3348) {
+        if (h1_state_load(work_state, 3344) || h1_loop_load(h1_boot_scratch(), rd32(work_head + 8))) return -1;
+        sound_restore(work_state[3344/4]);
+        return 0;
+    }
+#endif
     return h1_state_load(work_state, rd32(work_head + 4)) || h1_loop_load(h1_boot_scratch(), rd32(work_head + 8));
 }
 #ifndef G1_FREERTOS

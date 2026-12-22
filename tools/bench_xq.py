@@ -20,7 +20,9 @@ def run(job):
     out.mkdir(parents=True, exist_ok=True)
     dump = out / 'ram.bin'
     dump.unlink(missing_ok=True)
-    keys = ['1100:mB07701', f'1300:mB074{64+inst:02x}', f'1500:mB075{64+algo:02x}']
+    # The MOON example adds a visible entry just after HAUNT.
+    steps = inst + (variant == '-sounds' and inst > 3)
+    keys = ['1100:mB07701', f'1300:mB074{64+steps:02x}', f'1500:mB075{64+algo:02x}']
     if low == 110:
         keys += ['1580:e3:+100', '1650:e4:+100']
     notes = list(range(low, low+8))
@@ -57,6 +59,7 @@ if __name__ == '__main__':
     parser.add_argument('emulator', type=Path)
     parser.add_argument('--jobs', type=int, default=6)
     parser.add_argument('--baseline', action='store_true')
+    parser.add_argument('--moon', action='store_true', help='SND1 build with the MOON example')
     args = parser.parse_args()
     cases = [(i, a, 55) for i in PRESETS for a in range(8)]
     cases += [(8, 7, 42), (12, 3, 42), (12, 5, 64), (8, 5, 58)]
@@ -66,6 +69,7 @@ if __name__ == '__main__':
     cases += [(12, a, k) for a, k in [(3, 99), (4, 108), (5, 99), (6, 106), (7, 99)]]
     with ThreadPoolExecutor(args.jobs) as pool:
         results = list(pool.map(run, [(args.emulator.resolve(), v, *case)
-                                     for v in (['', '-mu'] if args.baseline else ['']) for case in cases]))
+                                     for v in (['-sounds'] if args.moon else ['', '-mu'] if args.baseline else [''])
+                                     for case in cases]))
     if any(results):
         raise SystemExit('Missed audio deadline or event overflow')
