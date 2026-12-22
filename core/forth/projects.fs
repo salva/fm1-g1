@@ -121,6 +121,9 @@
     result? if
         result-ticket ticket@ = if
             true gate! outcome ticket@ ack 0 waiting-slot!
+        else
+            \ No later scan can repair a broken mailbox association.
+            fault
         then
     then ;
 

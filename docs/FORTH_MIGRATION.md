@@ -154,6 +154,42 @@ device dump, in version control.
 
 ### 1 — Prove ownership with one end-to-end feature
 
+The opt-in **host prototype** runs [projects.fs](../core/forth/projects.fs)
+for modal decisions and ticket completion. It is separate from the
+default host and device builds. Run `sh tests/run_control.sh` from the
+repository root for the complete prototype suite (including standalone
+VM, transport shutdown and storage tests), or run the main steps:
+
+```sh
+python3 tests/control_compile.py
+G1_APP_HOST=1 ./build.sh --freertos --forth --host
+python3 tests/browser.py build/freertos-forth-app-host/app/build/host/g1_host
+python3 tests/trace/run.py all --stage build/freertos-forth-app-host
+python3 tests/control_host.py
+```
+
+The only accepted scan action order is currently the reviewed migration
+sequence in [control_spec.py](../app/control_spec.py). The manifest splits
+the turn at the simulator's Render wait. Each half exits with empty VM
+stacks. The compiler emits 490 bytes for dispatch and 89 for completion,
+excluding text and metadata; the stacks need four data cells and six
+return addresses. The maximum is 213 fuel units against a 512-unit host
+limit. That is a bound on dispatch count, not a PI32v2 timing guarantee.
+Control keeps three cells (12 bytes); opening the browser grants four
+more (16 bytes), returned on submit, exit or trap. The host backs these
+grants with a simulated span. The existing 22,600-byte image remains
+owned by Storage through comparison. An acknowledged request no longer
+depends on the lifetime of the browser that submitted it.
+
+`tests/control_host.py` injects faults in a private copy and mutates the
+timeout by editing only the Forth source. It also trickles a second copy
+of the dispatch image into a separate arena over 3500 simulated ms while
+recording, playing and handling a MIDI burst. It compares audio, outgoing
+MIDI and exported LOOP bytes against an ordinary run. This tests delayed
+delivery, not flash latency or a complete cold loader. The prototype
+still uses copied toast text and legacy presentation, not a new Render
+compositor. Device admission and on-device recovery remain separate gates.
+
 Use the **project browser**, not a synthetic calculator. It crosses holds,
 modal capture, encoder movement, storage, text, view lifetime and restart
 without requiring a new musical format.

@@ -23,7 +23,7 @@ WORDS = {
     **{k: ((), ('u',)) for k in ('keys', 'prev-keys', 'buttons', 'prev-buttons', 'delta')},
     'now': ((), ('ms',)),
     **{k: ((), ('flag',)) for k in ('busy?', 'blocked?', 'active?', 'pending?', 'open-child', 'result?')},
-    **{k: ((), ()) for k in ('close-child', 'cancel-edit', 'retry-save', 'consume')},
+    **{k: ((), ()) for k in ('close-child', 'cancel-edit', 'retry-save', 'consume', 'fault')},
     'exists?': (('u',), ('flag',)),
     'revision': (('u',), ('u',)),
     'submit': (('u', 'u', 'u'), ('ticket',)),  # op slot revision; zero on refusal

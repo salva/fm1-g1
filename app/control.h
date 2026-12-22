@@ -11,7 +11,7 @@ static struct {
     ArenaId root, child;
     uint32_t keys, buttons, now;
     int32_t delta[NE];
-    unsigned consume, cancel, fault, restarted;
+    unsigned consume, cancel, fault, drained, restarted;
     /* Host stand-in for linker bounds. Only committed intervals count as
      * live storage. This array is never part of a device build. */
     unsigned char span[8192];
@@ -88,6 +88,7 @@ static void control_word(unsigned word, ArtCell *s)
         turn.child = 0;
         break;
     case CW_CONSUME: turn.consume = 1; break;
+    case CW_FAULT: turn.fault = 1; break;
     case CW_CANCEL_EDIT: turn.cancel = 1; break;
     case CW_RETRY_SAVE: storage.retry = 1; break;
     case CW_EXISTS_Q:
@@ -178,10 +179,11 @@ static void control_turn(unsigned frame, uint32_t keys, uint32_t btn, uint32_t n
     if (!turn.fault && frame) render_request();
     control_actions(control_resume, sizeof control_resume, frame, &fuel);
     if (turn.fault) {
-        if (turn.root) {
+        if (!turn.drained) {
+            turn.drained = 1;
             arena_close(&turn.arena, turn.root);
             turn.root = turn.child = 0;
-            h1_panic();
+            h1_control_fault();
         }
         keys_was = keys;
         btn_was = btn;

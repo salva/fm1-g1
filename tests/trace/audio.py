@@ -22,7 +22,8 @@ def install(root):
     after('        ev_overflows++;', 'overflow', 'w, e, ev_r')
     after('    ev_cut = ev_w + 1u;', 'cut', 'ev_r, ev_w, ev_cut')
     after('        ev_skip = (ev_cut - 1u - ev_r) & 63u;', 'apply', 'ev_r, ev_cut, ev_skip')
-    after('    ev_r = ev_w;', 'reset', 'ev_r, ev_cut, ev_skip')
+    after('    ev_r = ev_w;                                 /* (and whatever the panel had asked for is not done) */',
+          'reset', 'ev_r, ev_cut, ev_skip')
     after('        uint32_t e = evq[ev_r];', 'pop', 'ev_r, e, ev_skip')
     after('static void handle(uint32_t e)\n{', 'handle', 'ev_r, e, ev_skip')
     after('static void panic(int from_midi)\n{', 'panic', 'from_midi, ev_r, ev_skip')
