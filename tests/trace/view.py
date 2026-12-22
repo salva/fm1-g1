@@ -67,6 +67,15 @@ static uint32_t view_digest(const uint8_t *pixels, const uint16_t *palette)
 
 
 def verify(records, delayed):
+    state, edited, asked, traffic, images, overlap = verify_frames(records, delayed)
+    # The delayed script can exit while the last LCD lease is outstanding.
+    assert state == 'idle' or (delayed and state == 'submitted'), state
+    assert edited and asked, (edited, asked)
+    assert traffic and len(images) > 1, len(images)
+    assert overlap == delayed, 'expected active input during a presented frame suspension'
+
+
+def verify_frames(records, delayed):
     state = 'idle'
     overlap = edited = asked = traffic = False
     images = set()
@@ -123,8 +132,4 @@ def verify(records, delayed):
             traffic |= bool(b and c)
             overlap |= active
             state = 'idle'
-    # The delayed script can exit while the last LCD lease is outstanding.
-    assert state == 'idle' or (delayed and state == 'submitted'), state
-    assert edited and asked, (edited, asked)
-    assert traffic and len(images) > 1, len(images)
-    assert overlap == delayed, 'expected active input during a presented frame suspension'
+    return state, edited, asked, traffic, images, overlap
