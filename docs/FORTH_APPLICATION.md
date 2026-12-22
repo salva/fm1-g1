@@ -303,6 +303,59 @@ its owner. Never retain a pointer into GFP1's rolling raw-read buffers.
 
 ## VM, compiler and files
 
+### Redesign criterion: one VM, independent invocations
+
+Embed the **single Forth interpreter in the resident OS**. It must be
+available before `startup.fs` or any other application is loaded, without
+a G1FS interpreter file, per-application runtime or bootstrap VM. Keep
+the bounded execution and admission mechanisms resident; store application
+definitions, policy and resources as ordinary replaceable G1FS files.
+The host can compile and link programs offline. Native recovery must still
+work if the filesystem or startup program cannot be admitted.
+
+Use one instruction semantics, one executable format and **one dispatch
+loop**. “Control VM” and “Render VM” in the diagrams mean separate execution
+contexts, not separate implementations. A suspended drawing keeps its own
+PC, cells, return stack, module leases and checkpoint state. A scan runs in
+another bounded frame without a global lock. No interpreter in an audio
+interrupt or on the DSP core. The experimental device CTL1 evaluator and
+its 800-byte browser are a differential reference, not a second VM to
+retain in the redesigned OS.
+
+The simplest extension is a named Forth definition with a checked stack
+effect. For hardware or measured native kernels, declare the word once:
+symbol, typed inputs/outputs, implementation, allowed contexts, effects,
+work bound and yield policy. Generate checked adapters and documentation
+from this declaration. Resolve names offline, retain reachable definitions
+only, and assign dense local call IDs deterministically. Keep fixed
+resident service IDs independent of application code layout. Bind modules
+to the exact instruction and service ABI; a change to an application word
+alone must not require relinking the kernel. A module may import only a
+subset of its context's capabilities. No name searches on a scan or draw.
+Start with ordinary source files and explicit imports; justify extra
+library formats, registries or dynamic linking with measured use cases.
+Native overlays keep their separate address and lifetime checks.
+
+Compare this approach with retaining ArtForth's generated switches and
+linking all exports at build time. Do not equate sharing a frontend, a
+cell type or an API wrapping several interpreters with one VM. Audit
+`startup_run`, `ctl_run`, `control_run`, `art_execute`, panel policy,
+custom display and native overlay entry points. Editable startup source
+needs a bounded frontend targeting the common VM, with no mutable runtime
+dictionary. Preserve boot recovery without depending on application code.
+Keep trusted graphics-only pointer operations inaccessible to uploaded
+programs. A separate verifier must recompute bounds from final bytes,
+including native effects, transitive calls and both branch arms.
+
+For G/H, require a minimal new pure Forth word and one native word usable
+by two contexts **without editing the interpreter or a central switch**.
+Check deterministic builds, missing/ambiguous imports, stale ABI, forbidden
+effects, bad calls and over-budget programs. Compare browser, startup,
+panel, custom display, audio and render traces with the frozen firmware;
+measure full LCD intervals, input gaps, flash and simultaneous peak SRAM.
+Identify which old interpreters, encodings and glue can be retired only
+after parity. Plan the reviewed migration in reversible steps.
+
 Keep the tested stack interpreter and offline compiler as the starting
 point, not a commitment to their current encoding. No runtime source parser,
 dictionary, general heap, recursion, dynamic execution tokens or arbitrary
