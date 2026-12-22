@@ -1,324 +1,382 @@
-# Creating drawers without a flash hot spot
+# G1FS: one writable catalogue for the entire instrument
 
-Design analysis, **not a shipped disk format**. Baseline: firmware `80251b7`,
-Companion `9826db5`, map 4, `G1D4`, 17 sounds. The experiment is host-only.
+Design proposal, not an installed format. Baseline: firmware `93f8eb1`,
+Companion `9826db5`, map 4. Supersedes the [fixed-tree overlay](DRAWERS-rejected-overlay.md).
 
-## Decision
+**Factory is an installation source, not a filesystem permission.** Import
+every drawer and file into the same mutable graph. There is no lower tree,
+shadow lookup, protected factory name, or fallback that reappears after
+deletion. The root is an implicit location, not a named object. Only the
+kernel, boot/recovery machinery and physical calibration/factory sector
+are outside this contract. The archived factory *file* is an ordinary file.
 
-Keep the 21 factory drawers as read-only defaults. Put **every user change**
-in the existing rotating journal. Store nine drawer entries together in one
-copy-on-write record. A drawer has an identity independent of its address;
-its children refer to that identity. Never maintain a writable directory
-sector, allocation bitmap, current-root pointer or ID counter at a fixed
-address. Reconstruct the tree during the normal mount scan.
+## What users can change
 
-Expose creation through standard MTP, including from the file manager.
-Allow nesting, empty deletion and moving saved projects into user drawers.
-Keep ordinary data uploads and recursive deletion out of the first release.
-A folder-only demo without any way to put a project inside is insufficient.
+- Create, move, rename and remove drawers anywhere, including at the root.
+  `Projects`, `Samples`, `System`, `Sounds` and all 17 instrument drawers
+  have exactly the same operations as a newly created drawer. Move the
+  contents out and delete any of them. Empty deletion by default; an
+  explicit batch can reparent children and delete the parent atomically.
+- Rename, move or replace a file without breaking the references to it.
+  Delete optional instruments and their sources. A required service needs
+  a compatible replacement or an explicit transition to recovery, not a
+  particular filename, directory, or factory version.
+- Rebuild the sound list, bind a different panel program, or replace a
+  sample bank. Reading and editing bytes, publishing validated dependencies,
+  and activating running code are separate operations. Audio never executes
+  unverified uploads or follows changing pointers.
+- A kernel update preserves the installed filesystem. Restoring defaults
+  is an explicit package import, never a side effect of a missing path.
 
-## Why creation fails today
+## Why an overlay fails
 
-1. `tools/gfx1.py:drawer_table` emits a 256-byte `DRW1` suffix inside the
-   executable's CRC-covered GFX1 volume. `app/fs_extent.h:fs_extent_mount`
-   expects exactly four roots and 17 instrument drawers. `fs_parent` selects
-   one of three defaults for journal files. There is no mutable parent.
-   The table receives **zero writes** from regular saves and browsing.
-   Rebuilding the firmware or patching that sector on each mkdir would
-   defeat the wear and recovery requirements.
-2. `app/mtp_store.h:mtp_init_extents` builds associations once at boot.
-   `mtp_refresh` stages only the 64 file slots. `app/mtp_protocol.h:mtp_sync`
-   and `mtp_notify` track subsequent changes only for those slots. Storage
-   is read-only, the request buffer holds 32 command bytes, and creation,
-   move and deletion are refused. Advertising writable storage alone would
-   give clients a broken interface.
-3. `app/g1.h` provides a read-only USB-MIDI snapshot. Companion can prepare
-   a whole-image migration, not an ordinary filesystem mutation. A raw ZIP
-   preserves bytes but the current logical verification compares file
-   contents, not the directory graph.
+`tools/gfx1.py` writes the `DRW1` suffix. `app/fs_extent.h` maps its fixed
+positions and reserves names. `app/fs_system_files.h` opens programs by
+compiled names and CRC before journal mount. `core/sound_library.c` requires
+the compiled preset order, matching stems, fixed banks and Moon. MTP
+initializes these objects once. `fm1/updates.py` validates a fixed inventory
+and replaces some programs from the incoming image. Simply adding a journal
+of new folders leaves **all** those authorities in place.
 
-## Measured baseline and alternatives
+Remove them. The distributor ships a kernel and a separate default package
+with an initial tree, payloads, bindings, ABI requirements and provenance.
+On the device there is exactly **one** authority: the last committed G1FS
+catalogue. No `DRW1` in the new kernel. A factory reset requires the package.
 
-- Installed app: 442,744 B; 40,048 B reported free SRAM. With the SDK
-  trailer, `floor4(0x71000 - 0x4120 - 1102) = 445072` B leaves **2,328 B**
-  of linked-image headroom. The existing build guard allows `0x72`, which
-  would lose another sector. Use `first <= 0x71` as the acceptance gate.
-- 137 sectors × 14 record pages = 1,918 pages. Page 0 is a sector header,
-  page 15 stays erased. The measured backup has 13 live DATA pages and
-  one ROOT for `work.g1`. The 21 built-in drawers consume **no** journal
-  pages. There are 64 file cache positions: 35 application roles and 29
-  other identities, including tombstones. Do not spend one per drawer.
-- 36 user drawers need four live pages with the proposed layout, allocated
-  lazily. At 234 users the format needs 26 pages. This is live metadata,
-  not the number of programs needed to create them. A durable single edit
-  consumes one fresh 256-byte record page, even for an empty drawer. A
-  sector header, GC copies and reclaim intent can add writes. Do not program
-  a published page again to "fill" its unused bytes.
+## Metadata design (candidate GFP2)
 
-### Wear experiment
+Use the existing 4 KiB NOR geometry for journal sectors: header, 14 record
+pages, erased last page. Keep page CRCs, verified appends, sector epochs,
+wear counts and restartable reclaim. Use distinct on-flash format/version
+markers, not a reinterpretation of GFP1 padding.
 
-`tests/drawer_wear.c` runs the real `fs_alloc`, page writer, CRC, mount,
-admission and GC on **RAM copies** of the installed one-work-file image.
-Flash SHA-256 `22b4bd271efbcbb24f900e751429ca3286e86a1c5f1863cbc1b2948e51d459af`.
-Reproduce from the firmware root:
+**One 32-byte row per object**, all fields little-endian:
 
-```sh
-cc -std=c99 -O2 tests/drawer_wear.c -o build/drawer-wear
-unzip -p ../g1-companion/backups/drawers-20261222-174142/after.zip flash.bin |
-  build/drawer-wear
+| Bytes | Meaning |
+|---|---|
+| 0–7 | Packed 8.2 name and four flags. Low 60 bits remain the global lookup key. |
+| 8–15 | Nonzero creation revision (birth), unique in this volume, never reused. |
+| 16–23 | Parent birth; zero only for the implicit root. |
+| 24–31 | Exact content descriptor revision; zero means drawer. |
+
+This separates *what is looked up* from *what a reference follows*.
+An explicit rename changes the name key; it does not change the birth.
+Move changes only the parent. Deleting and recreating `moon.bc` produces a
+new birth and cannot hijack an old reference. Preserve the existing
+case-sensitive global name rule: duplicate complete names in different
+drawers still conflict. Sibling-local naming would be a different lookup
+contract. Drawer names have no extension or file flags. Empty files have
+a nonzero zero-length descriptor. An unused row is all `FF`.
+
+The earlier `48+5+8+3` idea need not spend a byte of the name on placement:
+it would tie a move to identity and restrict extensions. A type registry
+can still supply validation, defaults and execution requirements. Keep
+actual codec/placement facts per file. Use raw or the single G1FS PackBits
+codec. Preserve legacy flags explicitly when decoding GFP1.
+
+**Copy-on-write metadata, no fixed root location:**
+
+```
+newest verified COMMIT anywhere in the journal-only scan domain
+  ├─ 27 exact LE64 leaf revisions (zero if absent)
+  │    └─ 7 rows per leaf → content descriptors → chunks or raw runs
+  ├─ binding file descriptor revision (zero only in maintenance)
+  └─ internal ownership manifest revision → sector map + provenance revisions
 ```
 
-Each row starts from the same image, 12,000 round-robin changes, remount
-every 97 iterations, GC below 190 free pages. The largest file requires
-`4×8+1+121+28 = 182` free pages at admission; 180 failed this test.
-Counts include sector opening and GC. Erases are incremental, not lifetime.
+The 24-byte page header carries kind, format version, length, revision,
+ordinal and CRC. A leaf has 224 payload bytes and eight erased spare bytes.
+A commit uses all 232 bytes (`27×8 + 8 + 8`). Index leaves by position in
+the commit, not by their physical address; never independently choose the
+newest leaf. Manifest references can name multi-page objects with validated
+length, ordinals and CRC. Physically relocate any record without changing
+its revision. A single-page list of references bounds mount work and makes
+a multi-file edit atomic without a transaction replay log.
 
-| User drawers | Representation | Programs | Erases | Per-sector min–max | Extra live pages |
-|---:|---|---:|---:|---:|---:|
-| 21 | One publication per drawer | 13,713 | 792 | 0–7 | 21 |
-| 21 | Nine per publication | 13,713 | 792 | 0–7 | 3 |
-| 21 | Minimal 8-byte entries in one raw file | 27,559 | 1,715 | 0–13 | 2 |
-| 36 | Nine per publication | 13,713 | 792 | 0–7 | 4 |
-| 36 | 25-byte entries in one raw file | 69,113 | 4,485 | 11–35 | 5 |
-| 36 | Same file, PackBits | 55,251 | 3,561 | 0–27 | 4 |
-| 234 | Nine per publication | 13,713 | 792 | 0–7 | 26 |
-| 234 | 25-byte entries in one raw file | 118,455 | 7,774 | 33–58 | 30 |
-| 234 | Same file, PackBits | 78,913 | 5,138 | 33–38 | 19 |
+The candidate supports 189 total objects shared dynamically by files and
+drawers. The installed 81 plus a new binding file use 12 leaves plus one
+commit, **not 21 drawer pages**. No object slots reserved by origin. 107
+slots remain after import, subject to data space and resource gates. At
+the old theoretical maximum of 149 plus the binding file there are 39 spare.
+Return distinct object-limit, space,
+and contiguous-run errors rather than discarding objects. Never reuse
+an occupied position as a durable identity.
 
-**Interpretation:** packing saves live space versus one record per folder.
-It does not reduce programs per separately acknowledged edit versus another
-one-page scheme. The main write saving versus a hidden directory file is
-avoiding DATA plus ROOT replacement. The 36-entry proxy used 78% fewer
-erases than the compressed file. A hidden file is simpler to integrate
-and reuses today's GC, but takes a dynamic identity, needs hiding and
-collision rules, and rewrites changed 1,640-byte chunks. The compact
-8-byte alternative omits both birth IDs and is not semantically equivalent.
+### Publication, wear and failure
 
-The one-page rows use project ROOT clones pointing at already-live data,
-one destination per group. They model publication cost and liveness, not
-the proposed decoder or power-failure behavior. File rows rename sequential
-synthetic entries under Projects, not arbitrary real workloads. No writes
-reach hardware. These deterministic counts are not flash endurance ratings,
-timing benchmarks or proof of the new GC implementation. Include mixed
-autosave and single-hot-drawer traces in implementation tests.
+1. Storage serializes writers. Check the expected graph revision, affected
+   births and exact `(epoch, HEAD revision)` for every stream being read,
+   restored or replaced. Recheck at publication; an intervening autosave
+   invalidates a long-running edit even when the epoch did not change.
+   Validate names, acyclic single-parent graph,
+   ancestry and dependency closure, including all references to deleted
+   objects. Compute the maximum temporary live set before writing.
+2. Allocate unique revisions including births. Append and read back new
+   content, descriptors, bindings and changed leaves. Reject a stale edit
+   rather than overwriting a concurrent save.
+3. Append one COMMIT last on a different free page, verify, then switch the
+   RAM view. Before this point the old graph wins; after it the new graph
+   wins. No whiteouts to reconstruct a lower layer. Lost acknowledgements
+   are resolved by querying the committed generation. A no-op writes nothing.
+4. A single rename/move/mkdir costs one leaf plus a commit, independent of
+   subtree size. A batch costs one page per changed leaf plus one commit,
+   plus changed data/manifests. Deleting the last row can clear the leaf
+   pointer in the commit. Removing a distributed item also records an
+   explicit package deletion, **not** an on-path fallback.
+5. On mount, resolve interrupted reclaim, then select the highest valid
+   commit. Resolve its **exact** dependency closure; never combine two
+   generations. A CRC-valid commit with missing or malformed dependencies
+   enters kernel recovery, not a silent fallback. Ignore torn appends;
+   reject conflicting copies of the same kind/revision/ordinal. Preserve
+   a monotonic revision floor through GC and offline migration, including
+   orphaned records, stream heads and reclaim epochs. Advance a durable
+   epoch before erasing the last witness. Refuse wraparound.
+6. GC traces the committed graph, active/pending leases, open transactions
+   and required recovery records. Copy live records outside the victim;
+   re-resolve and compare the entire retained graph without the victim,
+   then commit reclaim intent before erasing. Interrupted erase is resumed
+   from that intent. Both COMMIT and leaf pages participate in rotation;
+   neither a root pointer nor a free-space bitmap is patched in place.
 
-## Proposed storage contract
+**Autosave exception, not a second namespace.** A descriptor can name
+a hot stream with a unique epoch and exact baseline revision. For work
+content only, append changed DATA and a verified HEAD last, keyed by
+`(birth, stream epoch)`. Mount folds in only the newest head for that
+exact live stream; a move preserves it. A snapshot/clone captures exact
+bytes, never a moving reference. Restore or replacement publishes a new
+epoch and baseline atomically with the catalogue. Never combine a head
+update with an independent namespace change in one logical operation.
+This keeps ordinary saves off the catalogue path. Retain the 121-page
+save bound only if a 15-fragment HEAD still fits one page; measure against
+the simpler all-commit path before freezing the exception.
 
-### Names, placement and lifetime
+**Evidence limits:** the prior one-page estimate of 792 erases does **not**
+apply to this design. A two-page GFP1 proxy (one short DATA, one ROOT)
+on the same backup and 12,000 edits gave 27,559 programs and 1,715 erases
+(0–13 per sector). It models append count, not the new graph's GC cost.
+The [previous experiment](DRAWERS-rejected-overlay.md) describes the harness.
+One page per drawer wastes space; one big directory file rewrites chunks;
+independent per-drawer heads require extra machinery for atomic cross-file
+edits. The bounded second page buys atomicity. Measure actual GFP2 wear.
 
-- Keep the case-sensitive 8.2 encoding, **global low-60-bit name key** and
-  existing flags. Parent is not part of lookup. Moving a file preserves
-  its key and all preset references. Drawer names are extensionless, 1–8
-  characters from the current alphabet. Reject rather than truncate or
-  normalize. Under this contract two `Bass` drawers in different paths
-  are still duplicates. Check file, drawer, reserved and retained file
-  tombstone identities; reject sibling case-only ambiguities on creation
-  for case-insensitive hosts. Preserve existing file names during import.
-- A name is a lookup key, not a durable handle. Root is `(0,0)`. Factory
-  drawers are `(1..21,0)` with permanent published IDs, independent of
-  future preset ordering. User IDs `22..255` are slots, qualified by
-  their nonzero 64-bit creation revision ("birth"). ID 255 is valid.
-  Use wide loop counters. Create takes a new birth from the journal
-  revision sequence; rename/move preserve it. Reuse an empty slot only
-  after validating there are no live children. Never reuse a birth.
-- Start with 36 user slots (22..57). Allocate lowest available, favor
-  already-opened groups. Persist the supported range as a format capability.
-  Reject an unsupported range on mount/migration, never hide excess slots.
-  The byte ID's 234-user capacity is not a promise of available SRAM.
-- Allow root, Projects and user drawers as creation parents. Protect the
-  system, samples and sound subtrees. Restrict movable file objects to
-  numbered projects initially; pin work, settings and factory to their
-  defaults. Project slot numbers and the playback UI remain independent
-  of browsing location. Reject nonempty deletion, self/descendant moves,
-  missing/stale parents and depth greater than eight below root, including
-  the moved subtree. Use bounded iterative ancestry checks.
+## Physical payloads are not the directory
 
-**Why not put the parent into the name word?** `48+5+8+3` does fit eight
-characters, 32 types, a drawer and three private bits, but changes existing
-keys, extension coverage and flags. Including the drawer in the key breaks
-references on moves; masking it out changes the 60-bit identity contract.
-There is already unused ROOT space. A type table can later specify mandatory
-properties and defaults; private state belongs to the individual file.
-Do not infer compression by size for existing journal fragments: `fs_encode`
-can emit PackBits of equal or greater length. Such a change needs its own
-version and raw fallback, independent of introducing drawers.
+Ordinary files use movable verified chunks. Small files can share packed
+payload pages via descriptors with explicit offsets and lengths. Large raw
+audio banks require aligned contiguous runs, not an array of journal page
+pointers. **Pinned means leased while in use, not immutable or installed
+at a permanent address.** A replacement gets new storage; no in-place
+rewrite, lookup, decompression or GC synchronization in the audio callback.
 
-### One publication per operation
+Candidate map 4 allocation, conditional on device qualification:
 
-Proposed new G1PG kind 5 (`FS_DIR_BUCKET`, distinct from `FS_DRAWERS`):
-keep the 24-byte little-endian page header, version 1, revision at 8,
-ordinal at 16 = bucket number, key at 18 = `FFFF`, CRC at 20 over the
-whole page with the CRC field zeroed as in `fs_crc`. Payload length 225.
-Nine slots from offset 24; seven trailing bytes `FF`. Each slot:
+- Retain `[0,0x4000)`, `[0xe0000,0xe5000)` and `[0xff000,0x100000)`
+  exclusions and the SDK trailer. Derive the journal floor from the checked
+  kernel length with an explicit minimum `0x50` sector clamp in **all**
+  readers. Do not rely on a GFX1 suffix. No map-5 assumption.
+- Qualify `[0x97000,0xe0000)` for mixed journal/raw use. The BSP loader's
+  record cleanup skips this range (`ldr_core.c:ldr_finish`); this alone
+  does **not** prove the resident SPL or XIP mapping is safe. Verify last
+  pages, cold boot, recovery, raw/XIP equality and cache behavior on actual
+  hardware before allowing full-sector raw data. Never assume a last-page
+  exception elsewhere or infer a stable pointer from `st_read`.
+- The rest of the journal is the bootstrap domain. Place COMMITs, ownership
+  manifests (including sector-map fragments) and bootstrap reclaim evidence
+  **only** there, rotating across eligible sectors. Scan it first. Raw
+  samples can contain convincing journal signatures: never scan a mixed
+  sector before the committed map authorizes it. Do not permanently reserve
+  the entire candidate raw window. Unclaimed sectors remain journal space.
+- Serialize bootstrap GC and map transitions. Before erasing a bootstrap
+  victim, copy and verify every live record outside it, including COMMIT,
+  ownership chain and reclaim witnesses. Reconstruct the identical graph
+  excluding that sector, then append a verified intent elsewhere in the
+  bootstrap domain binding victim epoch, winning commit and map revision.
+  No further commit or reclaim until the victim's replacement header is
+  durable. Boot scans only the bootstrap domain for intents first. A pending
+  intent excludes its victim; require the specified commit and map outside
+  it before resuming. A newer verified sector epoch closes the intent.
+  If a required witness is absent or ambiguous, enter recovery without
+  scanning the mixed domain. Never try an older map to recover space.
+- Evacuate live records using normal reclaim, verify, then commit a run
+  reservation with the old graph still current. Only then program the raw
+  run. Verify its length, guards, CRC, bounds and mapped bytes. The next
+  commit publishes the new graph/map together and retires the previous
+  run. Keep old pointers valid through leases. On release erase under
+  durable intent, verify and reinitialize before returning sectors to
+  journal use. Persist raw wear counts on ownership transitions. Unfinished
+  reservations and retired runs are quarantined and recoverable after reset.
+  Include bootstrap-only free space and evacuation cost in admission.
+- If direct mapping cannot be proven, do not ship this allocator. Test a
+  Companion-repacked, verified XIP payload region with **no** embedded
+  directory as a transition. Such a target would require offline bank
+  replacement and must not advertise live XIP writes.
 
-| Offset | Bytes | Meaning |
-|---:|---:|---|
-| 0 | 8 | Canonical extensionless name; high 16 bits zero |
-| 8 | 8 | Birth, nonzero and ≤ this page revision |
-| 16 | 1 | Parent ID |
-| 17 | 8 | Parent birth, zero only for root or factory |
+### Capacity, not just executable size
 
-All-`FF` slot means absent. Use byte readers, not unaligned struct loads.
-Bucket `(id-22)/9`, slot `(id-22)%9`; 26 groups cover 234 IDs exactly.
-Validate canonical padding, IDs, revisions and unique births. For each edit
-copy the latest logical group, change one slot, append to any eligible
-page, verify, then publish. Deleting the last entry still writes and retains
-an empty group; otherwise a previous version could resurrect. No fixed
-physical addresses. Coalesce only changes covered by the same transaction;
-never acknowledge volatile changes as durable.
+From the installed `G1D4` backup: 442,744-byte image minus 166,240-byte
+GFX1 = 276,504-byte executable proxy. A kernel of this size would round
+to `0x48` before the `0x50` minimum. At `0x50`, 170 sectors are available
+before payload allocation. The raw banks (83,276 and 25,696 bytes) consume
+21 + 7 sectors separately, leaving 142 journal sectors or 1,988 record
+pages. Replacement of the larger one temporarily needs another **21
+contiguous sectors**. No guarantee that fragmentation permits it.
 
-For GFP1 ROOTs keep name at 40 and descriptors at 88. Use bytes 48..57:
-`FF` throughout = inherited default; otherwise `01`, parent byte, LE64
-parent birth. Reject other encodings. Validate even on 15-fragment ROOTs.
-An explicit placement change republishes only the ROOT, reusing DATA.
-Honor the **destination** on ordinary save, clone, slot overwrite, load
-into work and metadata-only update. Recreated files start at their default.
-DELETE has no active parent. Change both `fs_begin_name`/`fs_step` and
-`fs_write_name`, `fs_work_fits`, `fs_publish_name` and equality fast paths.
-Do not allow `mkdir+move` or recursive delete to masquerade as an atomic
-single operation. A crash between separate operations may leave a valid
-empty drawer.
+The other 57 files total 55,778 logical bytes. With raw 1,640-byte chunks,
+232-byte payloads and one descriptor per file, the measured sizes cost
+351 pages. Add 14 current work pages and 13 catalogue pages: at most
+**1,610 free pages before** manifests, bank descriptors, stream state,
+leases, fragmentation and reserves, versus 1,904 now. This simple layout
+does **not** meet storage parity.
 
-### Mount, admission and collection
+**Packed alternative to prototype first.** Pack the two guarded banks
+back-to-back in 27 sectors and the other 55,488 stored bytes in 14 sectors
+with four-byte alignment. Keep each file individually described and
+replaceable. A small edit appends a new journal payload and changes its
+descriptor; no write to a shared sector. Repack remaining live spans when
+worthwhile, not on every edit. Reclaim a sector only when no live span
+or lease overlaps it. A packed run is a storage optimization, never a
+second namespace or a factory-only pool. New files use the same allocator.
 
-1. Validate GFX1 and the canonical DRW1 base, including parent selectors.
-   Today the C reader checks structural validity while Companion compares
-   exact bytes. Derive a common fixture and equivalent validation. Keep
-   factory names and ID assignments stable or require explicit migration.
-2. Resolve interrupted reclaim before indexing. Scan file publications and
-   buckets independently, retaining the newest per key/group and folding
-   revisions into `fs.high`. Ignore torn CRC-invalid appends under current
-   NOR assumptions. Copies of the same logical record, revision and ordinal
-   must be byte-identical. DATA ordinals in one fragment share a revision
-   but contain different bytes. Do not
-   retain transient `fs_view` pointers. Validate the complete graph after
-   both scans so sector order cannot affect collision or parent checks.
-   An invalid committed graph blocks writes and exposes a recovery error;
-   never silently reset it. A CRC alone cannot distinguish later media
-   decay from a torn write; retain external backups.
-3. Extend `fs_mark`, `fs_index`, `fs_gc` and compaction to include latest
-   group pages, even empty ones. When excluding a victim, compare all live
-   roots **and** groups before committing RECLAIM. Preserve IDs and births
-   on copies and keep the high-water mark across migrations. Do not use
-   a mutable counter outside the journal. Refuse exhausted revisions.
-4. Require `free >= 1 + 28 + 121` before a one-page user mutation and
-   `live + newLive + 121 <= 10 × capacity` (1,370 here). `newLive` is one
-   for a new group and zero for replacement. Count retained empty groups.
-   Preserve existing stricter gates where applicable. Do not borrow the
-   deletion exemption: an empty group still occupies a live page. Run GC
-   only through existing quiet-erase permission; report busy or full rather
-   than postponing releases, audio or autosave.
+| First sector | Max aligned kernel bytes | Journal sectors after 41 packed sectors | Extra pages vs today's 137 sectors |
+|---|---:|---:|---:|
+| `0x50` | 309,904 | 129 | −112 |
+| `0x48` | 277,136 | 137 | 0 |
+| `0x46` | 268,944 | 139 | 28 |
+| `0x45` | 264,848 | 140 | 42 |
 
-## From file manager to NOR
+These are **targets**, not measurements of a linked kernel. Even `0x48`
+does not pay for metadata. `0x45` allows 42 extra pages, 13 of which
+go to leaves and COMMIT. Try packed descriptor pages (e.g. nine 24-byte
+descriptors per page, each identified by a logical revision plus ordinal),
+then budget the remainder for bindings, provenance, ownership, stream
+state and recovery. No double-counting of kernel space saved by moving
+code into extra payloads. Going below `0x50` needs a separately qualified
+floor in firmware, loader, C/Python/Rust readers and migration tools;
+it is not supported today. If this fails, revisit packing or kernel size
+before committing the format. Report effective writable capacity and
+replacement scratch, not just floor sector. Do not silently accept a
+further reduction. Recalculate both the old
+`10×sectors` live cap and `28+121` reserves for each transaction and
+ownership transition, including power-cut and bootstrap space.
 
-In an offline `libmtp` 1.1.22 probe using the `tests/mtp_client.c` fake
-USB interface and a stub writable responder, `LIBMTP_Create_Folder` for
-`Bass` sent a 20-byte `SendObjectInfo` command (storage `0x10001`, parent
-zero), then a 78-byte data container split **64 + 14**. The filename was
-entirely in the second packet. After a successful three-parameter reply it
-immediately requested `GetObjectInfo` for the returned handle, without
-`SendObject`. This characterizes one client, not the current firmware:
-the new association must be queryable before replying.
+189 unpacked rows alone cost 6,048 B. Prototype a compact RAM index
+(birth, leaf/slot, parent index, kind), bounded shared leaf cache and
+on-demand name reads by Storage. Do not allocate a second full tree for
+MTP. Publish coherent deltas on Control only after durable commit.
 
-1. `app/mtp_protocol.h`: advertise only implemented operations, writable
-   storage with meaningful capacity and free-object counts, and protection
-   per object. Handle `SendObjectInfo` (`100C` hex) for Association `3001`,
-   GenericFolder `1`. Receive a bounded ObjectInfo data phase across USB
-   packets, check declared length, transaction, storage, parent, UTF-16,
-   zero payload and trailing fields. Test root conventions and reject
-   contradictory parameters. Drain rejected phases or explicitly reset
-   the transaction. No generic upload. Handle clients that send a matching
-   empty `SendObject` follow-up without creating a second drawer.
-2. Post one bounded Storage request containing the intended object,
-   expected birth/revision and parent identity, not pointers into RX buffers.
-   Serialize with GC, saves, backup, OTA and MTP reads. Recheck permissions,
-   conflicts, ancestry, emptiness and capacity under the single writer.
-   The validated page is the commit point. Before programming, cancellation
-   can discard the request; after programming starts resolve it by readback
-   or remount. USB reset invalidates the response, not a durable commit.
-   Never release a posted mailbox before worker completion.
-3. Publish one coherent RAM view after verification. Control never reads
-   flash for parent resolution. Never index the immutable DRW1 arrays with
-   a user ID. Return storage, parent and new handle in the successful
-   three-parameter reply. After a lost reply, enumeration reveals the
-   committed folder; retry cannot allocate a duplicate.
-4. `DeleteObject` only for an explicitly selected empty user drawer.
-   Reject wildcard, protected, nonempty and stale handles. `MoveObject`
-   for allowed files and user drawers; rename drawers via a validated
-   filename property. No file overwrite or generic property writes.
-   Test client-specific temporary naming: a client that first creates
-   `New Folder` cannot use the strict alphabet directly. Do not silently
-   change the name. Verify `gio mkdir …/Bass` and GUI creation separately.
-5. Keep session handles stable across unrelated group updates. On slot
-   reuse allocate a fresh handle and a distinct persistent UID based on
-   birth, not bucket revision. Notify additions parent-first and removals
-   child-first, preserve pending events under backpressure, signal moves
-   and renames with object-info changes. Revalidate session/epoch and
-   pending reads. Only packet transport belongs in the interrupt.
+## Making firmware edits real
 
-**Resource gate:** 149 objects today → 185 with 36 users; all-handles
-buffer 612 → 756 B. Current journal staging uses 64×20 = 1,280 of 1,640
-bytes; another 36×20 does not fit. Use separate compact directory state,
-publish changed records at a non-yielding boundary and reuse bounded
-metadata scratch only after its previous phase retires. One packed user
-image costs 900 B, four page indices 8 B, 64 journal parents 64 B;
-additional handles, notifications, validation scratch, stacks and RX still
-need measurement. Do not extrapolate 234 users from the ID width. Prototype
-the complete linked path early; if it misses the sector gate, recover code
-space or use a smaller creation limit. Do not silently shrink the journal.
+- Mount the journal **before** resolving application roles. The kernel
+  provides recovery USB, mounting, VM, validated module loading, device
+  services and real-time engine primitives. A binding manifest maps panel
+  roles, programs, bank roles, project roles and preset order to births,
+  not paths, stems or catalogue slots. Materialize this as a real editable
+  manifest file, referenced by the commit; require its descriptor and
+  commit reference to agree. A zero binding reference is allowed only in
+  maintenance mode, including an intentionally empty tree. Keep package
+  provenance and deletion records reachable from the internal ownership
+  manifest even then. Binding edits need not rewrite that manifest; package
+  edits replace its provenance reference while preserving the map, and
+  allocation changes replace its map reference while preserving provenance.
+  No synthetic MTP exports. Unbound defaults
+  for new projects are configurable, including the root.
+- Convert existing `.pr` references atomically on import. Preserve musical
+  preset identities, algorithm meanings, knobs and ordering separately
+  from filenames. Replace generated `G1_PRESETS`, hardcoded Moon presence,
+  program-name tables and compiled exact-program CRC allowlists with
+  typed references, versioned ABIs and validation. CRC checks integrity,
+  not executable safety.
+- Bind source to generated artifacts by source revision and builder ABI.
+  A changed `.js`, `.fs` or `.c` alone is not rebuilt code. Companion
+  compiles and verifies a coherent package; check bytecode control flow,
+  stack and arena bounds, native word imports and module target/window.
+  Unverified bytes remain editable data. Native activation requires the
+  verified module installation path, not a flag or an MTP rename.
+- Stage a complete generation while the current one plays. Validate and
+  initialize before switch. Apply drawing changes at a safe frame boundary,
+  and defer bank/code switches until voices, DMA and other consumers have
+  released leases, or restart safely. Expose pending activation explicitly.
+  Missing required roles enter recoverable maintenance or reject activation;
+  never rebuild a factory directory behind the user's back.
+- The current native UI and application policy still linked in C are not
+  made editable by a new filesystem. Inventory and extract those parts into
+  Forth programs or bounded modules separately. Check audible and visible
+  behavior after editing, not just a successful file copy.
 
-## Compatibility, sequencing and release tests
+## File manager, migration and updates
 
-| Order | Owner / paths | Required output and gate |
-|---|---|---|
-| 1 | Format and budget: `app/fs_extent.h`, `tools/gfx1.py`, `tools/build_freertos.py` | Freeze IDs, new versioned on-device capability and matching update magic distinct from `G1D4`. Prototype linked flash/RAM cost before enabling writes. |
-| 2 | Storage: `app/g1fs.h`, `tests/g1fs.c` | Implement page codec, graph validation, ROOT placement and GC. No exposed mutator until fault tests pass. |
-| 3 | Readers: `tools/check_library.c`, `tools/sounds.py`, Companion `src/gfp1.rs`, `fm1/updates.py` | Shared golden images, logical manifest, compaction, downgrade guards and packaged helper rebuild. |
-| 4 | Runtime: `app/rtos/storage.h`, `app/work.h` | Bounded mailbox, arbitration, cancellation and coherent catalogue publication. |
-| 5 | USB: `app/mtp*.h`, `tests/mtp*` | Folder mutations, stable handles, filtering, events and protection. Exercise real client transactions against simulated endpoints. |
-| 6 | Integration and independent review | Check linked size, stack, power cuts, live data preservation and musical timing. Only then take fresh backup, replay migration, install and verify. |
+All clients use the same Storage transaction API. MTP lists actual rows
+with session handles tied to birth, correct parent associations, and
+stable UIDs through rename/move. Support association creation, rename,
+move and empty delete on **any** drawer; support staged file replacement.
+Validate fragmented requests and names, refuse wildcard destructive
+operations, recheck expected revision at commit, preserve pending events
+and handle cancellation before/after durable publication. MTP temporary
+filenames may exceed 8.2; report incompatibility, never silently shorten.
+Verify both `gio` and graphical clients. A host's delete/create sequence
+is not an atomic replace: use explicit versioned Companion transactions
+for dependency bundles. Reads pin the exact version or signal a retry.
 
-The installed capability must be discoverable without the update envelope,
-even with zero user drawers. Preserve assets and default parents on supported
-legacy, `G1X4` and `G1D4` upgrades. Reject an incompatible downgrade or
-unsupported graph before preparing a job. Compare canonical sorted records
-`(drawer ID, birth, name, parent, parent birth)` and `(masked file name,
-flags, placement, length, logical CRC, bytes)` plus retained group state
-and revision floor before/after compaction and during readback. The current
-`sounds.projects` comparison alone cannot establish this. Preserve the boot,
-recovery and factory regions and the existing verified migration receipt.
+Companion imports legacy layouts once. Translate existing names, actual
+parents, flags, preset references, numbered slots and settings. Assign
+unique births even to all original drawers. Verify the full graph, role
+bindings, provenance, revision floor, work state and every logical payload
+with independent C/Python/Rust readers. Rebuild packaged helpers. Recognize
+the new format from installed flash, not just the update envelope. Refuse
+an older destination that would lose metadata. Preserve source-sector
+checks, retry receipt and application-directory-last migration.
 
-Release evidence still required:
+**Changing the scan floor is an offline migration, never a kernel overwrite.**
+Resolve pending GC first. Freeze an independently verified full backup and
+source geometry. Construct a complete destination image offline, relocating
+all affected extents, bootstrap records and journal pages into their new
+legal domains. Mount the destination using *only* its new floor and compare
+the graph and bytes before creating a recovery job. Preserve the old image
+and exact job off-device. Once any overlapping write begins, the old graph
+cannot be assumed bootable: a durable receipt and retained staging loader
+must force resumption of that job. Verify destination sectors, publish the
+application directory last, then retire the receipt. Test cuts before and
+after each step for both growing and shrinking kernels, especially when
+the old COMMIT lies in the growth range. Block rollout until actual SPL
+re-entry and independent restore have been demonstrated.
 
-- **Existing recovery gap:** the `tests/g1fs.c` NOR model with a blank
-  volume, cut on the first sector-header program and prefixes 0..28,
-  returned `FS_IO` and blocked writes on remount for prefixes 1, 2 and 3.
-  `fs_mount` requires all four magic bytes before quarantining an incomplete
-  first-use header. The existing 64-byte sampling skips these cases. Resolve
-  this before claiming automatic recovery at every byte: quarantine only
-  proven interrupted allocations, never erase ambiguous foreign data. Test
-  multiple interrupted allocations across successive boots as well.
-- Test 0/1/9/10/36 users, full, fragmented and reused slots, ID 255 in
-  format fixtures, depth, cycles, duplicate births, tombstones, maximum
-  ROOT, metadata-only moves, repeated deletion/recreation, autosave and
-  GC. Force power loss at every program/erase and partial prefix; require
-  exactly the previous or new tree, never orphaned or resurrected children.
-  Repeat the wear trace with actual bucket records, mixed saves and a
-  single hot drawer; report total and worst-sector wear, not just averages.
-- Run `G1_FORTH=1 sh tests/run_rtos.sh`, `sh tests/run_mtp.sh`,
-  `python3 tests/mtp_extents.py "$out"` and `python3 tests/mtp_music.py`
-  with their matching builds, plus Companion `cargo test --lib` and
-  `python3 -m unittest tests.test_updates`. Extend tests for malformed and
-  fragmented requests, reset, cancellation during commit, backpressure,
-  permissions, overflow, reconnect, downgrade, replay and readback.
-- Rebuild per [GFX1](GFX1.md), retain first sector `0x71` or earlier,
-  measure peak SRAM delta (target ≤8 KiB), task stack margins and longest
-  worker turn. Compare warmed alternating runs on identical data, eight
-  voices, ≤8 ms ordinary input, zero starvation/overflow/loss, ≤5% median
-  frame-time regression per preset. Verify ten-channel audio and MIDI
-  during creation, browsing and autosave on hardware.
-- With a new backup and verified recovery job, exercise `gio mkdir`, nested
-  listing, project move, empty removal, remount and cold reboot. Check GUI
-  creation, full readback and all original file bytes. On failure stop the
-  rollout; recover from the compatible snapshot/job, never flatten a live
-  tree or reflash simply to retry a busy readback.
+For a kernel-only update keep the graph intact; relocate payloads and
+rebuild incompatible programs only with verified equivalence or explicit
+resolution. For an optional package update merge **previous distribution,
+installed graph, incoming distribution** by package ID and stable item ID
+mapped to local births. Persist baseline fingerprints and intentional
+deletions outside visible paths in the provenance manifest. Merge name,
+parent, content and bindings independently. Preserve local changes and
+deletions; flag conflicting edits, missing custom source, deleted parents,
+collisions and ABI incompatibilities before writing. Never identify an
+item by current path or grant privileges based on its origin.
+
+## Design check and next gates
+
+An in-memory exercise decoded the installed 21 parent entries, 59 extent
+parents and work default from `backups/drawers-20261222-174142/after.zip`.
+All 81 paths matched the physical MTP copy. With unique births, renaming
+`Sounds` to `Voices`, creating `Live`, moving `MOON` there, renaming and
+changing the content reference for `moon.bc`, moving the three panel
+programs out of `System` and deleting `System` resolved the same bindings
+to `Live/MOON/luna.bc` and `Live/policy.bc`. This tests **graph semantics
+only**, not storage durability, executable behavior or device installation.
+
+Before implementation approval:
+
+1. Prototype the linked budget, role loader, SRAM index, packed payload
+   costs and XIP safety. Resolve storage parity and demonstrate contiguous
+   replacement scratch. Freeze versioned formats and cross-reader fixtures.
+2. Model mount, commit, hot stream, GC and raw transitions. Test every
+   program/erase cut including prefixes 1–3 of the first header (a known
+   GFP1 gap), repeated resets, stale references and byte-identical copies.
+   Prove old-or-new graph, no resurrection and no raw-as-journal scan.
+3. Exercise migration and upgrades with completely renamed factory paths,
+   removed default presets, changed source, conflicting dependencies and
+   a new tree with **none of the original drawer names**. Verify an empty
+   tree remains empty in recovery. Reject stale, partial or lossy jobs.
+4. Only after independent review: validate MTP edits, package activation,
+   cold boot, full readback, concurrent eight voices, MIDI and ten-channel
+   audio. Require ≤8 ms ordinary input, zero starvation/overflow/loss,
+   ≤5% median frame-time regression per preset and target ≤8 KiB net added
+   peak SRAM. No device change is part of this design revision.

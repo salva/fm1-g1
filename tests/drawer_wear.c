@@ -1,6 +1,6 @@
 /* Offline cost experiment, NOT a directory implementation. Feed a copy of
  * the map-4 flash on stdin. All NOR operations target the RAM array below.
- * See docs/DRAWERS.md for the workload, proxies and limitations. */
+ * See docs/DRAWERS-rejected-overlay.md for the workload, proxies and limitations. */
 #include <assert.h>
 #include <stdint.h>
 #include <stdio.h>
