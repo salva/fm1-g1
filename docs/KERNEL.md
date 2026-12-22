@@ -42,6 +42,28 @@ fixture is a factory reset image.
   bytes out of the executable does not by itself reclaim flash. Check
   physical sectors, stack high water and real audio/render traces.
 
+## Experimental G1K4 contract
+
+`G1_KERNEL=1` requires `G1_INIT=1`. Keep the map-4 identity and loader.
+The SDK `app.bin` consists of the executable and the exact final eight
+bytes `G1KERN01` at `_g1_system`. For application length `n`, require
+`ceil((0x4120+n+1102)/4096) < 0x50` so legacy dynamic readers fail closed.
+At `align32(0x4120+n+1102)` place the independent `extents.g1fs` using
+the standard SDK mapped representation at its actual flash address. Keep
+the SDK trailer intact. Require a complete validated aligned GFX1 with
+DRW1 ending at or below `0x93000`. Journal start is the rounded-up end of
+that volume, in sectors `0x50..0x93`, not the SDK end. The plaintext and
+write windows start only at the journal. Bounds precede dereferences.
+
+The G1K4 template carries the seed inside the existing SDK-sized flash
+payload, with renewed UFW checks and named-template digest; jobs still
+carry the complete 1 MiB. For this first experiment allow only G1I4 or
+G1K4 sources into G1K4. Preserve the decoded installed volume exactly,
+including programs and native module, or reject incompatibility. Re-encode
+at the destination address. Reject downgrade, implicit seed restoration
+and replacement options that bypass the checks. Existing G1I4 paths
+remain independent. Keep the candidate offline.
+
 ## Gates
 
 Keep the reference build selectable. Run Companion snapshot planning,
