@@ -27,6 +27,13 @@ done
 variant=freertos
 if [ "${G1_FORTH:-0}" = 1 ]; then
     variant=freertos-forth
+    # panel_forth includes ui.c privately to compare the same UI snapshot.
+    set -- tests/panel_forth.c
+    for unit in core/*.c; do
+        if [ "$unit" != core/ui.c ]; then set -- "$@" "$unit"; fi
+    done
+    "${CC:-cc}" -std=c99 -O2 -ffp-contract=off "$art" -DG1_SLICES=1 "$@" -lm -o build/rtos-panel
+    build/rtos-panel
     ./build.sh --freertos --forth --host
 else
     ./build.sh --freertos --host

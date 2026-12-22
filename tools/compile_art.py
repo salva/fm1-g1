@@ -11,6 +11,7 @@ import json
 import re
 import struct
 import subprocess
+import textwrap
 from pathlib import Path
 from artpaths import bard_paths
 
@@ -103,8 +104,13 @@ class Draw:
             if node['kind'] == 'FunctionDecl':
                 functions[node['name']] = node
         self.params = {}
+        self.names = {}
+        self.entries = {}
+        self.statements = {}
         for name in WORDS.get(module, ()):
             fn = functions[name]
+            self.entries[len(self.words)] = fn
+            self.names.update({p['id']: p.get('name', 'arg') for p in children(fn) if p['kind'] == 'ParmVarDecl'})
             self.params[name] = [self.slot(p['id']) for p in children(fn) if p['kind'] == 'ParmVarDecl']
             self.emit(':', name)
             self.exit = self.label()
@@ -112,6 +118,7 @@ class Draw:
             self.emit(self.exit + ':', ';')
             self.array_base = self.scratch
         self.exit = None
+        self.entries[len(self.words)] = functions[module + '_draw']
         self.statement(next(x for x in children(functions[module + '_draw']) if x['kind'] == 'CompoundStmt'))
         if not self.words or max(len(self.locals), self.scratch, len(self.globals)) > 256:
             raise ValueError(f'{module}: missing code or workspace overflow')
@@ -119,6 +126,7 @@ class Draw:
         local_ops = ('l@', 'l!', 'l&')
         freq = Counter(w[2:] for w in self.words if w.startswith(local_ops))
         order = {s: str(i) for i, (s, _) in enumerate(freq.most_common())}
+        self.slots = {int(order[str(v)]): self.names.get(k, 'switch') for k, v in self.locals.items() if str(v) in order}
         self.words = [w[:2] + order[w[2:]] if w.startswith(local_ops) else w for w in self.words]
 
     def emit(self, *words):
@@ -293,6 +301,7 @@ class Draw:
 
     def declare(self, n):
         key, t, init = n['id'], typ(n), children(n)
+        self.names[key] = n['name']
         if n.get('storageClass') == 'static':
             if '[' not in t or 'const' not in n['type']['qualType']:
                 raise ValueError('unexpected static local')
@@ -349,6 +358,11 @@ class Draw:
 
     def statement(self, n):
         k, args, op = n['kind'], children(n), n.get('opcode')
+        # Anchor source comments to emitted tokens, not final byte offsets:
+        # branch relaxation and instruction fusion change those offsets.
+        begin = n.get('range', {}).get('begin', {})
+        if 'offset' in begin and k not in ('CompoundStmt', 'DeclStmt'):
+            self.statements.setdefault(len(self.words), begin['offset'])
         if k in ('CompoundStmt', 'DeclStmt') or op == ',':
             base = self.array_base
             for arg in args:
@@ -421,6 +435,38 @@ def dispatch(name, calls, shared):
     return lines + ['    }', '}']
 
 
+def listing(d):
+    """Keep the optimized tokens intact; add a source map for human readers."""
+    yield f'\\ {d.module.upper()} — generated from core/inst_{d.module}.c. Edit that source, not this listing.'
+    yield '\\ l@ / l! read and write a numbered local. g addresses a global. a addresses scratch.'
+    for entries in ([f'g{i}={name}' for name, i in d.globals.items()],
+                    [f'l{i}={name}' for i, name in sorted(d.slots.items())]):
+        for line in textwrap.wrap(' '.join(entries), 94, break_long_words=False):
+            yield '\\ ' + line
+    starts = list(d.entries) + [len(d.words)]
+    for start, end in zip(starts, starts[1:]):
+        fn = d.entries[start]
+        args = [p.get('name', 'arg') for p in children(fn) if p['kind'] == 'ParmVarDecl']
+        yield ''
+        yield f"\\ {fn['name']}({', '.join(args)}) — source line {fn['loc']['line']}; arguments already in locals or Vis."
+        first = fn['loc']['offset']
+        last = fn['range']['end']['offset']
+        notes = {}
+        for match in re.finditer(rb'/\*(.*?)\*/', d.source[first:last], re.S):
+            position = first + match.start()
+            pc = next((i for i, offset in d.statements.items()
+                       if start <= i < end and offset >= position), end)
+            note = re.sub(r'\n\s*\* ?', ' ', match[1].decode())
+            notes.setdefault(pc, []).append(' '.join(note.split()))
+        cursor = start
+        for pc in sorted(set(notes) | {end}):
+            yield from textwrap.wrap(' '.join(d.words[cursor:pc]), 96, break_long_words=False, break_on_hyphens=False)
+            for note in notes.get(pc, []):
+                for line in textwrap.wrap(note, 92):
+                    yield '\\ ' + line
+            cursor = pc
+
+
 def generate(draws):
     from artforth import assemble
     shared = {}
@@ -438,7 +484,10 @@ def generate(draws):
         code, depth, ret = assemble(d.words, natives)
         peaks = list(map(max, peaks, [len(d.locals), d.scratch, depth, ret]))
         print(f'{d.module}: {len(code)} B, stack {depth}/{ret}, locals {len(d.locals)}, scratch {d.scratch}')
-        lines = [banner, '#include "../artforth.h"', 'void art_builtin(unsigned, ArtCell *);',
+        lines = [banner, f'/* core/inst_{d.module}.c: {d.module}_draw(Vis); {len(code)} flash bytes, peak {depth} cells / {ret} returns.',
+                 ' * Forth helpers: ' + (', '.join(d.params) or 'none') + '.',
+                 ' * Native calls below consume arguments in stack order. See --listing for named slots. */',
+                 '#include "../artforth.h"', 'void art_builtin(unsigned, ArtCell *);',
                  *dispatch('art_native', local, False), f'static void {d.module}_draw(const Vis *vis)', '{']
         lines += ['    ' + line for line in d.tables]
         lines.append('    static void *const globals[] = {')
@@ -448,6 +497,10 @@ def generate(draws):
             lines.append('        ' + ','.join(map(str, code[start:start+16])) + ',')
         lines += ['    };', '    art_run(code, vis, globals, art_native);', '}']
         yield d.module + '.inc', lines
+    import panel_forth
+    for name, lines, limits in panel_forth.generate(ROOT / 'core/forth', shared, dispatch):
+        peaks = list(map(max, peaks, limits))
+        yield name, lines
     yield 'limits.inc', [banner] + [f'#define ART_{k} {v}' for k, v in
                                     zip(('LOCALS', 'SCRATCH', 'DATA', 'RETURN'), peaks)]
 
@@ -474,7 +527,7 @@ def main():
     if args.listing:
         args.listing.mkdir(parents=True, exist_ok=True)
         for d in draws:
-            (args.listing / (d.module + '.fs')).write_text(' '.join(d.words) + '\n')
+            (args.listing / (d.module + '.fs')).write_text('\n'.join(listing(d)) + '\n')
     for name, lines in generate(draws):
         output(name, lines)
 

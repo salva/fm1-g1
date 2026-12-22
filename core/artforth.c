@@ -47,10 +47,10 @@ static unsigned half(const uint8_t *p) {
     return p[0] | ((unsigned)p[1] << 8);
 }
 
-void art_run(const uint8_t *code, const Vis *vis, void *const *globals, ArtNative native) {
+static void execute(const uint8_t *code, const Vis *vis, void *const *globals, ArtNative native,
+                    ArtCell *local, ArtCell *s, const uint8_t **r) {
     const uint8_t *pc = code;
-    const uint8_t **r = vm.ret;
-    ArtCell *s = vm.data, tmp;
+    ArtCell tmp;
 #if defined(G1_SLICES) && !defined(ART_STANDALONE)
     unsigned loops = 0;
 #endif
@@ -62,7 +62,7 @@ void art_run(const uint8_t *code, const Vis *vis, void *const *globals, ArtNativ
             } else {
                 int delta = (int8_t)*pc++;
 #if defined(G1_SLICES) && !defined(ART_STANDALONE)
-                if (delta < 0 && !(++loops & 31)) G_POLL();
+                if (delta < 0 && local == vm.local && !(++loops & 31)) G_POLL();
 #endif
                 if (op == BR8 || !(--s)->u) pc += delta;
             }
@@ -77,9 +77,9 @@ void art_run(const uint8_t *code, const Vis *vis, void *const *globals, ArtNativ
         } else if (op >= GLOBAL_GET) {
             (s++)->p = globals[op - GLOBAL_GET];
         } else if (op >= LOCAL_SET) {
-            vm.local[op - LOCAL_SET] = *--s;
+            local[op - LOCAL_SET] = *--s;
         } else if (op >= LOCAL_GET) {
-            *s++ = vm.local[op - LOCAL_GET];
+            *s++ = local[op - LOCAL_GET];
         } else switch (op) {
         case STOP: return;
         case WIDE_NATIVE: op = *pc++; goto invoke;
@@ -87,7 +87,7 @@ void art_run(const uint8_t *code, const Vis *vis, void *const *globals, ArtNativ
         case CALL: *r++ = pc + 2; pc = code + half(pc); break;
         case BR:
 #if defined(G1_SLICES) && !defined(ART_STANDALONE)
-            if (code + half(pc) < pc && !(++loops & 31)) G_POLL();
+            if (code + half(pc) < pc && local == vm.local && !(++loops & 31)) G_POLL();
 #endif
             pc = code + half(pc); break;
         case BZ: pc = (--s)->u ? pc + 2 : code + half(pc); break;
@@ -95,13 +95,13 @@ void art_run(const uint8_t *code, const Vis *vis, void *const *globals, ArtNativ
         case SHORT: (s++)->u = half(pc); pc += 2; break;
         case HIGH: (s++)->u = half(pc) << 16; pc += 2; break;
         case LONG: (s++)->u = half(pc) | (half(pc + 2) << 16); pc += 4; break;
-        case GET: *s++ = vm.local[*pc++]; break;
-        case SET: vm.local[*pc++] = *--s; break;
+        case GET: *s++ = local[*pc++]; break;
+        case SET: local[*pc++] = *--s; break;
         case GLOBAL: (s++)->p = globals[*pc++]; break;
         case SCRATCH: (s++)->p = vm.scratch + *pc++; break;
         case VIS: (s++)->p = (void *)vis; break;
         case NIL: (s++)->p = NULL; break;
-        case ADDRESS: (s++)->p = &vm.local[*pc++]; break;
+        case ADDRESS: (s++)->p = &local[*pc++]; break;
         case LOADH: s[-1].i = *(const int16_t *)s[-1].p; break;
         case STOREH: s -= 2; *(int16_t *)s->p = (int16_t)s[1].i; break;
         case OFFSET: s[-1].p = (unsigned char *)s[-1].p + half(pc); pc += 2; break;
@@ -183,5 +183,14 @@ void art_run(const uint8_t *code, const Vis *vis, void *const *globals, ArtNativ
 #undef BIN
         }
     }
+}
+
+void art_run(const uint8_t *code, const Vis *vis, void *const *globals, ArtNative native) {
+    execute(code, vis, globals, native, vm.local, vm.data, vm.ret);
+}
+
+void panel_run(const uint8_t *code, void *const *globals, ArtNative native,
+               ArtCell *local, ArtCell *data, const uint8_t **ret) {
+    execute(code, NULL, globals, native, local, data, ret);
 }
 #endif

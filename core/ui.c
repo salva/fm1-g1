@@ -1344,7 +1344,7 @@ static void rsquare(f32 x, f32 y, f32 sz, f32 a)
 }
 
 /* Fixed system colours: blinking white when armed, red on a take, green on playback. */
-static void loop_light(uint8_t index)
+static APART void loop_light(uint8_t index)
 {
     int x, y;
     for (y = -4; y <= 4; y++)
@@ -1356,6 +1356,9 @@ static void loop_light(uint8_t index)
 /* The sequencer's mark, along the very bottom. Loop: a line that fills as the loop goes round.
  * Step: one notch a step, split into bars, a little taller on the beats; a step that holds notes
  * stands up, the one sounding is brightest, and the write cursor blinks under a dot. */
+#if G1_FORTH && !defined(G1_NATIVE_PANEL)
+#include "forth/transport.inc"
+#else
 static void draw_seq_mark(void)
 {
     int s = seq.loop_state, i, n, pb, show;
@@ -1412,6 +1415,8 @@ static void draw_seq_mark(void)
         g_rect(x, 239.0f - h, w, h, a);
     }
 }
+
+#endif
 
 static void draw_page(void)
 {
@@ -1910,13 +1915,16 @@ uint32_t h1_key_leds(void)
     return eng_sounding_lo();
 }
 
+static const int8_t page_button[PG_BUTTONS] = {H1_BTN_HOME, H1_BTN_FX, H1_BTN_SEL, H1_BTN_ENV, H1_BTN_LFO, H1_BTN_GLO, H1_BTN_ARP, H1_BTN_SEQ};
+#if G1_FORTH && !defined(G1_NATIVE_PANEL)
+#include "forth/buttons.inc"
+#else
 uint32_t h1_button_leds(void)
 {
-    static const int8_t PAGE_BTN[PG_BUTTONS] = {H1_BTN_HOME, H1_BTN_FX, H1_BTN_SEL, H1_BTN_ENV, H1_BTN_LFO, H1_BTN_GLO, H1_BTN_ARP, H1_BTN_SEQ};
     uint32_t m = 0;
     int s = seq.mode == SEQ_LOOP ? seq.loop_state : LOOP_EMPTY, blink = fractf(tsec * 2.5f) < 0.5f;
     if (page != PG_HOME && page < PG_BUTTONS)
-        m |= 1u << PAGE_BTN[page];
+        m |= 1u << page_button[page];
     if (st.ip[st.inst].arp[0] && (page == PG_ARP || vis.beat < 0.25f))
         m |= 1u << H1_BTN_ARP;
     if (st.hud) m |= 1u << H1_BTN_EDIT;
@@ -1931,6 +1939,7 @@ uint32_t h1_button_leds(void)
     if (st.octave > 0) m |= 1u << H1_BTN_OCTUP;
     return m;
 }
+#endif
 
 /* ---- saved state ------------------------------------------------------------------------ */
 int h1_state_dirty(void) { return dirty && now - dirty_ms > 1500u; }

@@ -1,8 +1,9 @@
 """Assemble trusted, whitespace-tokenized animation programs for core/artforth.c.
 
 Definitions precede main; forward calls are OK, recursion isn't. Labels are
-body-local. Each reachable exit preserves entry depth: e.g. `: sq dup * ;`
-requires one input and replaces it. Main enters empty. Slots and scratch are
+body-local. Unless given a declared effect, each reachable exit preserves
+entry depth: e.g. `: sq dup * ;` requires one input and replaces it.
+Main enters and exits empty. Slots and scratch are
 shared, not call frames. Only depths are checked: types, initialization,
 addresses, C expressions and valid C arithmetic operands are the producer's job.
 """
@@ -92,6 +93,8 @@ def _instruction(t):
         return [OPS[t]], pop, push
     if re.fullmatch(r'#[+-]?\d+', t):
         return _literal(int(t[1:])), 0, 1
+    if re.fullmatch(r'#[A-Z][A-Z_0-9]*', t):
+        return [OPS['.byte'], *_operand(t[1:], 1)], 0, 1
     m = re.fullmatch(r'(l@|l!|l&|g|a)(\d+)', t)
     if m:
         kind, n = m[1], int(m[2])
@@ -156,8 +159,9 @@ def _layout(code, branches, calls, starts):
     return offsets
 
 
-def assemble(words, natives):
+def assemble(words, natives, effects=None):
     """Return C byte initializers, peak data cells and peak return addresses."""
+    effects = effects or {}
     native = {}
     for i, (name, (argc, results)) in enumerate(natives.items()):
         if i > 255 or not 0 <= argc <= 31 or results not in (0, 1):
@@ -176,6 +180,9 @@ def assemble(words, natives):
             raise ValueError(f'duplicate word: {name}')
         bodies[name] = words[pos + 2:end]
         pos = end + 1
+    for name, (inputs, outputs) in effects.items():
+        if name not in bodies or not (0 <= inputs <= 32 and 0 <= outputs <= 32):
+            raise ValueError(f'invalid stack declaration: {name}')
 
     code, starts, calls, graphs, targets = [], {}, [], {}, []
     for name, body in [(None, words[pos:]), *bodies.items()]:
@@ -254,11 +261,13 @@ def assemble(words, natives):
                 need = max(need, required - depth)
                 peak = max(peak, depth + extra)
                 returns = max(returns, nested + 1)
+                pop, push = effects.get(callee, (0, 0))
             need = max(need, pop - depth)
             depth += push - pop
             peak = max(peak, depth)
-            if not edges and depth:
-                raise ValueError(f'nonzero stack effect in {name or "main"}: {depth}')
+            inputs, outputs = effects.get(name, (0, 0))
+            if not edges and depth != outputs - inputs:
+                raise ValueError(f'wrong stack effect in {name or "main"}: {depth}, expected {outputs-inputs}')
             for dest in edges:
                 if dest not in depths:
                     depths[dest] = depth
@@ -267,6 +276,8 @@ def assemble(words, natives):
                     raise ValueError(f'inconsistent stack at byte {offsets[dest]}')
         if name is None and need:
             raise ValueError('main stack underflow')
+        if name in effects and need > inputs:
+            raise ValueError(f'underdeclared inputs in {name}')
         if need + peak > 32 or returns > 32:
             raise ValueError(f'stack overflow in {name or "main"}')
         summaries[name] = need, peak, returns

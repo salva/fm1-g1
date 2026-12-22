@@ -27,6 +27,15 @@ def padding(n):
 
 def verify():
     assert len(set(LITERALS)) == 60
+    effects = {'choose': (0, 1), 'consume': (1, 0)}
+    assert assemble(': choose #1 ; : consume drop ; choose consume'.split(), {}, effects)[1:] == (1, 1)
+    for bad in (': choose ; : consume drop ;', ': choose dup ; : consume drop ;',
+                ': choose #1 ; : consume drop ; consume', ': choose #1 ; : consume drop ; choose'):
+        try:
+            assemble(bad.split(), {}, effects)
+        except ValueError:
+            continue
+        raise AssertionError(bad)
     for op, cond in [('br', ''), ('bz', '#0 ')]:
         short, long = OPS['.' + op + '8'], OPS['.' + op]
         start = int(bool(cond))
