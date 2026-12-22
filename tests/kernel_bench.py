@@ -21,6 +21,7 @@ fixtures = [(args.reference_job, args.reference), (args.job, args.build)]
 
 def compare(preset):
     results = [[], []]
+    intervals = [[], []]
     errors = []
     for run in range(4):  # first pair warms the host caches
         for side in ((0, 1) if run % 2 == 0 else (1, 0)):
@@ -33,6 +34,9 @@ def compare(preset):
                 errors.append(path.name)
             elif run:
                 results[side].append(list(map(float, proc.stdout.split()[-4:])))
+                stamps = path/'intervals_us.txt'
+                if stamps.exists():
+                    intervals[side].append(list(map(float, stamps.read_text().split())))
         if errors:
             return f'{preset:02} FAIL: see {errors}', False
     before, after = results
@@ -41,6 +45,11 @@ def compare(preset):
     report = (f'{preset:02} draw_us {times[0]} -> {times[1]} {delta:+.2f}% '
               f'input_us {max(r[2] for r in before):g} -> {max(r[2] for r in after):g} '
               f'audio_us {max(r[3] for r in before):g} -> {max(r[3] for r in after):g}')
+    if any(intervals):
+        assert all(len(group) == 3 for group in intervals)
+        a, b = [median(t for sample in group for t in sample) for group in intervals]
+        change = (b/a-1)*100
+        return report + f' frame_us {a:.1f} -> {b:.1f} {change:+.2f}%', change <= 5
     return report, delta <= 5
 
 

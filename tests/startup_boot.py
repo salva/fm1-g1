@@ -141,6 +141,12 @@ else:
                                 if ram[i:i+4] != b'PSTK'), high-lo)
         assert remaining[task] > 0, task
     (out/'stacks.txt').write_text(''.join(f'{k} {v}\n' for k,v in remaining.items()))
+    if 'frame_stats.lcd_ticks' in objects:
+        count = value('frame_stats.lcd_count')
+        ticks = [value('frame_stats.lcd_ticks', 4*(i % 128)) for i in range(max(0,count-128),count)]
+        intervals = [((b-a) & 0xffffffff)/24 for a,b in zip(ticks,ticks[1:]) if a >= 1400*24000]
+        assert len(intervals) >= 5 and min(intervals) > 0
+        (out/'intervals_us.txt').write_text(''.join(f'{t:.3f}\n' for t in intervals))
     if mode != 'reference':
         assert value('launch', 38*8) == (0 if mode == 'edited' else 3)
     print(mode, 'frames/draw_us/input_us/audio_us', value('pf.0'),
