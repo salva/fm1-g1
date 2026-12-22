@@ -13,7 +13,10 @@ if {'--web', '--rfm1'}.intersection(sys.argv):
 forth = '--forth' in sys.argv
 build_args = [arg for arg in sys.argv[1:] if arg != '--forth']
 name = 'freertos-forth' if forth else 'freertos'
-if os.getenv('G1_XQ'):
+bank = os.environ.get('G1_XQ', 'assets/xq')
+if bank == '0':
+    name += '-mu'
+elif bank != 'assets/xq':
     name += '-xq'
 if os.getenv('G1_BENCH_CC'):
     name += '-cc'
@@ -37,9 +40,9 @@ for source in ('app', 'core', 'base'):
 
 internal = target / 'core/internal.h'
 internal.write_text('#define G1_SLICES 1\n' + internal.read_text())
-if os.getenv('G1_XQ'):
+if bank != '0':
     from samples.stage_xq import stage
-    stage(target / 'core', Path(os.environ['G1_XQ']))
+    stage(target / 'core', Path(bank))
 if forth:
     core = target / 'core'
     define = '#define G1_FORTH 1\n'

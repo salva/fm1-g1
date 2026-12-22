@@ -122,8 +122,10 @@ def main(args):
                     mode = row[f'x{bits}_mode']
                 n, loop = int(row['samples']), int(row['loop'])
                 assert len(data) == int(row[f'x{bits}_bytes'])
+                ref = np.fromfile(root / f'{i:02}-ref.f32', dtype='f4')
                 index.append(dict(zone=i, bank=row['bank'], bits=bits, offset=len(payload),
-                                  size=len(data), samples=n, loop=loop, scale=float(row['scale']), shaping=mode))
+                                  size=len(data), samples=n, loop=loop,
+                                  reader_scale=float(abs(ref).max()/32000.), shaping=mode))
                 payload.extend(data)
                 assert len(x) == n
                 cuts.append(np.pad(x, (0, -n % 4)))

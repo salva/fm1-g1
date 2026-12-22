@@ -16,7 +16,7 @@ def run(job):
     emulator, variant, inst, algo, low = job
     name = ('BARD' if inst == 12 else 'TWANG') + '-' + PRESETS[inst][algo] + '-' + str(low)
     build = ROOT / 'build' / ('freertos-forth' + variant + '-cc') / 'app/build'
-    out = ROOT / 'build/bench-xq' / (variant or 'mu') / name
+    out = ROOT / 'build/bench-xq' / (variant or 'xq') / name
     out.mkdir(parents=True, exist_ok=True)
     dump = out / 'ram.bin'
     dump.unlink(missing_ok=True)
@@ -48,7 +48,7 @@ def run(job):
         raise ValueError('silent or empty run: '+name)
     late = int(re.search(r'^starved: (\d+) audio halves', log, re.M)[1])
     peak = word('pf_audio_max')
-    print(variant or 'mu', name, peak, 'us', late, 'late', word('ev_overflows'), 'overflows', flush=True)
+    print(variant or 'xq', name, peak, 'us', late, 'late', word('ev_overflows'), 'overflows', flush=True)
     return late or word('ev_overflows') or peak >= 5805
 
 
@@ -66,6 +66,6 @@ if __name__ == '__main__':
     cases += [(12, a, k) for a, k in [(3, 99), (4, 108), (5, 99), (6, 106), (7, 99)]]
     with ThreadPoolExecutor(args.jobs) as pool:
         results = list(pool.map(run, [(args.emulator.resolve(), v, *case)
-                                     for v in (['-xq', ''] if args.baseline else ['-xq']) for case in cases]))
+                                     for v in (['', '-mu'] if args.baseline else ['']) for case in cases]))
     if any(results):
         raise SystemExit('Missed audio deadline or event overflow')

@@ -32,9 +32,7 @@ def stage(core, root):
                 pos += 4 + (count-1+align-1)//align*align*bits//8
         if pos != entry['offset']+entry['size']:
             raise ValueError('invalid block length')
-        # Convert the predecoded normalized float cut back to the reader's units.
-        import numpy as np
-        scale = max(abs(np.fromfile(root / f'{i:02}-ref.f32', dtype='f4')))/32000.
+        scale = entry['reader_scale']
         fields[0] = str(entry['offset'])
         out.append('    {' + ', '.join(fields) + f', {scale:.10e}f, {restart}, {bits}' + '},')
     if len(data) != pos:
