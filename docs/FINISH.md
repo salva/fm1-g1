@@ -295,3 +295,35 @@ checked by the kernel without relying on Companion, independent of CRC.
   its draw summary is only a diagnostic. Probe SRAM is not release SRAM.
   `G1_CONTROL=1` is the build option; use `G1_CTL_VM` in C to avoid
   colliding with scheduler task `G1_CONTROL`.
+
+## E candidate batches (gate 3/4)
+
+Use the existing checked handwritten `policy.fs` path. Extend the shared
+SELECT decision to visible readings and absolute edits: preserve layer
+priority only for relative input, fired EDIT only for the readout, held
+EDIT for writes. Keep bounds, side effects and validation in adapters.
+Then extract tap/hold classification for PLAY, REC, SAVE and EDIT where
+it reduces branching without polling the VM every idle scan. Preserve
+unsigned elapsed-time wrap and inclusive thresholds. Keep native delivery
+of previously accepted releases, storage authorization and note lifetime.
+No new parser, VM, build profile or UI changes. Generated policy still
+uses the native build ABI: do not advertise arbitrary policy replacement.
+
+* E1 and E2 sequential, application owner `core/ui.c`, `core/forth/policy.fs`,
+  generated `core/forth/policy.h` and `.inc`, `tests/panel_forth.c` and
+  `tests/panel.py`; one reversible commit per measured batch. Check
+  `python3 tests/panel.py`, `python3 tests/kernel_diff.py` against
+  `9d5952a`, `sh tests/run_control.sh`, targeted boundary traces with
+  simultaneous edges, cancelled releases, hold just below/equal/above
+  each threshold and tick wrap. Verify both C fallback and Forth.
+* Coordinator reruns B/C/D replay against a **matching** generated policy
+  and seed. Never silently replace installed code or authorize a different
+  native ABI by just ignoring CRC differences. Require explicit migration
+  for changed stock assets or roll back the batch. Compare linked and
+  mapped deltas, written end incl CTL1 <=0x71000, then F.
+* Alternative raw font/zone relocation: font use in recovery, ABI and
+  admission costs must be proven first. Moving the 7544-byte font or
+  5696-byte hot decoder table without compression saves no total flash.
+  Avoid changing the audio hot path for an accounting-only reduction.
+  Record rejected experiments. G/H evaluate more extensive changes after
+  qualification.
