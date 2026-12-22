@@ -14,10 +14,15 @@ forth = '--forth' in sys.argv
 build_args = [arg for arg in sys.argv[1:] if arg != '--forth']
 name = 'freertos-forth' if forth else 'freertos'
 library = os.getenv('G1_SOUNDS')
+dynamic_layout = os.getenv('G1_DYNAMIC') == '1'
+if dynamic_layout and not library:
+    sys.exit('G1_DYNAMIC requires G1_SOUNDS')
 if library:
     if not forth or '--host' in sys.argv or os.getenv('G1_XQ', 'assets/xq') != 'assets/xq':
         sys.exit('G1_SOUNDS requires a device --freertos --forth build with the default XQ geometry')
     name += '-sounds'
+    if dynamic_layout:
+        name += '-dynamic'
 bank = os.environ.get('G1_XQ', 'assets/xq')
 if bank == '0':
     name += '-mu'
@@ -108,6 +113,10 @@ if forth and '--host' not in sys.argv:
             source.write_text(before + body.split('};', 1)[1])
         for path in (header, core / 'internal.h', core / 'sound_library.c'):
             path.write_text('#define G1_LIBRARY 1\n' + path.read_text())
+        if dynamic_layout:
+            import dynamic
+            dynamic.stage(base, app)
+            header.write_text('#define G1_DYNAMIC 1\n#define G1_SDK_BYTES 1102u\n' + header.read_text())
         panel = base / 'device/panel.c'
         old = 'plat_store_save(OBJ_PANEL, &panel, sizeof panel);'
         if panel.read_text().count(old) != 1:
@@ -139,6 +148,13 @@ if '--host' not in sys.argv:
     if hashlib.sha256(boot).hexdigest() != 'f36f2ab8cd6f3ff14e4b4453a15909ff24132fbc9d76f81e70d42e532c0a99be':
         sys.exit('Boot sectors differ from the G1 reference image')
     print('Boot sectors 0..3 identical to G1 7047d7a')
+    if dynamic_layout:
+        if (app/'build/loader/ota.bin').stat().st_size > 0x4d00:
+            sys.exit('Migration loader overlaps retry receipt')
+        data = package.read_bytes()
+        package.with_suffix('.g1update').write_bytes(b'G1U4' + hashlib.sha256(data).digest() + data)
+        package.unlink()
+        (app/'build/firmware.json').unlink(missing_ok=True)
 
 # Only replace the previous successful build once the candidate passes.
 old = published.with_suffix('.previous')

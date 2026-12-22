@@ -11,7 +11,6 @@ import tempfile
 import zipfile
 import zlib
 
-from g1fs_system import compress
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT/'base/tools'))
@@ -126,6 +125,7 @@ def banks(tree):
 
 
 def pack(tree, out, *, elf=None):
+    from g1fs_system import compress
     configs = []
     sources = {}
     for path in sorted(tree.glob('*/config.json')):
@@ -189,12 +189,17 @@ def pack(tree, out, *, elf=None):
 def backup(path):
     """Verify the complete Companion snapshot before considering a replacement."""
     with zipfile.ZipFile(path) as archive:
+        for name, limit in [('manifest.json', 65536), ('manifest.sha256', 128), ('flash.bin', 1048576)]:
+            if archive.namelist().count(name) != 1 or archive.getinfo(name).file_size > limit:
+                raise ValueError('missing, duplicate or oversized backup entry: '+name)
         manifest = archive.read('manifest.json')
         if hashlib.sha256(manifest).hexdigest() != archive.read('manifest.sha256').decode().strip():
             raise ValueError('backup manifest checksum mismatch')
         meta = json.loads(manifest)
         flash = archive.read('flash.bin')
-    if (meta['model'] != 'FM-1' or meta['firmware'] != 'G1' or meta['map'] not in (2, 3) or
+    if (meta['model'] != 'FM-1' or meta['firmware'] != 'G1' or meta['map'] not in (2, 3, 4) or
+            not re.fullmatch(r'FM-1_471[0-9]*', meta['identity']) or meta['protocol'] != 1 or
+            meta['source'] != 'G1 USB-MIDI' or meta['page_size'] != 256 or
             len(flash) != meta['size'] or len(flash) != 1048576 or not meta['flash_read'] or
             hashlib.sha256(flash).hexdigest() != meta['sha256'] or zlib.crc32(flash) != meta['crc32']):
         raise ValueError('invalid Companion backup')
@@ -204,7 +209,7 @@ def backup(path):
 def extract(volume, tree):
     if volume.suffix == '.zip':
         flash, meta = backup(volume)
-        if meta['map'] != 3:
+        if meta['map'] < 3:
             raise ValueError('backup predates SND1')
         app = bytearray(flash[0x4000:pkg.FLASH_SIZE])
         pkg.sfc(app, 0, len(app), 0, pkg.KEY)
@@ -229,11 +234,19 @@ def extract(volume, tree):
     write_banks(tree, data[samples:samples+83272], data[drums:drums+25696])
 
 
-def projects(flash):
-    with tempfile.TemporaryDirectory(dir=ROOT/'build') as temp:
+def read_records(flash, first=None, mode='files'):
+    bundled = ROOT/'tools'/('read-dynamic' if first is not None else 'read-fixed')
+    if bundled.is_file():
+        return subprocess.check_output([bundled, mode] + ([str(first)] if first is not None else []), input=flash)
+    with tempfile.TemporaryDirectory(dir=os.environ.get('G1_TEMP', ROOT/'build')) as temp:
         reader = Path(temp)/'check_library'
-        subprocess.run(['cc', '-O2', ROOT/'tools/check_library.c', '-o', reader], check=True)
-        records = subprocess.check_output([reader], input=flash)
+        flags = ['-DG1_DYNAMIC'] if first is not None else []
+        subprocess.run(['cc', '-O2', *flags, ROOT/'tools/check_library.c', '-o', reader], check=True)
+        return subprocess.check_output([reader, mode] + ([str(first)] if first is not None else []), input=flash)
+
+
+def projects(flash, first=None):
+    records = read_records(flash, first)
     files = {}
     while records:
         key, size = struct.unpack_from('<II', records)
@@ -248,6 +261,8 @@ def update(snapshot, build, tree, output):
     """Repackage without relinking G1. The existing OTA loader only writes
     the application slot, so the GFP1 projects stay at their original offsets."""
     flash, meta = backup(snapshot)
+    if meta['map'] == 4:
+        raise ValueError('map 4 requires G1 Companion')
     files = projects(flash)
     print(f'Validated {len(files)} GFP1 files, {sum(map(len, files.values()))} logical bytes')
     if output.exists():

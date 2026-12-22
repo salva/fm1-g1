@@ -130,9 +130,9 @@ static int work_sink(unsigned at, const uint8_t *p, unsigned n)
 }
 static int work_load(void)
 {
-    const uint8_t *r = fs_at(fs.root[FS_WORK]);
-    if (rd32(r + 24) < 12 || fs_read(FS_WORK, work_sink, 0, -1) ||
-        12 + rd32(work_head + 4) + rd32(work_head + 8) != rd32(r + 24)) return -1;
+    unsigned length = rd32(fs_at(fs.root[FS_WORK]) + 24);
+    if (length < 12 || fs_read(FS_WORK, work_sink, 0, -1) ||
+        12 + rd32(work_head + 4) + rd32(work_head + 8) != length) return -1;
 #ifdef G1_LIBRARY
     if (rd32(work_head + 4) == 3348) {
         if (h1_state_load(work_state, 3344) || h1_loop_load(h1_boot_scratch(), rd32(work_head + 8))) return -1;
@@ -183,6 +183,12 @@ static void work_mount(int safe)
     project = confirm = project_save = wait_release = 0;
     if (safe) { memset(&fs, 0, sizeof fs); fs.blocked = 1; return; }
     status = fs_mount();
+#ifdef G1_DYNAMIC
+    /* A migration must deliver a complete library. Never interpret a torn
+     * new volume as an empty H1 device and autosave defaults over it. */
+    if (status != FS_OK || !fs.root[FS_WORK] || work_load()) fs_fail();
+    return;
+#else
     if (status != FS_OK) { (void)work_legacy(); return; }
     if (fs.root[FS_WORK]) {
         if (work_load()) fs_fail();
@@ -199,6 +205,7 @@ static void work_mount(int safe)
     do { status = fs_step(); } while (status == FS_BUSY);
 #endif
     if (status != FS_OK || fs_mount() != FS_OK || !fs.root[FS_WORK] || work_load()) fs_fail();
+#endif
 }
 static void work_boot(int safe)
 {

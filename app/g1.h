@@ -49,7 +49,9 @@ static int g1_live(void)
 static int g1_request(const uint8_t *p, uint32_t n)
 {
     static const uint8_t info[] = "G1 " APP_VERSION " H1@144e131 1 1048576 256 "
-#ifdef G1_LIBRARY
+#ifdef G1_DYNAMIC
+        "4 READ";
+#elif defined(G1_LIBRARY)
         "3 READ";
 #else
         "2 READ";

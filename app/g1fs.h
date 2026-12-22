@@ -4,7 +4,12 @@
 #define FS_BASE 0xA3000u /* 64 KiB after the end of the updater's application */
 #define FS_END  0xC8000u /* first byte of H1's ring: never claim it */
 #define FS_ORIGINAL ((FS_END - FS_BASE) / 4096u)
-#ifdef G1_LIBRARY
+#ifdef G1_DYNAMIC
+#include "layout.h"
+#define FS_LIMIT G1_COUNT(G1_MIN_SECTOR)
+#define FS_N G1_COUNT(g1_first)
+#define fs_sector(s) g1_sector(s)
+#elif defined(G1_LIBRARY)
 /* Keep the first 37 logical numbers (including pending GC victims) stable.
  * The loader owns E0..E4. The last page stays erased on every sector. */
 #define FS_N (FS_ORIGINAL + 12u + 24u + 23u)
@@ -19,6 +24,9 @@ static unsigned fs_sector(unsigned s)
 #else
 #define FS_N FS_ORIGINAL
 #define fs_sector(s) (FS_BASE / 4096u + (s))
+#endif
+#ifndef FS_LIMIT
+#define FS_LIMIT FS_N
 #endif
 #define FS_PAY 232u
 #define FS_CHUNK 1640u
@@ -51,9 +59,9 @@ typedef struct { const uint8_t *p; uint32_t n; } FsSpan;
 #endif
 static struct {
     uint64_t high;
-    uint32_t wear[FS_N];
-    uint16_t valid[FS_N], live[FS_N], root[FS_KEYS];
-    uint8_t used[FS_N], ready[FS_N];
+    uint32_t wear[FS_LIMIT];
+    uint16_t valid[FS_LIMIT], live[FS_LIMIT], root[FS_KEYS];
+    uint8_t used[FS_LIMIT], ready[FS_LIMIT];
     unsigned cursor, blocked, reclaim;
     uint8_t page[256], publication[256], raw[FS_CHUNK], coded[8 * FS_PAY];
 #ifndef G1_FREERTOS
@@ -67,11 +75,34 @@ static struct {
 static uint64_t fs_id(const uint8_t *p) { return rd32(p) | ((uint64_t)rd32(p + 4) << 32); }
 static void fs_putid(uint8_t *p, uint64_t id) { wr32(p, (uint32_t)id); wr32(p + 4, (uint32_t)(id >> 32)); }
 static unsigned fs_address(unsigned p) { return fs_sector(p / 16) * 4096u + (p % 16) * 256u; }
+#if defined(G1_DYNAMIC) && defined(G1_SYSTEM)
+/* Some SFC implementations retain the stock plaintext boundary. Probe the
+ * actual mapping against raw NOR before mounting. Only Storage reads flash;
+ * the two page slots cover pairwise comparisons. Long-lived roots below
+ * have their own snapshots, never pointers into these rolling buffers. */
+static struct {
+    unsigned raw, next;
+    uint8_t sector[4096], pair[2][256], read_root[256], write_root[256];
+} fs_io;
+static const uint8_t *fs_view(unsigned p, unsigned n)
+{
+    unsigned off = fs_address(p);
+    const uint8_t *mapped = plat_data(off);
+    if (!mapped || !fs_io.raw || off >= 0x93000u) return mapped;
+    uint8_t *dst = n == 4096 ? fs_io.sector : fs_io.pair[fs_io.next++ & 1];
+    if (st_read(off, dst, n)) { fs.blocked = 1; memset(dst, 0, n); }
+    return dst;
+}
+static const uint8_t *fs_at(unsigned p) { return fs_view(p, 256); }
+#define FS_SECTOR_AT(s) fs_view((s)*16, 4096)
+#else
 static const uint8_t *fs_at(unsigned p) { return plat_data(fs_address(p)); }
+#define FS_SECTOR_AT(s) fs_at((s)*16)
+#endif
 static unsigned fs_capacity(void)
 {
     unsigned n = FS_N;
-#ifdef G1_LIBRARY
+#if defined(G1_LIBRARY) && !defined(G1_DYNAMIC)
     for (unsigned s = FS_ORIGINAL; s < FS_N; s++)
         if (!fs.ready[s] && fs.used[s]) n--;
 #endif
@@ -102,7 +133,7 @@ static void fs_record(uint8_t *p, unsigned kind, unsigned key, uint64_t id, unsi
 }
 static int fs_program(unsigned page, uint8_t *p)
 {
-    if (fs.blocked || page >= FS_N * 16 || page % 16 == 15 || !ring_blank(fs_at(page), 256)) return -1;
+    if (fs.blocked || page >= FS_N * 16 || page % 16 == 15 || !ring_blank(fs_at(page), 256) || fs.blocked) return -1;
     wr32(p + 20, fs_crc(p));
 #ifdef G1_FREERTOS
     uint32_t start = plat_ticks24();
@@ -247,6 +278,9 @@ static int fs_read(unsigned key, FsSink sink, int mark, int avoid)
     const uint8_t *r;
     if (key >= FS_KEYS || !fs.root[key]) return -1;
     r = fs_at(fs.root[key]);
+#if defined(G1_DYNAMIC) && defined(G1_SYSTEM)
+    if (fs_io.raw) { memcpy(fs_io.read_root, r, 256); r = fs_io.read_root; }
+#endif
     if (mark) fs.live[fs.root[key] / 16] |= 1u << (fs.root[key] % 16);
     if (r[4] == FS_DELETE) return sink ? -1 : 0;
     if (r[32] > 15 || (rd32(r + 4) >> 16) != 64u + 11u * r[32]) return -1;
@@ -305,9 +339,17 @@ static int fs_mount(void)
 {
     unsigned s, i, bad = FS_N;
     memset(&fs, 0, sizeof fs);
+#ifdef G1_DYNAMIC
+    if (g1_first < G1_MIN_SECTOR || g1_first > G1_MAX_SECTOR) return fs_fail();
+#ifdef G1_SYSTEM
+    const uint8_t *mapped = plat_data(fs_address(0));
+    if (!mapped || st_read(fs_address(0), fs_io.sector, 256)) return fs_fail();
+    fs_io.raw = memcmp(mapped, fs_io.sector, 256) != 0;
+#endif
+#endif
     for (s = 0; s < FS_N; s++) {
-        const uint8_t *h = fs_at(s * 16);
-#ifdef G1_LIBRARY
+        const uint8_t *h = FS_SECTOR_AT(s);
+#if defined(G1_LIBRARY) && !defined(G1_DYNAMIC)
         /* Existing legacy, panel and radio records are never free space.
          * A torn erase may only resume via an already committed GC record. */
         if (s >= FS_ORIGINAL && h && !ring_blank(h, 4096) &&
@@ -345,17 +387,18 @@ static int fs_mount(void)
         const uint8_t *r = fs_at(fs.reclaim);
         s = rd32(r + 24);
         if (s >= FS_N || s == fs.reclaim / 16 || (rd32(r + 4) >> 16) != 16) return fs_fail();
-        if (fs.ready[s] && fs_id(fs_at(s * 16) + 8) >= fs_id(r + 8)) fs.reclaim = 0;
+        uint64_t victim_epoch = fs.ready[s] ? fs_id(fs_at(s * 16) + 8) : 0;
+        if (fs.ready[s] && victim_epoch >= fs_id(r + 8)) fs.reclaim = 0;
         else {
             if (bad != FS_N && bad != s) return fs_fail();
-            if (fs.ready[s] && fs_id(fs_at(s * 16) + 8) != fs_id(r + 32)) return fs_fail();
+            if (fs.ready[s] && victim_epoch != fs_id(r + 32)) return fs_fail();
             bad = FS_N; fs.valid[s] = 0; fs.used[s] = 14; /* never read a half-erased victim */
         }
     }
     if (bad != FS_N) {
         /* A torn first header with no records: quarantine, never erase it.
          * Anything else may be another firmware's data. */
-        const uint8_t *p = fs_at(bad * 16);
+        const uint8_t *p = FS_SECTOR_AT(bad);
         if (rd32(p) != FS_SECTOR || !ring_blank(p + 28, 4096 - 28)) return fs_fail();
         /* A different profile may use the same magic. Only accept a prefix
          * of our own first-use header, including the physical sector. */
@@ -366,7 +409,7 @@ static int fs_mount(void)
         if (!ring_blank(p + i, 28 - i)) return fs_fail();
         fs.used[bad] = 14;
     }
-    if (fs_index(-1)) return fs_fail();
+    if (fs_index(-1) || fs.blocked) return fs_fail();
     return FS_OK;
 }
 static unsigned fs_bits(unsigned mask)
@@ -381,7 +424,8 @@ static int fs_finish_gc(void)
 {
     const uint8_t *r = fs_at(fs.reclaim);
     unsigned v = rd32(r + 24);
-    if (!ring_blank(fs_at(v * 16), 4096)) {
+    if (!ring_blank(FS_SECTOR_AT(v), 4096)) {
+        if (fs.blocked) return fs_fail();
         fs_erase_permission();
 #ifdef G1_FREERTOS
         uint32_t start = plat_ticks24();
@@ -393,7 +437,7 @@ static int fs_finish_gc(void)
         if (rc) return fs_fail();
         fs_checkpoint();
     }
-    if (!ring_blank(fs_at(v * 16), 4096) || fs_open_sector(v, fs_id(r + 8), rd32(r + 28))) return fs_fail();
+    if (!ring_blank(FS_SECTOR_AT(v), 4096) || fs_open_sector(v, fs_id(r + 8), rd32(r + 28))) return fs_fail();
     fs.reclaim = 0;
     return FS_OK;
 }
@@ -558,6 +602,9 @@ static int fs_write(unsigned key, const uint8_t *src, unsigned size)
     if (status != FS_OK && !(status == FS_SPACE && key == FS_WORK)) return status;
     if (size && !src) return FS_BAD;
     old = fs.root[key] ? fs_at(fs.root[key]) : 0;
+#if defined(G1_DYNAMIC) && defined(G1_SYSTEM)
+    if (old && fs_io.raw) { memcpy(fs_io.write_root, old, 256); old = fs_io.write_root; }
+#endif
     if (old && old[4] != FS_ROOT) old = 0;
     if (status == FS_SPACE && !fs_work_fits(old, src, size)) return FS_SPACE;
     fs_record(fs.publication, FS_ROOT, key, 0, 0, 64);
@@ -596,6 +643,9 @@ static int fs_step(void)
     unsigned key = fs.tx.key, n;
     uint8_t *r = fs.publication, *d = r + 88 + 11 * fs.tx.parts;
     const uint8_t *old = fs.root[key] ? fs_at(fs.root[key]) : 0;
+#if defined(G1_DYNAMIC) && defined(G1_SYSTEM)
+    if (old && fs_io.raw) { memcpy(fs_io.write_root, old, 256); old = fs_io.write_root; }
+#endif
     int s;
     if (!fs.tx.busy || fs.blocked) return FS_BAD;
     if (!fs.tx.bytes && fs.tx.offset < fs.tx.size) {

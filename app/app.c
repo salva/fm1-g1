@@ -369,6 +369,16 @@ void app_init(void)
     const uint8_t *sounds = _g1_system + ((SYS_SIZE+3u) & ~3u);
     extern uint8_t _app_xip_end[];
     sound_mount(sounds, (uintptr_t)_app_xip_end - (uintptr_t)sounds);
+#ifdef G1_DYNAMIC
+    extern unsigned sound_count;
+    if (sound_count && flash_ok) {
+        unsigned end = (uintptr_t)sounds - FL_XIP(0x4000u) + 0x4000u + rd32(sounds+8);
+        unsigned first = ((end + 3u) & ~3u) + G1_SDK_BYTES;
+        first = (first + 4095u) >> 12;
+        if (first >= G1_MIN_SECTOR && first <= G1_MAX_SECTOR && !g1_plain_start(first << 12))
+            g1_first = first;
+    }
+#endif
 #endif
     h1_init(44100);
     h1_midi_out(midi_send);
