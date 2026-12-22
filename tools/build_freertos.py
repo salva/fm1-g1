@@ -136,7 +136,9 @@ if mtp:
     src = driver.read_text()
     if src.count(marker) != 1:
         sys.exit('Review per-unit optimization in build.py')
-    units = ('sound_library.c', 'h1.c', 'ui.c') if extents else ('sound_library.c', 'h1.c')
+    units = ('sound_library.c', 'h1.c')
+    if extents:
+        units += ('tasks.c', 'list.c', 'scheduler.c', 'artpath.c')
     driver.write_text(src.replace(marker, f'''size_units = {units!r}
             level = '-Oz' if f.name in size_units else '-Os' if f.name == 'ui.c' else '-O2'
             opts = [level if x == '-O2' else x for x in o2]

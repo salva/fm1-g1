@@ -48,11 +48,10 @@ const uint8_t *g1_forth_prepare(unsigned key)
     if (fs_extent_lookup(&fs_pins, program_names[key-1], &f)) return 0;
     uint8_t *state_end = art_reserve_file(key-SYS_FILES-1, f.size);
     if (!state_end) return 0;
-    if (f.logical) active_art = f.logical;
-    else {
-        if (fs_extent_copy(&f, state_end, f.size)) return 0;
-        active_art = state_end;
-    }
+    /* Avoid fetching bytecode and the interpreter through the same XIP
+     * cache on every dispatch. The active arena already has this space. */
+    if (fs_extent_copy(&f, state_end, f.size)) return 0;
+    active_art = state_end;
     art_owner = key;
     return active_art;
 }
