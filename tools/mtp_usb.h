@@ -7,7 +7,7 @@
  * ownership change need to be indivisible with respect to a USB reset. */
 static struct {
     volatile unsigned epoch, session;
-    volatile uint8_t online, rx, tx, event;
+    volatile uint8_t online, rx, tx, event, gate;
     uint8_t pending, cancel;
     uint8_t out[64], in[64], notice[16];
 } mtpu;
@@ -56,23 +56,35 @@ static int mtp_usb_event(unsigned epoch, const uint8_t *src, unsigned n)
 
 static void mtpu_drop(int cancel)
 {
-    mtpu.online = mtpu.rx = mtpu.tx = mtpu.event = 0;
-    mtpu.pending = mtpu.cancel = 0;
-    if (!cancel) mtpu.session++;
+    mtpu.online = mtpu.rx = mtpu.tx = mtpu.pending = 0;
+    if (!cancel) {
+        mtpu.event = 0;
+        mtpu.session++;
+    }
     mtpu.epoch++;
 }
 
-/* Only configuration/interface selection resets USB data toggles. Class
- * reset and Cancel discard the same FIFOs without changing host toggles. */
-static void mtpu_reset(int configure, int cancel)
+/* Control closes admission immediately. TIMER5 alone flushes the hardware
+ * on both edges (bit 1), including OUT received during a paused update.
+ * If both edges occur between polls the resume flush covers both. */
+static void mtp_usb_pause(int on)
 {
-    mtpu_drop(cancel);
+    uint32_t f = irq_save();
+    mtpu.gate = on ? 3 : 2;
+    mtpu_drop(0);
+    irq_restore(f);
+}
+
+/* Only configuration/interface selection resets USB data toggles. Class
+ * Cancel affects EP3 alone: EP2 belongs to the surviving session. */
+static void mtpu_flush(int configure, int cancel)
+{
     if (configure) {
         fm1_usb_ep_txbuf(2, mtpu_intr);
         fm1_usb_ep_txbuf(3, mtpu_bulk);
         fm1_usb_ep_rxbuf(3, mtpu_recv);
     }
-    for (unsigned ep = 2; ep <= 3; ep++) {
+    for (unsigned ep = 2 + cancel; ep <= 3; ep++) {
         sie_wr(S_INDEX, ep);
         sie_wr(S_TXCSR1, configure ? 0x48 : 0x08);
         if (configure) {
@@ -87,8 +99,12 @@ static void mtpu_reset(int configure, int cancel)
         sie_wr(S_INTRRX1E, 0x0a);
         fm1_usb_ep_enable(0x0c);
     }
-    mtpu.online = usb.config && usb.up && !usb.suspended;
-    mtpu.pending = mtpu.online;
+}
+
+static void mtpu_reset(int configure, int cancel)
+{
+    mtpu_drop(cancel);
+    mtpu_flush(configure, cancel);
 }
 
 static void mtpu_send(unsigned ep, volatile uint8_t *slot, uint8_t *dma, const uint8_t *src)
@@ -111,7 +127,11 @@ static void mtpu_service(unsigned ir)
         if (mtpu.online) mtpu_drop(0);
         return;
     }
-    if (usb.suspended) {
+    if (mtpu.gate & 2) {
+        mtpu.gate &= 1;
+        mtpu_flush(0, 0);
+    }
+    if (mtpu.gate || usb.suspended) {
         if (mtpu.online) mtpu_reset(0, 0);
         return;
     }

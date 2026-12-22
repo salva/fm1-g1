@@ -30,15 +30,17 @@
 #define fm1_usb_line() 0
 
 static uint8_t *tx[5], *rx[5], common[16], reg[5][32];
-static unsigned sent[5], enabled, idx, addr;
+static unsigned sent[5], enabled, idx, addr, masked;
 static void (*interrupt)(void);
 static uint32_t irq_save(void)
 {
     if (interrupt) interrupt();
+    assert(!masked);
+    masked = 1;
     RING_PUBLISH();
     return 0;
 }
-static void irq_restore(uint32_t f) { (void)f; RING_PUBLISH(); }
+static void irq_restore(uint32_t f) { (void)f; RING_PUBLISH(); masked = 0; }
 static void write_reg(unsigned r, unsigned v);
 static unsigned read_reg(void);
 #define fm1_usb_sie_wr_start write_reg
@@ -48,6 +50,7 @@ static unsigned read_reg(void);
 
 static void write_reg(unsigned r, unsigned v)
 {
+    assert(!masked);
     if (r == S_INDEX) idx = v;
     else if (r < 16) common[r] = v;
     else if (idx && r == S_TXCSR1 && (v & 8)) reg[idx][r] = 0;
@@ -57,6 +60,7 @@ static void write_reg(unsigned r, unsigned v)
 
 static unsigned read_reg(void)
 {
+    assert(!masked);
     if (addr >= 16) return reg[idx][addr];
     if (addr == S_FRAME1) return ++common[addr];
     unsigned v = common[addr];
@@ -137,6 +141,41 @@ static void cancel(void)
     assert(control(1, 6) == 0x48);
 }
 
+static void pause_test(void)
+{
+    unsigned e = mtp_usb_epoch(), s = mtp_usb_session();
+    uint8_t b[64] = {23};
+    assert(mtp_usb_tx(e, b, 64) && mtp_usb_event(e, b, 16));
+    out(31, 32);
+    assert(mtp_usb_tx(e, b, 1) && mtp_usb_event(e, b, 1));
+    out(32, 32);
+    assert((reg[2][S_TXCSR1] & reg[3][S_TXCSR1] & reg[3][S_RXCSR1] & 1));
+    mtp_usb_pause(1);
+    assert(s != mtp_usb_session() && e != mtp_usb_epoch());
+    assert(mtp_usb_rx(mtp_usb_epoch(), b) == -1 && !mtp_usb_tx(mtp_usb_epoch(), b, 1));
+    usb_poll();
+    assert(!reg[2][S_TXCSR1] && !reg[3][S_TXCSR1] && !reg[3][S_RXCSR1]);
+    assert(setup(9, 1, 0, 0) == 0x48);
+    assert(setup(0xa167, 0, 3, 4) == 0x60);
+    e = mtp_usb_epoch();
+    out(33, 1);
+    assert(!mtp_usb_tx(e, b, 1) && !mtp_usb_event(e, b, 1) && mtp_usb_rx(e, b) == -1);
+    assert(reg[3][S_RXCSR1] & 1);
+    mtp_usb_pause(0);
+    assert(!mtp_usb_tx(mtp_usb_epoch(), b, 1));
+    usb_poll();
+    e = mtp_usb_epoch();
+    assert(mtp_usb_rx(e, b) == -1 && !reg[3][S_RXCSR1]);
+    out(34, 1);
+    assert(mtp_usb_rx(e, b) == 1 && b[0] == 34);
+    assert(mtp_usb_tx(e, b, 1) && mtp_usb_event(e, b, 16));
+    usb_poll();
+    mtp_usb_pause(1);
+    mtp_usb_pause(0);
+    usb_poll();
+    assert(!reg[2][S_TXCSR1] && !reg[3][S_TXCSR1]);
+}
+
 int main(void)
 {
     uint8_t b[64] = {0};
@@ -183,12 +222,18 @@ int main(void)
     assert(mtp_usb_tx(e, b, 1) && mtp_usb_event(e, b, 1));
     cancel();
     assert(e != mtp_usb_epoch() && s == mtp_usb_session());
-    assert(!reg[2][S_TXCSR1] && !reg[3][S_TXCSR1]);
+    assert((reg[2][S_TXCSR1] & 1) && !reg[3][S_TXCSR1]);
+    assert(sent[2] == 16 && tx[2][0] == 7 && !mtp_usb_event(mtp_usb_epoch(), b, 1));
+    reg[2][S_TXCSR1] = 0;
+    usb_poll();
+    assert(sent[2] == 1 && tx[2][0] == 8 && (reg[2][S_TXCSR1] & 1));
     assert(!mtp_usb_tx(e, b, 1) && !mtp_usb_event(e, b, 1));
     assert(mtp_usb_rx(mtp_usb_epoch(), b) == -1);
     assert(setup(0x2166, 0, 3, 0) == 0x48);
+    assert(!reg[2][S_TXCSR1]);
     cancel();
     assert(s != mtp_usb_session());
+    pause_test();
 
     e = mtp_usb_epoch();
     out(9, 1);

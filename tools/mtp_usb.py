@@ -44,7 +44,7 @@ edit('usb.e0_tx = 0;\n#if FELUCCA_CDC',
 edit('    fm1_usb_rx_sync();\n#if FELUCCA_CDC', '''    fm1_usb_rx_sync();
     if (mtpu.cancel) {
         mtpu.cancel = 0;
-        if (sie_rd(S_COUNT0) != 6 || ep0buf[0] != 1 || ep0buf[1] != 0x40)
+        if (mtpu.gate || sie_rd(S_COUNT0) != 6 || ep0buf[0] != 1 || ep0buf[1] != 0x40)
             goto stall;
         /* One transaction at a time: cancel the whole transport epoch. */
         mtpu_reset(0, 1);
@@ -55,7 +55,7 @@ edit('    case 0x0005:', '''    case 0x2164: /* Cancel */
     case 0x2166: /* DeviceReset */
     case 0xA167: { /* GetDeviceStatus */
         static const uint8_t ok[] = {4, 0, 1, 0x20};
-        if (!usb.config || s[4] != AUD_NIF || s[5] || wvalue) goto stall;
+        if (mtpu.gate || !usb.config || s[4] != AUD_NIF || s[5] || wvalue) goto stall;
         if (s[1] == 0x67 && wlength) {
             e0_send(ok, sizeof ok, wlength);
             return;
@@ -92,6 +92,7 @@ edit('        if (wvalue != 0 || ep > last)', '''        if (s[4] == 0x82 || s[4
         if (wvalue != 0 || ep > last)''')
 
 edit('        usb.resets++;', '''        usb.resets++;
+        mtpu.cancel = 0;
         usb.config = 0;
         mtpu_reset(0, 0);''')
 edit('    uac_service();\n#endif\n}', '''    uac_service();
@@ -99,6 +100,7 @@ edit('    uac_service();\n#endif\n}', '''    uac_service();
     mtpu_service(ir);
 }''')
 edit('    fm1_usb_attach(ep0buf);', '''    usb.config = 0;
+    mtpu.cancel = 0;
     mtpu_drop(0);
     fm1_usb_attach(ep0buf);''')
 edit('    usb.detached = 1;\n    usb.up = 0;', '''    usb.detached = 1;
