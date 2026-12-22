@@ -60,7 +60,14 @@ static unsigned ring_off(unsigned i) { return i; }
 static void ring_scan(unsigned i, uint32_t *a, uint32_t *b, uint32_t *c)
 { (void)i; (void)a; (void)b; (void)c; }
 static void service_restart(void) { ++restarts; }
+#ifdef G1_APP_HOST
+/* The standalone ticket fixture never enters the legacy browser. */
+#define project_submit(op) (assert(0), FS_BAD)
+#endif
 #include "../app/work.h"
+#ifdef G1_APP_HOST
+#undef project_submit
+#endif
 
 static jmp_buf blocked;
 static unsigned posted, worker, between, passes, edits, erase_waits;
@@ -97,9 +104,14 @@ unsigned g1_wait(uint32_t ms)
     if (storage.parked) {
         assert(storage.paused && !posted);
         ++parks;
+#ifdef G1_APP_HOST
+        control_drain();
+        control_drain(); /* still parked; don't ring the doorbell twice */
+#else
         work_service();
         assert(!posted);
         storage_pause(0);
+#endif
         assert(posted);
     } else if (storage.waiting) {
         assert(!quiet && fs.reclaim);
@@ -119,13 +131,18 @@ unsigned g1_wait(uint32_t ms)
     posted = 0;
     return 1;
 }
-static void run_job(void)
+static void run_worker(void)
 {
     assert(posted && work_busy());
     between = passes = 0; worker = 1;
     if (!setjmp(blocked)) g1_storage_task(NULL);
     worker = 0;
     assert(storage.done && work_busy() && !posted);
+}
+#ifndef G1_APP_HOST
+static void run_job(void)
+{
+    run_worker();
     work_service();
     assert(!work_busy() && !posted);
 }
@@ -294,3 +311,4 @@ static void storage_test(void)
     retry_test();
     puts("Storage: immutable capture, projects, OTA pause, silent GC and low-space retries OK");
 }
+#endif

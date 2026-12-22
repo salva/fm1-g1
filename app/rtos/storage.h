@@ -26,6 +26,47 @@ static void fs_timing(int erase, uint32_t elapsed)
 static int work_busy(void) { return storage.op || storage.reclaim || project_save; }
 static int project_exists(unsigned k) { return (storage.slots >> (k - 1)) & 1u; }
 
+#ifdef G1_APP_HOST
+enum { CONTROL_CANCEL = 5 };
+static struct control_result {
+    unsigned ticket, op, slot, durable, same;
+    int status;
+} control_result;
+static struct {
+    unsigned ticket, revision[33], restart, draining;
+} control_store;
+
+static void control_storage_reset(void)
+{
+    memset(&control_store, 0, sizeof control_store);
+    memset(&control_result, 0, sizeof control_result);
+    project_save = 0;
+}
+
+static unsigned control_revision(unsigned slot)
+{
+    return slot <= 32 ? control_store.revision[slot] : 0;
+}
+
+static int control_restart_due(void) { return control_store.restart; }
+
+/* project_save owns the slot from reservation through matching ack. */
+static void control_finish_request(unsigned op, int status, unsigned durable, unsigned same)
+{
+    control_result = (struct control_result){
+        control_store.ticket, op, project_save, durable, same, status
+    };
+}
+
+static int control_ack(unsigned ticket)
+{
+    if (!ticket || ticket != control_result.ticket) return 0;
+    memset(&control_result, 0, sizeof control_result);
+    project_save = 0;
+    return 1;
+}
+#endif
+
 static void storage_refresh(void)
 {
     uint32_t slots = 0;
@@ -112,6 +153,14 @@ void g1_storage_task(void *arg)
             rc = FS_BAD;
             break;
         }
+#ifdef G1_APP_HOST
+        /* Publication, unlike comparison or ack, is irreversible. */
+        if (rc == FS_OK) {
+            if (storage.op == WORK_LOAD) control_store.restart = 1;
+            if (storage.op == WORK_COPY || storage.op == WORK_DELETE)
+                ++control_store.revision[storage.slot];
+        }
+#endif
         storage_refresh();
         storage.status = rc;
         storage.done = 1;
@@ -186,12 +235,27 @@ static void storage_post(enum WorkOp op, unsigned slot)
     g1_wake(G1_STORAGE);
 }
 
+#ifdef G1_APP_HOST
+static unsigned control_submit(unsigned op, unsigned slot, unsigned revision)
+{
+    if (op < WORK_COPY || op > WORK_DELETE || !slot || slot > 32 ||
+        control_store.draining || control_store.ticket == ~0u ||
+        storage.paused || work_busy() || fs.blocked ||
+        revision != control_revision(slot) || (op != WORK_COPY && !project_exists(slot)) ||
+        !h1_loop_quiet() || h1_voices_active()) return 0;
+    ++control_store.ticket;
+    project_save = slot;
+    if (op != WORK_COPY || work_capture()) storage_post((enum WorkOp)op, slot);
+    return control_store.ticket;
+}
+#else
 static int project_submit(enum WorkOp op)
 {
     project_save = project; /* latch selection, consume keys until completion */
     if (op != WORK_COPY || work_capture()) storage_post(op, project_save);
     return FS_OK; /* interrupted capture retries on the next Control scan */
 }
+#endif
 
 static void storage_complete(void)
 {
@@ -226,16 +290,44 @@ static void storage_complete(void)
         } else if (rc != FS_OK) h1_toast("G1FS SAVE ERROR");
         return;
     }
+#ifdef G1_APP_HOST
+    control_finish_request(op, rc, storage.durable, same);
+#else
     project_save = project = 0;
     wait_release = 1;
     if (rc == FS_OK && op == WORK_LOAD) service_restart();
     else h1_toast(rc == FS_SPACE ? "NO SPACE" : rc != FS_OK ? "G1FS ERROR" :
                   op == WORK_COPY ? "PROJECT SAVED" : "DELETED");
+#endif
 }
+
+#ifdef G1_APP_HOST
+/* Fault mode has no VM consumer. Retire results locally and cancel only
+ * unposted reservations. A parked worker may also be waiting for silence. */
+static void control_drain(void)
+{
+    control_store.draining = 1;
+    if (storage.paused) storage_pause(0);
+    if (storage.done) storage_complete();
+    if (storage.op) {
+        if (!storage.parked && storage.waiting && work_idle() && erase_quiet()) {
+            storage.waiting = 0;
+            g1_wake(G1_STORAGE);
+        }
+        return;
+    }
+    if (control_result.ticket) control_ack(control_result.ticket);
+    else project_save = 0;
+}
+#endif
 
 static void work_service(void)
 {
     uint32_t now = plat_ms();
+#ifdef G1_APP_HOST
+    if (control_store.draining) { control_drain(); return; }
+    if (control_result.ticket) return;
+#endif
     if (storage.paused) return;
     if (storage.done) { storage_complete(); return; }
     if (storage.op && !storage.waiting) return;
@@ -245,10 +337,19 @@ static void work_service(void)
         if (work_idle() && erase_quiet()) { storage.waiting = 0; g1_wake(G1_STORAGE); }
         return;
     }
+#ifdef G1_APP_HOST
+    if (project_save) {
+        if (fs.blocked || !h1_loop_quiet() || h1_voices_active())
+            control_finish_request(WORK_COPY, CONTROL_CANCEL, 0, 0);
+        else if (work_capture()) storage_post(WORK_COPY, project_save);
+        return;
+    }
+#endif
     if (fs.blocked) {
         if (h1_state_asked()) h1_toast("G1FS READ ONLY");
         return;
     }
+#ifndef G1_APP_HOST
     if (project_save) {
         if (!h1_loop_quiet() || h1_voices_active()) {
             project_save = project = 0;
@@ -257,6 +358,7 @@ static void work_service(void)
         } else if (work_capture()) storage_post(WORK_COPY, project_save);
         return;
     }
+#endif
     int idle = work_idle();
     /* Give a dirty image one admission turn between victims. A durable
      * reclaim intent always takes precedence, even over an explicit SAVE. */
