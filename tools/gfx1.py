@@ -1,0 +1,175 @@
+"""Offline GFX1 prototype for the matched SYS2 + SND2 Moon build.
+
+Panel and stock bytecode: <owner>.bc (transport -> transprt). Sound
+config.json, display.fs and extension.c become .js, .fs and .c respectively.
+Moon also has .bc and .pi (native RAM code). Each .pr keeps SND2's first
+28 bytes, then LE64 display and native identities without flags (0 absent).
+Sizes live in the directory. mixed.sm includes the four guard bytes before
+drums.sm. Neither bank needs decoding for direct sample access.
+"""
+import json
+from pathlib import Path
+import struct
+import zlib
+
+import forth_lz
+import g1fs_system as sys2
+import sounds
+
+
+HEADER = struct.Struct('<4s4sIII')
+ENTRY = struct.Struct('<QIIII')
+RESERVED = {sounds.default_name(i) for i in range(64)}
+BANKS = {'mixed.sm', 'drums.sm'}
+SOURCE_EXT = {'config.json': 'js', 'display.fs': 'fs', 'extension.c': 'c'}
+
+
+def _lzss(data, size):
+    """SND2 custom displays use legacy LSB-first 12:4 tokens, not SYS2."""
+    out = bytearray()
+    pos = 0
+    while pos < len(data) and len(out) < size:
+        flags = data[pos]
+        pos += 1
+        for bit in range(8):
+            if len(out) >= size or pos >= len(data):
+                break
+            if flags & (1 << bit):
+                token, = struct.unpack_from('<H', data, pos)
+                pos += 2
+                distance = (token & 4095) + 1
+                if distance > len(out):
+                    raise ValueError('bad Moon match')
+                for _ in range(3 + (token >> 12)):
+                    out.append(out[-distance])
+            else:
+                out.append(data[pos])
+                pos += 1
+    if len(out) != size or pos != len(data):
+        raise ValueError('bad Moon stream length')
+    return bytes(out)
+
+
+def _moon(data, start, native, packed, raw, end, sources, build):
+    size, coded = struct.unpack_from('<HH', data, start)
+    if not 0 < raw <= 2048 or start+4+coded != native or native+packed != end:
+        raise ValueError('bad Moon module geometry')
+    code = _lzss(data[start+4:native], size)
+    module = _lzss(data[native:end], raw)
+    if (code != sounds.compile_display(sources['moon/display.fs'], True)
+            or module != (build/'sound.bin').read_bytes()):
+        raise ValueError('Moon program or module differs from build')
+    return code, module
+
+
+def corpus(build: Path) -> dict[str, tuple[bytes, bool]]:
+    system = (build/'system.g1fs').read_bytes()
+    data = (build/'sounds.g1fs').read_bytes()
+    image = (build/'executable.bin').read_bytes() + system
+    image += b'\xff' * (-len(image) % 4) + data
+    if (build/'g1.bin').read_bytes() != image + b'\xff' * (-len(image) % 4):
+        raise ValueError('volumes do not match g1.bin')
+    panel = sys2.unpack(system)
+    if system[:8] != b'G1FSSYS2' or set(panel) != set(sys2.PANEL):
+        raise ValueError('expected panel SYS2')
+    table = sys2.HEADER.size + len(panel) * sys2.ENTRY.size
+    decode = forth_lz.decoder(system[table:table+forth_lz.TABLE.size])
+
+    magic, _, _, count, samples, drums, start, crc = sounds.HEADER.unpack_from(data)
+    if magic != b'G1FS' or zlib.crc32(data[:28] + data[32:]) != crc:
+        raise ValueError('bad SND2 header or CRC')
+    stock, programs = sounds.stock_files(data)
+    if data[drums-4:drums] != bytes(4):
+        raise ValueError('missing sample guards')
+    files = {'mixed.sm': (data[samples:drums], False),
+             'drums.sm': (data[drums:drums+25696], False)}
+    for owner, block in stock.items():
+        size, = struct.unpack_from('<H', block)
+        panel[owner] = decode(block[4:], size)
+    for owner in sys2.FILES:
+        if panel[owner] != (build/'forth-raw'/f'{owner}.bin').read_bytes():
+            raise ValueError(f'{owner}: bytecode differs from build')
+        name = 'transprt' if owner == 'transport' else owner
+        files[name+'.bc'] = (panel[owner], False)
+
+    sources = json.loads(zlib.decompress(data[start:]))
+    owners = {zlib.crc32(o.encode()): o for o in [*sounds.ENGINES, 'moon']}
+    expected = {o+'/config.json' for o in owners.values()}
+    if count != len(owners) or set(sources) != expected | {'moon/display.fs', 'moon/extension.c'}:
+        raise ValueError('expected stock sounds and Moon sources')
+    for path, text in sources.items():
+        owner, leaf = path.split('/')
+        files[owner+'.'+SOURCE_EXT[leaf]] = (text.encode(), False)
+
+    for i in range(count):
+        pos = sounds.HEADER.size + i * sounds.ENTRY.size
+        record = sounds.ENTRY.unpack_from(data, pos)
+        identity, program, native, packed, raw = record[-5:]
+        owner = owners.pop(identity, None)
+        if owner is None:
+            raise ValueError('duplicate or unknown preset')
+        if owner == 'moon':
+            if program != programs or record[3] != 255:
+                raise ValueError('bad Moon display reference')
+            code, module = _moon(data, program, native, packed, raw, start, sources, build)
+            files['moon.bc'] = (code, False)
+            files['moon.pi'] = (module, True)
+            extension = sounds.packed_name('moon.pi')
+        else:
+            if any(record[-4:]) or record[3] != sounds.ENGINES.index(owner):
+                raise ValueError(f'{owner}: unexpected display reference')
+            extension = 0
+        refs = struct.pack('<QQ', sounds.packed_name(owner+'.bc'), extension)
+        files[owner+'.pr'] = (data[pos:pos+28] + refs, False)
+    return files
+
+
+def _packbits(data):
+    """G1 fs_pack, with a single stream per file."""
+    out = bytearray()
+    i = literals = 0
+    while i < len(data):
+        run = 1
+        while run < 128 and i+run < len(data) and data[i+run] == data[i]:
+            run += 1
+        if run >= 3:
+            out.extend((127 + run, data[i]))
+            i += run
+            literals = 0
+        else:
+            if not literals:
+                out.append(0)
+            out[-1-literals] = literals
+            out.append(data[i])
+            literals = (literals + 1) % 128
+            i += 1
+    return bytes(out)
+
+
+def pack(files: dict[str, tuple[bytes, bool]]) -> bytes:
+    if not files:
+        raise ValueError('empty GFX1 corpus')
+    directory = bytearray()
+    payload = bytearray()
+    base = HEADER.size + ENTRY.size * len(files)
+    for name in sorted(files, key=sounds.packed_name):
+        logical, ram_exec = files[name]
+        if name in RESERVED or not logical:
+            raise ValueError(f'{name}: reserved name or empty file')
+        stored = logical if name in BANKS else _packbits(logical)
+        flags = 1 << 62
+        if len(stored) < len(logical):
+            flags |= 1 << 60
+        else:
+            stored = logical
+        if ram_exec:
+            flags |= 1 << 61
+        directory.extend(ENTRY.pack(sounds.packed_name(name) | flags, base + len(payload),
+                                    len(stored), len(logical), zlib.crc32(logical)))
+        payload.extend(stored)
+        payload.extend(bytes(-len(stored) % 4))
+    volume = bytearray(HEADER.pack(b'G1FS', b'GFX1', len(files), base + len(payload), 0))
+    volume.extend(directory)
+    volume.extend(payload)
+    struct.pack_into('<I', volume, 16, zlib.crc32(volume[:16] + volume[20:]))
+    return bytes(volume)
