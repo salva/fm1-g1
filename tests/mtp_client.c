@@ -47,19 +47,46 @@ static int mtp_usb_event(unsigned epoch, const uint8_t *src, unsigned n)
 }
 #include "mtp_protocol.h"
 
-static const struct libusb_endpoint_descriptor endpoints[] = {
+/* Mirror the BSP's MIDI-last audio function followed by tools/mtp_usb.py.
+ * The first bulk pair belongs to MIDI and must never carry an MTP command. */
+static const struct libusb_endpoint_descriptor audio_ep = {
+    .bEndpointAddress = 0x84, .bmAttributes = 5, .wMaxPacketSize = 920, .bInterval = 1
+};
+static const struct libusb_endpoint_descriptor midi_ep[] = {
+    { .bEndpointAddress = 0x01, .bmAttributes = 2, .wMaxPacketSize = 64 },
+    { .bEndpointAddress = 0x81, .bmAttributes = 2, .wMaxPacketSize = 64 }
+};
+static const struct libusb_endpoint_descriptor mtp_ep[] = {
     { .bEndpointAddress = 0x03, .bmAttributes = 2, .wMaxPacketSize = 64 },
     { .bEndpointAddress = 0x83, .bmAttributes = 2, .wMaxPacketSize = 64 },
-    { .bEndpointAddress = 0x82, .bmAttributes = 3, .wMaxPacketSize = 16 }
+    { .bEndpointAddress = 0x82, .bmAttributes = 3, .wMaxPacketSize = 16, .bInterval = 8 }
 };
-static const struct libusb_interface_descriptor alt = {
-    .bInterfaceClass = 6, .bInterfaceSubClass = 1, .bInterfaceProtocol = 1,
-    .iInterface = 1, .bNumEndpoints = 3, .endpoint = endpoints
+static const struct libusb_interface_descriptor ac = {
+    .bInterfaceNumber = 0, .bInterfaceClass = 1, .bInterfaceSubClass = 1
 };
-static const struct libusb_interface iface = { .altsetting = &alt, .num_altsetting = 1 };
+static const struct libusb_interface_descriptor stream[] = {
+    { .bInterfaceNumber = 1, .bInterfaceClass = 1, .bInterfaceSubClass = 2 },
+    { .bInterfaceNumber = 1, .bInterfaceClass = 1, .bInterfaceSubClass = 2,
+      .bAlternateSetting = 1, .bNumEndpoints = 1, .endpoint = &audio_ep }
+};
+static const struct libusb_interface_descriptor midi = {
+    .bInterfaceNumber = 2, .bInterfaceClass = 1, .bInterfaceSubClass = 3,
+    .bNumEndpoints = 2, .endpoint = midi_ep
+};
+static const struct libusb_interface_descriptor mtp_if = {
+    .bInterfaceNumber = 3, .bInterfaceClass = 6, .bInterfaceSubClass = 1,
+    .bInterfaceProtocol = 1, .iInterface = 4, .bNumEndpoints = 3, .endpoint = mtp_ep
+};
+static const struct libusb_interface interfaces[] = {
+    { .altsetting = &ac, .num_altsetting = 1 },
+    { .altsetting = stream, .num_altsetting = 2 },
+    { .altsetting = &midi, .num_altsetting = 1 },
+    { .altsetting = &mtp_if, .num_altsetting = 1 }
+};
 static struct libusb_config_descriptor config = {
-    .bConfigurationValue = 1, .bNumInterfaces = 1, .interface = &iface
+    .bConfigurationValue = 1, .bNumInterfaces = 4, .interface = interfaces
 };
+static int claimed;
 static struct libusb_device { int unused; } device;
 static struct libusb_device_handle { int unused; } handle;
 static struct libusb_context { int unused; } context;
@@ -88,7 +115,8 @@ int libusb_get_device_descriptor(libusb_device *d, struct libusb_device_descript
 {
     assert(d == &device);
     *desc = (struct libusb_device_descriptor){
-        .idVendor = 0xfffe, .idProduct = 1, .bNumConfigurations = 1, .bMaxPacketSize0 = 64
+        .bcdUSB = 0x0110, .idVendor = 0x1209, .idProduct = 0x0001,
+        .bNumConfigurations = 1, .bMaxPacketSize0 = 64
     };
     return 0;
 }
@@ -116,7 +144,7 @@ int libusb_get_string_descriptor_ascii(libusb_device_handle *h, uint8_t index,
                                        unsigned char *data, int length)
 {
     assert(h == &handle);
-    if (index != alt.iInterface || length < 4) return LIBUSB_ERROR_PIPE;
+    if (index != mtp_if.iInterface || length < 4) return LIBUSB_ERROR_PIPE;
     memcpy(data, "MTP", 4);
     return 3;
 }
@@ -126,8 +154,8 @@ int libusb_control_transfer(libusb_device_handle *h, uint8_t type, uint8_t reque
 {
     (void)timeout;
     assert(h == &handle);
-    if (type == 0x82 && request == LIBUSB_REQUEST_GET_STATUS && !value &&
-        (index == 0x03 || index == 0x83) && length == 2) {
+    if (type == 0x82 && request == LIBUSB_REQUEST_GET_STATUS && !value && length == 2) {
+        assert(index == 0x03 || index == 0x83);
         data[0] = data[1] = 0;
         return 2;
     }
@@ -135,23 +163,24 @@ int libusb_control_transfer(libusb_device_handle *h, uint8_t type, uint8_t reque
 }
 int libusb_kernel_driver_active(libusb_device_handle *h, int i)
 {
-    assert(h == &handle && !i);
-    return 0;
+    assert(h == &handle && i >= 0 && i < 4);
+    return i != 3;
 }
 int libusb_claim_interface(libusb_device_handle *h, int i)
 {
-    assert(h == &handle && !i);
+    assert(h == &handle && i == 3 && !claimed);
+    claimed = 1;
     return 0;
 }
 int libusb_release_interface(libusb_device_handle *h, int i)
 {
-    assert(h == &handle && !i);
+    assert(h == &handle && i == 3 && claimed);
+    claimed = 0;
     return 0;
 }
 int libusb_clear_halt(libusb_device_handle *h, unsigned char ep)
 {
-    (void)ep;
-    assert(h == &handle);
+    assert(h == &handle && (ep == 0x03 || ep == 0x83));
     return 0;
 }
 
@@ -159,7 +188,7 @@ int libusb_bulk_transfer(libusb_device_handle *h, unsigned char ep, unsigned cha
                          int length, int *done, unsigned timeout)
 {
     static uint32_t now;
-    assert(h == &handle && length >= 0);
+    assert(h == &handle && claimed && length >= 0);
     *done = 0;
     if (ep == 0x03) {
         assert(out_len < 0 && length <= 64);
@@ -205,7 +234,7 @@ int main(void)
     assert(LIBMTP_Detect_Raw_Devices(&raw, &count) == LIBMTP_ERROR_NONE && count == 1);
     LIBMTP_mtpdevice_t *dev = LIBMTP_Open_Raw_Device(raw);
     free(raw);
-    assert(dev && dev->storage);
+    assert(dev && dev->storage && claimed);
     LIBMTP_file_t *file = LIBMTP_Get_Filelisting_With_Callback(dev, NULL, NULL);
     if (!file) LIBMTP_Dump_Errorstack(dev);
     assert(file && !file->next && file->item_id && file->storage_id == dev->storage->id);
@@ -213,9 +242,10 @@ int main(void)
     unsigned received = 0;
     assert(!LIBMTP_Get_File_To_Handler(dev, file->item_id, receive, &received, NULL, NULL));
     assert(received == sizeof project);
-    printf("libmtp %s: discovered, listed and verified %s (%u bytes)\n",
+    printf("libmtp %s: 1209:0001 interface 3 EP3, listed and verified %s (%u bytes)\n",
            LIBMTP_VERSION_STRING, file->filename, received);
     LIBMTP_destroy_file_t(file);
     LIBMTP_Release_Device(dev);
+    assert(!claimed);
     return 0;
 }
