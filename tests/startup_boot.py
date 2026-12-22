@@ -15,8 +15,9 @@ import sys
 root = Path(__file__).resolve().parents[1]
 job, build, out = map(Path, sys.argv[1:4])
 mode = sys.argv[4] if len(sys.argv) > 4 else 'normal'
-assert mode in ('normal', 'broken', 'invalid', 'edited', 'reference', 'corrupt', 'oversize')
-recovery = mode in ('broken', 'invalid', 'corrupt', 'oversize')
+missing = {'invalid': 'buttons.bc', 'missing-code': 'moon.bc', 'missing-module': 'moon.pi'}
+assert mode in ('normal', 'broken', 'edited', 'reference', 'corrupt', 'oversize') or mode in missing
+recovery = mode in ('broken', 'corrupt', 'oversize') or mode in missing
 out.mkdir()
 flash = bytearray((job/'emulated.bin').read_bytes())
 sys.path.insert(0, str(root/'base/tools'))
@@ -59,8 +60,8 @@ if mode == 'oversize':
     struct.pack_into('<I', replacement, 12, 0xfffffffc)
     flash[start:start+32] = replacement
     pkg.sfc(flash, start, 32, 0x4000, pkg.KEY)
-if mode == 'invalid' and catalogue:
-    c4_image.rename_visible(flash, 'buttons.bc', 'Buttons.bc')
+if mode in missing and catalogue:
+    c4_image.rename_visible(flash, missing[mode], missing[mode].capitalize())
 elif mode == 'broken' and catalogue:
     pos = roots['startup.fs']
     flash[pos:pos+256] = b'\xff'*256
@@ -132,6 +133,13 @@ else:
         remaining[task] = next((i for i in range(0,n,4) if ram[pos+i:pos+i+4] != mark), n)
         pos += n
     assert pos == base+length and min(remaining.values()) > 0
+    bounds = {x[7]: int(x[1],16)-0x1c00000 for line in symbols.splitlines()
+              if len(x := line.split()) == 8 and x[6] == 'ABS'}
+    for task, prefix in [('main','_ustack'), ('irq','_sstack')]:
+        lo, high = bounds[prefix+'_lo'], bounds[prefix+'_top']
+        remaining[task] = next((i-lo for i in range(lo, high, 4)
+                                if ram[i:i+4] != b'PSTK'), high-lo)
+        assert remaining[task] > 0, task
     (out/'stacks.txt').write_text(''.join(f'{k} {v}\n' for k,v in remaining.items()))
     if mode != 'reference':
         assert value('launch', 38*8) == (0 if mode == 'edited' else 3)

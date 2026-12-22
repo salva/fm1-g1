@@ -151,7 +151,11 @@ static void walk(unsigned parent)
         if (folder) {
             assert(!size && !request(0x1009, 1, h, 0, 0, 0x2009));
             walk(h);
-        } else if (j >= MTP_JOURNAL) {
+        } else
+#if !G1_CATALOGUE
+        if (j >= MTP_JOURNAL)
+#endif
+        {
             assert(transaction(0x1009, 1, h) == size);
             assert(fwrite(wire+12, 1, size, stdout) == size);
         }
@@ -164,9 +168,15 @@ static unsigned check_extents(void)
     assert(transaction(0x9801, 1, 0x3001) > 4);
     assert(request(0x9802, 2, 0xdc0b, 0x3001, 0, MTP_OK) > 4);
     total = list(0, 0, all);
+#if G1_CATALOGUE
+    assert(total > fs_pins.count);
+#else
     assert(total == MTP_JOURNAL + fs_pins.count + FS_DRAWERS);
+#endif
     assert(!request(0x1007, 3, ~0u, 0, all[0], 0x201a));
+#if !G1_CATALOGUE
     storage_pause(1);
+#endif
     walk(0);
     storage_pause(0);
     for (unsigned i = 0; i < total; ++i) assert(seen[i]);
@@ -182,7 +192,14 @@ int main(int argc, char **argv)
         FILE *f = fopen(argv[1], "rb");
         assert(f && fread(flash, 1, sizeof flash, f) == sizeof flash && fgetc(f) == EOF);
         fclose(f);
+#if G1_CATALOGUE
+        unsigned bytes = fread(volume, 1, sizeof volume, stdin);
+        for (unsigned k = 0; k < 35; ++k) fs.names[k] = fs_legacy_entry(k);
+        assert(feof(stdin) && !fs_extent_mount(&fs_pins, (const uint8_t *)volume, bytes));
+        assert(!fs_mount() && !fs_catalogue_mount());
+#else
         assert(!fs_mount());
+#endif
     } else {
         assert(argc == 1);
         memset(flash, 255, sizeof flash);
@@ -192,7 +209,7 @@ int main(int argc, char **argv)
         assert(!fs_write(FS_WORK, (const uint8_t *)&work_image, storage.size));
     }
     assert(!fs_read(FS_WORK, collect, 0, -1) && rd32(result) == WORK_MAGIC);
-#ifdef G1_EXTENTS
+#if defined(G1_EXTENTS) && !G1_CATALOGUE
     for (unsigned i = 1; i < FS_KEYS; ++i) assert(!fs_write(i, result, 1));
     unsigned bytes = fread(volume, 1, sizeof volume, stdin);
     assert(feof(stdin) && !fs_extent_mount(&fs_pins, (const uint8_t *)volume, bytes));
