@@ -302,9 +302,11 @@ Use the existing checked handwritten `policy.fs` path. Extend the shared
 SELECT decision to visible readings and absolute edits: preserve layer
 priority only for relative input, fired EDIT only for the readout, held
 EDIT for writes. Keep bounds, side effects and validation in adapters.
-Then extract tap/hold classification for PLAY, REC, SAVE and EDIT where
-it reduces branching without polling the VM every idle scan. Preserve
-unsigned elapsed-time wrap and inclusive thresholds. Keep native delivery
+E1 reuses `policy_select` unchanged. No changed program assets in E1.
+Then evaluate extraction of REC, SAVE and EDIT where it reduces branching
+without polling the VM every idle scan. Keep PLAY native (deferred tap
+`<600`, visibility `>250`). Preserve unsigned time wrap, strict `>` for
+hold thresholds and multiple transitions in one late scan. Keep native delivery
 of previously accepted releases, storage authorization and note lifetime.
 No new parser, VM, build profile or UI changes. Generated policy still
 uses the native build ABI: do not advertise arbitrary policy replacement.
@@ -321,6 +323,21 @@ uses the native build ABI: do not advertise arbitrary policy replacement.
   native ABI by just ignoring CRC differences. Require explicit migration
   for changed stock assets or roll back the batch. Compare linked and
   mapped deltas, written end incl CTL1 <=0x71000, then F.
+* E2 prerequisite for any changed policy: separate Companion
+  `--upgrade-policy` opt-in, compare the **visible binding selected at
+  startup** against the exact frozen stock `policy.bc` bytes before
+  transforming even renamed files. Validate all other assets normally,
+  require a known target policy/ABI pair, replace only the matched payload,
+  never accept unknown/custom mismatches. Revalidate complete graph and
+  target dependencies. Test opt-out rejection, stock upgrade from both
+  backups and C4, renamed binding, edited startup, unrelated asset,
+  CTL1 coexistence, same-version reinstall and downgrade rejection.
+  Plan → assert Q4 → loader → hashed simulated snapshot → verify → Rust
+  songs and complete graph (only expected policy change) → strict startup.
+  Actual mapped end `0x4000 + kernel_offset(app) + len(volume)` includes
+  installed CTL1; preserve SPL, factory and cleared staging sectors.
+  Reject E2 before introducing this machinery if measurement shows no
+  simplification or net benefit.
 * Alternative raw font/zone relocation: font use in recovery, ABI and
   admission costs must be proven first. Moving the 7544-byte font or
   5696-byte hot decoder table without compression saves no total flash.
