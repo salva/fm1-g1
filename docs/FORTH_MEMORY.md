@@ -110,7 +110,9 @@ low address immediately after RAM code                     high address
 | DLL? | state | bytecode | scratch |        (illustrative, not partitions)
 ```
 
-1. Control is the single writer of the region ledger. Open/close requests
+1. The native supervisor on the Control task is the single writer of the
+   region ledger. Forth chooses layouts and requests lifetimes, but a
+   trapped VM cannot be responsible for executing teardown. Open/close requests
    from Render and services complete through their mailboxes. Never wait
    for Render from a scan. A cancellation or fence can drain and release
    already granted leases without needing another normal application turn.
@@ -134,6 +136,9 @@ low address immediately after RAM code                     high address
 5. References are typed `(region, generation, offset)` handles or verified
    lexical fields. Only native adapters may borrow a physical address.
    Pins survive worker handoff, VM suspension, storage completion and DMA.
+   Give each borrow its own single-use identity. If two workers hold A and
+   B, a duplicate completion of A must never consume B, even after the
+   pin slot has been reused. Refuse acquisition before identity wrap.
    Close rejects new borrows, waits asynchronously for the last return,
    invalidates the generation and returns the interval. No handle escapes
    to a longer-lived object without an explicit pin. A failed initialization

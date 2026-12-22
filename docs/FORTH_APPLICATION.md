@@ -157,6 +157,18 @@ or frame counts. Distinguish milliseconds, audio ticks, sample position and
 visual `dt`. A delayed scan evaluates crossing holds once, in priority order;
 it never replays missed frames or a queue of synthetic millisecond ticks.
 
+Event handlers are ordinary bounded words called in scan order. Keep
+operands on the stack only for the current call. A handler that requests
+work records a ticket and returns; a later handler matches the completion
+to that ticket, not to whichever page happens to be visible. No task,
+event allocation or suspended Control stack per handler.
+
+During migration a legacy adapter may itself need the policy interpreter.
+End the current VM invocation at a verified empty-stack boundary **before**
+calling such an adapter. Resume at the next action in the same logical
+scan with the original input sample and remaining fuel. Never replay a
+completed effect, permit a scheduler wait here or grant fresh fuel.
+
 The runtime retains `app_loop`'s mandatory service pass, watchdog, LCD
 publication and transport safety checks even if Forth asks for nothing.
 It supplies a frame opportunity, never grants direct surface ownership to
@@ -193,6 +205,9 @@ programs are still valid. Reconcile held keys, stale packets, pending durable
 results and service generations **before** `app.resume`; invalidate display
 history for the next full repaint. A committed load or a changed image
 requires restart. No script can cancel the native recovery route.
+During fault drainage native ingress still reconciles physical releases
+and services worker wakeups. A GC worker waiting for silence must not be
+stranded by a stale held key from the last successful scan.
 
 ### One scan, ordered effects
 
@@ -453,6 +468,17 @@ slot generation. Preserve the three-second window and immediate save to an
 empty slot. A busy engine cannot authorize a destructive operation. Storage
 revalidates eligibility at acceptance. A durable load blocks every autosave
 until native quiesce/restart, even if Control fails before seeing the result.
+Increment the slot revision on logical replacement or deletion, not when
+GC merely relocates the same bytes. Compare elapsed milliseconds unsigned:
+3000 still confirms, 3001 expires. Even a turn clamped at slot 1 or 32
+invalidates confirmation.
+
+On acceptance copy the operation, slot and ticket out of the browser and
+retire its arena. The root retains the release gate and `SAVING` display
+while the independent request is pending. A reserved COPY that could not
+capture immediately has **not** posted a write. Recheck eligibility on the
+16 ms admission cadence; cancel if playback intervened. Once posted, do
+not submit again; process completions independently of the admission timer.
 
 Keep the native single capture image and [comparison protocol](../app/rtos/storage.h).
 Interrupted capture is `retry`, not success. A changed image stays dirty;
