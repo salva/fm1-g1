@@ -1,0 +1,21 @@
+project=0 first=1 confirm=0 toast=PROJECT SAVED
+G1FS: free=509 busy=0 blocked=0
+project=0 first=1 confirm=0 toast=PROJECT SAVED
+G1FS: free=509 busy=0 blocked=0
+project=1 first=1 confirm=2 toast=01 EDIT LOAD
+G1FS: free=509 busy=0 blocked=0
+project=1 first=1 confirm=3 toast=01 REC DELETE
+G1FS: free=509 busy=0 blocked=0
+project=1 first=1 confirm=0 toast=01 EDIT SAVE REC
+G1FS: free=509 busy=0 blocked=0
+project=1 first=1 confirm=3 toast=01 REC DELETE
+G1FS: free=509 busy=0 blocked=0
+project=1 first=1 confirm=0 toast=01 EDIT SAVE REC
+G1FS: free=509 busy=0 blocked=0
+project=1 first=1 confirm=3 toast=01 REC DELETE
+G1FS: free=509 busy=0 blocked=0
+  ok restarts == 0
+project=32 first=1 confirm=0 toast=32 EMPTY SAVE
+G1FS: free=509 busy=0 blocked=0
+project=32 first=1 confirm=0 toast=32 EMPTY SAVE
+G1FS: free=509 busy=0 blocked=0

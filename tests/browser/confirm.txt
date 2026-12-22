@@ -1,0 +1,41 @@
+wait 1000
+press EDIT
+tap SAVE
+release EDIT
+wait 100
+# Hold through COPY completion. A partial release must not re-enter.
+press SAVE
+wait 900
+ring
+press EDIT
+release SAVE
+tap SAVE
+ring
+release EDIT
+wait 100
+expect project1 1
+press EDIT
+tap SAVE
+release EDIT
+wait 100
+# Changing action replaces the pending request. Even clamped movement
+# cancels it, so the next REC cannot delete.
+tap EDIT
+ring
+tap REC
+ring
+turn SELECT -1
+ring
+tap REC
+ring
+wait 3100
+ring
+tap REC
+ring
+expect project1 1
+expect restarts 0
+turn SELECT 33 10
+ring
+tap EDIT
+tap REC
+ring

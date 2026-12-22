@@ -1,0 +1,56 @@
+wait 1000
+press EDIT
+tap SAVE
+release EDIT
+wait 100
+ring
+turn SELECT -1
+ring
+tap SAVE
+wait 900
+ring
+expect project1 1
+press EDIT
+tap SAVE
+release EDIT
+wait 100
+ring
+tap SAVE
+ring
+turn SELECT 1
+ring
+tap EDIT
+ring
+turn SELECT -1
+tap REC
+ring
+wait 3100
+ring
+tap REC
+ring
+tap HOME
+ring
+wait 100
+expect project1 1
+press EDIT
+tap SAVE
+release EDIT
+wait 100
+ring
+tap EDIT
+ring
+tap EDIT
+wait 1000
+expect restarts 1
+ring
+press EDIT
+tap SAVE
+release EDIT
+wait 100
+ring
+tap REC
+ring
+tap REC
+wait 500
+expect project1 0
+ring

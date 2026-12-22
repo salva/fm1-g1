@@ -1,0 +1,17 @@
+project=0 first=0 confirm=0 toast=G1 DEV
+G1FS: free=510 busy=0 blocked=0
+project=0 first=0 confirm=0 toast=SAVED
+G1FS: free=506 busy=0 blocked=0
+project=0 first=0 confirm=0 toast=SAVED
+G1FS: free=506 busy=0 blocked=0
+project=1 first=0 confirm=0 toast=
+G1FS: free=502 busy=0 blocked=0
+project=1 first=0 confirm=0 toast=01 EMPTY SAVE
+G1FS: free=502 busy=0 blocked=0
+project=2 first=0 confirm=0 toast=02 EMPTY SAVE
+G1FS: free=502 busy=0 blocked=0
+project=0 first=0 confirm=0 toast=HOME
+G1FS: free=502 busy=0 blocked=0
+project=1 first=0 confirm=0 toast=01 EMPTY SAVE
+G1FS: free=502 busy=0 blocked=0
+  ok restarts == 0

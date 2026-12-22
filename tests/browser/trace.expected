@@ -1,0 +1,36 @@
+project=1 first=0 confirm=0 toast=01 EMPTY SAVE
+G1FS: free=510 busy=0 blocked=0
+project=1 first=0 confirm=0 toast=01 EMPTY SAVE
+G1FS: free=510 busy=0 blocked=0
+project=0 first=1 confirm=0 toast=PROJECT SAVED
+G1FS: free=509 busy=0 blocked=0
+project=1 first=1 confirm=0 toast=01 EDIT SAVE REC
+G1FS: free=509 busy=0 blocked=0
+project=1 first=1 confirm=1 toast=01 SAVE REPLACE
+G1FS: free=509 busy=0 blocked=0
+project=2 first=1 confirm=0 toast=02 EMPTY SAVE
+G1FS: free=509 busy=0 blocked=0
+project=2 first=1 confirm=0 toast=02 EMPTY SAVE
+G1FS: free=509 busy=0 blocked=0
+project=1 first=1 confirm=3 toast=01 REC DELETE
+G1FS: free=509 busy=0 blocked=0
+project=1 first=1 confirm=0 toast=01 EDIT SAVE REC
+G1FS: free=509 busy=0 blocked=0
+project=1 first=1 confirm=3 toast=01 REC DELETE
+G1FS: free=509 busy=0 blocked=0
+project=0 first=1 confirm=0 toast=HOME
+G1FS: free=509 busy=0 blocked=0
+project=1 first=1 confirm=0 toast=01 EDIT SAVE REC
+G1FS: free=509 busy=0 blocked=0
+project=1 first=1 confirm=2 toast=01 EDIT LOAD
+G1FS: free=509 busy=0 blocked=0
+  restart (plat_restart) at 6479 ms
+  ok restarts == 1
+project=0 first=1 confirm=0 toast=G1 DEV
+G1FS: free=508 busy=0 blocked=0
+project=1 first=1 confirm=0 toast=01 EDIT SAVE REC
+G1FS: free=508 busy=0 blocked=0
+project=1 first=1 confirm=3 toast=01 REC DELETE
+G1FS: free=508 busy=0 blocked=0
+project=0 first=0 confirm=0 toast=DELETED
+G1FS: free=503 busy=0 blocked=0

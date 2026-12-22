@@ -1,0 +1,21 @@
+# A sounding MIDI voice rejects the chord. Ending the note with SAVE
+# still down must neither enter nor leak a hold or normal SAVE release.
+wait 1000
+midi 90 3C 7F
+wait 100
+press EDIT
+press SAVE
+wait 100
+ring
+midi 80 3C 00
+release EDIT
+wait 2000
+ring
+release SAVE
+wait 300
+ring
+press EDIT
+tap SAVE
+release EDIT
+wait 100
+ring

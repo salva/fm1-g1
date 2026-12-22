@@ -1,0 +1,53 @@
+wait 1000
+# SAVE first is not an entry chord.
+press SAVE
+press EDIT
+wait 100
+ring
+release EDIT
+release SAVE
+wait 1000
+# A held key vetoes entry. Its release cannot synthesize a SAVE edge.
+key 9 down
+press EDIT
+press SAVE
+wait 100
+ring
+key 9 up
+wait 100
+ring
+release SAVE
+release EDIT
+wait 1500
+# Hold SAVE well past the normal hold action. Drain SELECT and REC
+# until the last key (not merely the last button) is released.
+press EDIT
+press SAVE
+release EDIT
+wait 2000
+turn SELECT 1
+key 9 down
+release SAVE
+tap REC
+turn SELECT 1
+ring
+key 9 up
+wait 100
+ring
+turn SELECT 1
+ring
+# HOME closes the browser but still consumes a new chord until all up.
+press HOME
+press EDIT
+release HOME
+tap SAVE
+ring
+release EDIT
+wait 100
+press EDIT
+tap SAVE
+release EDIT
+wait 100
+ring
+expect project1 0
+expect restarts 0
