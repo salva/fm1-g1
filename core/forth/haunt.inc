@@ -31,6 +31,10 @@ static void haunt_draw(const Vis *vis)
         (void *)&wisp_x,
         (void *)&wisp_y,
     };
+#ifdef G1_SYSTEM
+    const uint8_t *code = g1_forth_file(SYS_HAUNT);
+    if (!code) return;
+#else
     static const uint8_t code[] = {
         147,14,(((offsetof(Art,haunt.gh))&255)+0*sizeof(char[(uint32_t)(offsetof(Art,haunt.gh))<65536?1:-1])),((offsetof(Art,haunt.gh))>>8),129,13,70,(((offsetof(Vis,dt))&255)+0*sizeof(char[(uint32_t)(offsetof(Vis,dt))<65536?1:-1])),((offsetof(Vis,dt))>>8),138,13,70,(((offsetof(Vis,t))&255)+0*sizeof(char[(uint32_t)(offsetof(Vis,t))<65536?1:-1])),((offsetof(Vis,t))>>8),123,13,
         14,(((offsetof(Vis,k))&255)+0*sizeof(char[(uint32_t)(offsetof(Vis,k))<65536?1:-1])),((offsetof(Vis,k))>>8),161,66,10,47,13,14,(((offsetof(Vis,k))&255)+0*sizeof(char[(uint32_t)(offsetof(Vis,k))<65536?1:-1])),((offsetof(Vis,k))>>8),162,66,10,43,13,
@@ -365,5 +369,6 @@ static void haunt_draw(const Vis *vis)
         42,7,144,65,112,69,9,41,224,89,38,69,9,42,217,112,
         69,198,206,112,29,186,12,89,163,42,130,254,139,1,
     };
+#endif
     art_run(code, vis, globals, art_native);
 }

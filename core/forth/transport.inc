@@ -21,6 +21,10 @@ static void draw_seq_mark(void)
         (void *)&layer_rec_was,
         (void *)&st.steps,
     };
+#ifdef G1_SYSTEM
+    const uint8_t *code = g1_forth_file(SYS_TRANSPORT);
+    if (!code) return;
+#else
     static const uint8_t code[] = {
         144,70,(((offsetof(SeqInfo,mode))&255)+0*sizeof(char[(uint32_t)(offsetof(SeqInfo,mode))<65536?1:-1])),((offsetof(SeqInfo,mode))>>8),5,(((SEQ_LOOP)&255)+0*sizeof(char[(uint32_t)(SEQ_LOOP)<256?1:-1])),54,255,5,2,114,0,254,35,2,205,
         0,161,55,144,70,(((offsetof(SeqInfo,nsteps))&255)+0*sizeof(char[(uint32_t)(offsetof(SeqInfo,nsteps))<65536?1:-1])),((offsetof(SeqInfo,nsteps))>>8),161,51,59,255,21,2,248,0,161,
@@ -56,5 +60,6 @@ static void draw_seq_mark(void)
         85,198,27,86,198,27,161,184,18,5,(((G_MAX)&255)+0*sizeof(char[(uint32_t)(G_MAX)<256?1:-1])),176,13,89,7,111,
         67,86,28,85,86,87,184,18,1,
     };
+#endif
     art_run(code, NULL, globals, transport_native);
 }

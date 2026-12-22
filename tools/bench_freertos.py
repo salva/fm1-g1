@@ -34,6 +34,23 @@ def telemetry(elf, dump, scheduled, require_loop=True, max_input_us=None):
         names.extend(['control.4', 'scan.1', 'scan.2', 'scan.3'])
     stats = {name: word(name) for name in names}
     print(stats)
+    if 'g1_forth_file.current' in offsets:
+        # A failed load skips the drawing. A blank frame can look very fast,
+        # so check the actual decompressed programs, not just the FPS counter.
+        from g1fs_system import FILES, MODULES
+        prefix = 'g1_forth_file.'
+        for tag, slot, expected in [('current', 'art', MODULES),
+                                    ('have_buttons', 'buttons', ('buttons',)),
+                                    ('have_transport', 'transport', ('transport',))]:
+            key = ram[offsets[prefix + tag]]
+            if not 1 <= key <= len(FILES) or FILES[key - 1] not in expected:
+                raise ValueError(f'G1FS {slot}: invalid or missing cache tag {key}')
+            name = FILES[key - 1]
+            raw = (elf.parent / 'forth-raw' / (name + '.bin')).read_bytes()
+            start = offsets[prefix + slot]
+            if ram[start:start + len(raw)] != raw:
+                raise ValueError(f'G1FS {name}: decompressed bytes differ')
+            print(f'G1FS {name}: {len(raw)} bytes verified in RAM')
     if (not stats['pf_blocks'] or not stats['pf.0'] or (require_loop and not stats['loop_gen'])
             or stats['ev_overflows'] or stats['fm1_lcd_timeouts']):
         raise ValueError('Missing workload or firmware error; inspect the RAM dump')

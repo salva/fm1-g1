@@ -15,6 +15,10 @@ uint32_t h1_button_leds(void)
         (void *)&st.keys[3],
         (void *)&st.octave,
     };
+#ifdef G1_SYSTEM
+    const uint8_t *code = g1_forth_file(SYS_BUTTONS);
+    if (!code) return 0;
+#else
     static const uint8_t code[] = {
         161,120,2,49,0,144,70,(((offsetof(SeqInfo,mode))&255)+0*sizeof(char[(uint32_t)(offsetof(SeqInfo,mode))<65536?1:-1])),((offsetof(SeqInfo,mode))>>8),5,(((SEQ_LOOP)&255)+0*sizeof(char[(uint32_t)(SEQ_LOOP)<256?1:-1])),54,255,5,2,139,
         0,254,22,144,70,(((offsetof(SeqInfo,playing))&255)+0*sizeof(char[(uint32_t)(offsetof(SeqInfo,playing))<65536?1:-1])),((offsetof(SeqInfo,playing))>>8),255,5,5,(((H1_BTN_PLAY)&255)+0*sizeof(char[(uint32_t)(H1_BTN_PLAY)<256?1:-1])),2,42,0,144,70,
@@ -30,6 +34,7 @@ uint32_t h1_button_leds(void)
         (((LOOP_ARMED)&255)+0*sizeof(char[(uint32_t)(LOOP_ARMED)<256?1:-1])),54,146,16,225,29,177,1,195,32,59,80,60,255,5,5,
         (((H1_BTN_REC)&255)+0*sizeof(char[(uint32_t)(H1_BTN_REC)<256?1:-1])),2,42,0,1,
     };
+#endif
     ArtCell local[2] = {{0}}, data[3];
     const uint8_t *ret[2];
     panel_run(code, globals, art_builtin, local, data, ret);

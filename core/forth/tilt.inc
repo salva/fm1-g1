@@ -56,6 +56,10 @@ static void tilt_draw(const Vis *vis)
         (void *)&DT,
         (void *)&BD,
     };
+#ifdef G1_SYSTEM
+    const uint8_t *code = g1_forth_file(SYS_TILT);
+    if (!code) return;
+#else
     static const uint8_t code[] = {
         150,14,(((offsetof(Art,tilt.ball))&255)+0*sizeof(char[(uint32_t)(offsetof(Art,tilt.ball))<65536?1:-1])),((offsetof(Art,tilt.ball))>>8),129,13,70,(((offsetof(Vis,dt))&255)+0*sizeof(char[(uint32_t)(offsetof(Vis,dt))<65536?1:-1])),((offsetof(Vis,dt))>>8),128,13,14,(((offsetof(Vis,k))&255)+0*sizeof(char[(uint32_t)(offsetof(Vis,k))<65536?1:-1])),((offsetof(Vis,k))>>8),161,66,
         10,59,13,14,(((offsetof(Vis,k))&255)+0*sizeof(char[(uint32_t)(offsetof(Vis,k))<65536?1:-1])),((offsetof(Vis,k))>>8),162,66,10,26,13,14,(((offsetof(Vis,k))&255)+0*sizeof(char[(uint32_t)(offsetof(Vis,k))<65536?1:-1])),((offsetof(Vis,k))>>8),163,66,
@@ -350,5 +354,6 @@ static void tilt_draw(const Vis *vis)
         66,17,82,77,(((offsetof(Ball,tx))&255)+0*sizeof(char[(uint32_t)(offsetof(Ball,tx))<256?1:-1])),161,64,147,16,17,82,77,(((offsetof(Ball,ty))&255)+0*sizeof(char[(uint32_t)(offsetof(Ball,ty))<256?1:-1])),161,64,148,
         16,17,82,77,(((offsetof(Ball,drawn))&255)+0*sizeof(char[(uint32_t)(offsetof(Ball,drawn))<256?1:-1])),162,235,59,19,1,
     };
+#endif
     art_run(code, vis, globals, art_native);
 }

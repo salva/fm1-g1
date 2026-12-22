@@ -492,10 +492,12 @@ def generate(draws):
         lines += ['    ' + line for line in d.tables]
         lines.append('    static void *const globals[] = {')
         lines += [f'        (void *)&{name},' for name in d.globals]
-        lines += ['    };', '    static const uint8_t code[] = {']
+        lines += ['    };', '#ifdef G1_SYSTEM',
+                  f'    const uint8_t *code = g1_forth_file(SYS_{d.module.upper()});',
+                  '    if (!code) return;', '#else', '    static const uint8_t code[] = {']
         for start in range(0, len(code), 16):
             lines.append('        ' + ','.join(map(str, code[start:start+16])) + ',')
-        lines += ['    };', '    art_run(code, vis, globals, art_native);', '}']
+        lines += ['    };', '#endif', '    art_run(code, vis, globals, art_native);', '}']
         yield d.module + '.inc', lines
     import panel_forth
     for name, lines, limits in panel_forth.generate(ROOT / 'core/forth', shared, dispatch):

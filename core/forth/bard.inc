@@ -39,6 +39,10 @@ static void bard_draw(const Vis *vis)
         (void *)&INITIAL,
         (void *)&frame_path,
     };
+#ifdef G1_SYSTEM
+    const uint8_t *code = g1_forth_file(SYS_BARD);
+    if (!code) return;
+#else
     static const uint8_t code[] = {
         149,14,(((offsetof(Art,bard))&255)+0*sizeof(char[(uint32_t)(offsetof(Art,bard))<65536?1:-1])),((offsetof(Art,bard))>>8),137,13,70,(((offsetof(Vis,dt))&255)+0*sizeof(char[(uint32_t)(offsetof(Vis,dt))<65536?1:-1])),((offsetof(Vis,dt))>>8),10,65,13,70,(((offsetof(Vis,t))&255)+0*sizeof(char[(uint32_t)(offsetof(Vis,t))<65536?1:-1])),((offsetof(Vis,t))>>8),131,
         13,14,(((offsetof(Vis,k))&255)+0*sizeof(char[(uint32_t)(offsetof(Vis,k))<65536?1:-1])),((offsetof(Vis,k))>>8),161,66,10,136,13,14,(((offsetof(Vis,k))&255)+0*sizeof(char[(uint32_t)(offsetof(Vis,k))<65536?1:-1])),((offsetof(Vis,k))>>8),162,66,10,44,
@@ -426,5 +430,6 @@ static void bard_draw(const Vis *vis)
         125,254,205,163,176,17,115,80,203,68,116,195,28,199,146,70,
         (((offsetof(__typeof__(cr),rear))&255)+0*sizeof(char[(uint32_t)(offsetof(__typeof__(cr),rear))<65536?1:-1])),((offsetof(__typeof__(cr),rear))>>8),69,196,161,182,14,161,176,17,1,
     };
+#endif
     art_run(code, vis, globals, art_native);
 }

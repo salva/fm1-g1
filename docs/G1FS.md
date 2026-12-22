@@ -1,5 +1,43 @@
 # G1FS: perfil implementado 1, mapa USB 2
 
+## Volumen de sistema SYS1
+
+`--freertos --forth` usa dos volúmenes distintos. SYS1 contiene los
+programas Forth de solo lectura y GFP1 los datos de usuario. SYS1 no ocupa
+sectores de GFP1 ni de la reserva de expansión. No se asignan claves del
+usuario, no hay GC en SYS1 y el mapa de copia USB no cambia.
+
+1. La primera pasada del enlazador resuelve offsets y tamaños para PI32v2.
+   `tools/forth_inventory.py` extrae el bytecode de ese ELF provisional.
+   No se publica un paquete de esta pasada.
+2. `tools/g1fs_system.py` comprime cada fichero por separado y genera las
+   claves, tamaños de caché y CRC esperado del directorio. La segunda pasada
+   enlaza el cargador sin los vectores originales. `_g1_system` señala el
+   final alineado de las imágenes de carga de código y datos.
+3. La herramienta entrega `executable.bin` y `system.g1fs` juntos en `g1.bin`,
+   con alineación final de cuatro bytes. El límite de la aplicación se
+   comprueba sobre la suma. El instalador habitual actualiza ambos en el
+   mismo paquete `.fwsc`. No instalar el volumen por separado ni escribirlo
+   con la herramienta de recursos. No hay actualización independiente en
+   caliente ni una segunda copia de recuperación de SYS1.
+
+Cabecera de 16 B: `G1FS`, `SYS1`, cantidad de ficheros y longitud total
+(enteros LE32). Directorio denso, una entrada de 12 B por fichero: clave
+desde 1, offset desde el volumen, tamaño comprimido y tamaño original
+(LE16), CRC32 de los bytes originales (LE32). Orden de `FILES` en
+`tools/g1fs_system.py`. El perfil fija LZSS para todos los ficheros:
+banderas de ocho tokens, bit bajo primero; 0 = literal, 1 = LE16 con
+distancia menos uno en los 12 bits bajos y longitud menos tres en los
+cuatro altos. Las referencias solapadas se copian hacia delante.
+
+`app/g1fs_system.h` coteja el directorio con el ejecutable y valida límites,
+longitud y CRC al abrir. Ante un error no se ejecuta el programa: el dibujo
+afectado se omite o las luces se apagan. Los CRC detectan corrupción, no
+autentican programas de terceros. Solo se admiten programas de la propia
+compilación. Ver [pruebas y consumo de memoria](PANEL_FORTH.md).
+
+## Volumen de usuario GFP1
+
 ## Geometría y primer montaje
 
 Se excluyen por completo la imagen actual `[0,0x93000)`, **64 KiB** para

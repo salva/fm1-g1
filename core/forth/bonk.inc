@@ -24,6 +24,10 @@ static void bonk_draw(const Vis *vis)
         (void *)&jit,
         (void *)&ORDER,
     };
+#ifdef G1_SYSTEM
+    const uint8_t *code = g1_forth_file(SYS_BONK);
+    if (!code) return;
+#else
     static const uint8_t code[] = {
         146,14,(((offsetof(Art,bonk))&255)+0*sizeof(char[(uint32_t)(offsetof(Art,bonk))<65536?1:-1])),((offsetof(Art,bonk))>>8),10,36,13,70,(((offsetof(Vis,dt))&255)+0*sizeof(char[(uint32_t)(offsetof(Vis,dt))<65536?1:-1])),((offsetof(Vis,dt))>>8),135,13,70,(((offsetof(Vis,t))&255)+0*sizeof(char[(uint32_t)(offsetof(Vis,t))<65536?1:-1])),((offsetof(Vis,t))>>8),10,
         32,13,14,(((offsetof(Vis,k))&255)+0*sizeof(char[(uint32_t)(offsetof(Vis,k))<65536?1:-1])),((offsetof(Vis,k))>>8),161,66,10,54,13,14,(((offsetof(Vis,k))&255)+0*sizeof(char[(uint32_t)(offsetof(Vis,k))<65536?1:-1])),((offsetof(Vis,k))>>8),162,66,142,
@@ -187,5 +191,6 @@ static void bonk_draw(const Vis *vis)
         68,87,110,177,2,80,29,9,47,68,90,206,29,91,186,11,
         88,71,129,254,174,254,0,1,
     };
+#endif
     art_run(code, vis, globals, art_native);
 }

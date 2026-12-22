@@ -17,6 +17,10 @@
 #define FS_PAGE 0x47503147u   /* G1PG */
 #define FS_VOLUME 0x31504647u
 
+#ifdef G1_SYSTEM
+#include "g1fs_system.h"
+#endif
+
 enum { FS_DATA = 1, FS_ROOT, FS_DELETE, FS_RECLAIM };
 enum { FS_OK, FS_BUSY, FS_SPACE, FS_BAD, FS_IO };
 #ifdef G1_FREERTOS

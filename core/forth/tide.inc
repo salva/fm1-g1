@@ -42,6 +42,10 @@ static void tide_draw(const Vis *vis)
         (void *)&hole_ey,
         (void *)&hole_tw,
     };
+#ifdef G1_SYSTEM
+    const uint8_t *code = g1_forth_file(SYS_TIDE);
+    if (!code) return;
+#else
     static const uint8_t code[] = {
         151,14,(((offsetof(Art,tide.bg))&255)+0*sizeof(char[(uint32_t)(offsetof(Art,tide.bg))<65536?1:-1])),((offsetof(Art,tide.bg))>>8),10,40,13,70,(((offsetof(Vis,dt))&255)+0*sizeof(char[(uint32_t)(offsetof(Vis,dt))<65536?1:-1])),((offsetof(Vis,dt))>>8),132,13,70,(((offsetof(Vis,t))&255)+0*sizeof(char[(uint32_t)(offsetof(Vis,t))<65536?1:-1])),((offsetof(Vis,t))>>8),133,
         13,14,(((offsetof(Vis,k))&255)+0*sizeof(char[(uint32_t)(offsetof(Vis,k))<65536?1:-1])),((offsetof(Vis,k))>>8),161,66,137,13,14,(((offsetof(Vis,k))&255)+0*sizeof(char[(uint32_t)(offsetof(Vis,k))<65536?1:-1])),((offsetof(Vis,k))>>8),163,66,10,112,13,
@@ -278,5 +282,6 @@ static void tide_draw(const Vis *vis)
         66,7,180,66,88,68,7,72,66,144,16,68,227,246,88,68,
         82,83,192,1,254,8,86,87,243,82,182,13,254,0,1,
     };
+#endif
     art_run(code, vis, globals, art_native);
 }

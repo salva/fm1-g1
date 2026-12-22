@@ -28,7 +28,9 @@ Los saltos relativos cortos se amplían hasta estabilizar las distancias.
 Los índices constantes de arrays temporales se incorporan a la dirección.
 El compilador de destino resuelve `offsetof` y los pasos de arrays. Las
 celdas admiten punteros del host sin truncarlos; en PI32v2 ocupan 32 bits.
-Las tablas de `core/forth/` se compilan en flash y no se descomprimen.
+La referencia original ejecutaba las tablas de `core/forth/` desde flash.
+En `more-forth` la compilación para FM-1 las convierte en ficheros
+comprimidos de [G1FS SYS1](G1FS.md#volumen-de-sistema-sys1).
 No hay diccionario, intérprete de texto ni asignación dinámica en el FM-1.
 
 | Programa | Bytes | Locales | Celdas temporales | Pila / retornos |

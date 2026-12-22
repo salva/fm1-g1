@@ -36,6 +36,10 @@ static void turbo_draw(const Vis *vis)
         (void *)&slat,
         (void *)&tear_y,
     };
+#ifdef G1_SYSTEM
+    const uint8_t *code = g1_forth_file(SYS_TURBO);
+    if (!code) return;
+#else
     static const uint8_t code[] = {
         150,14,(((offsetof(Art,turbo))&255)+0*sizeof(char[(uint32_t)(offsetof(Art,turbo))<65536?1:-1])),((offsetof(Art,turbo))>>8),130,13,70,(((offsetof(Vis,dt))&255)+0*sizeof(char[(uint32_t)(offsetof(Vis,dt))<65536?1:-1])),((offsetof(Vis,dt))>>8),10,25,13,70,(((offsetof(Vis,t))&255)+0*sizeof(char[(uint32_t)(offsetof(Vis,t))<65536?1:-1])),((offsetof(Vis,t))>>8),10,
         26,13,14,(((offsetof(Vis,k))&255)+0*sizeof(char[(uint32_t)(offsetof(Vis,k))<65536?1:-1])),((offsetof(Vis,k))>>8),161,66,10,112,13,14,(((offsetof(Vis,k))&255)+0*sizeof(char[(uint32_t)(offsetof(Vis,k))<65536?1:-1])),((offsetof(Vis,k))>>8),162,66,10,
@@ -337,5 +341,6 @@ static void turbo_draw(const Vis *vis)
         27,111,255,5,7,144,65,254,4,7,144,65,31,27,90,207,
         27,234,195,182,30,111,71,10,32,254,175,1,
     };
+#endif
     art_run(code, vis, globals, art_native);
 }

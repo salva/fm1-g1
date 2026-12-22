@@ -40,6 +40,10 @@ static void koi_draw(const Vis *vis)
         (void *)&drop_acc,
         (void *)&drop_i,
     };
+#ifdef G1_SYSTEM
+    const uint8_t *code = g1_forth_file(SYS_KOI);
+    if (!code) return;
+#else
     static const uint8_t code[] = {
         144,14,(((offsetof(Art,koi.fish))&255)+0*sizeof(char[(uint32_t)(offsetof(Art,koi.fish))<65536?1:-1])),((offsetof(Art,koi.fish))>>8),10,79,144,14,(((offsetof(Art,koi.rip))&255)+0*sizeof(char[(uint32_t)(offsetof(Art,koi.rip))<65536?1:-1])),((offsetof(Art,koi.rip))>>8),10,55,144,14,(((offsetof(Art,koi.drop))&255)+0*sizeof(char[(uint32_t)(offsetof(Art,koi.drop))<65536?1:-1])),((offsetof(Art,koi.drop))>>8),
         125,13,70,(((offsetof(Vis,dt))&255)+0*sizeof(char[(uint32_t)(offsetof(Vis,dt))<65536?1:-1])),((offsetof(Vis,dt))>>8),141,13,70,(((offsetof(Vis,t))&255)+0*sizeof(char[(uint32_t)(offsetof(Vis,t))<65536?1:-1])),((offsetof(Vis,t))>>8),129,13,14,(((offsetof(Vis,k))&255)+0*sizeof(char[(uint32_t)(offsetof(Vis,k))<65536?1:-1])),((offsetof(Vis,k))>>8),161,
@@ -288,5 +292,6 @@ static void koi_draw(const Vis *vis)
         51,19,64,97,29,194,182,11,163,176,14,9,100,9,101,194,
         97,29,161,182,11,161,176,14,83,163,42,124,254,181,1,
     };
+#endif
     art_run(code, vis, globals, art_native);
 }

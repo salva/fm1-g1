@@ -33,6 +33,10 @@ static void pip_draw(const Vis *vis)
         (void *)&blink,
         (void *)&wob_ph,
     };
+#ifdef G1_SYSTEM
+    const uint8_t *code = g1_forth_file(SYS_PIP);
+    if (!code) return;
+#else
     static const uint8_t code[] = {
         144,14,(((offsetof(Art,pip))&255)+0*sizeof(char[(uint32_t)(offsetof(Art,pip))<65536?1:-1])),((offsetof(Art,pip))>>8),121,13,70,(((offsetof(Vis,dt))&255)+0*sizeof(char[(uint32_t)(offsetof(Vis,dt))<65536?1:-1])),((offsetof(Vis,dt))>>8),122,239,123,161,140,13,14,
         (((offsetof(Vis,k))&255)+0*sizeof(char[(uint32_t)(offsetof(Vis,k))<65536?1:-1])),((offsetof(Vis,k))>>8),163,66,195,28,198,29,124,13,14,(((offsetof(Vis,k))&255)+0*sizeof(char[(uint32_t)(offsetof(Vis,k))<65536?1:-1])),((offsetof(Vis,k))>>8),162,66,10,
@@ -119,5 +123,6 @@ static void pip_draw(const Vis *vis)
         78,(((offsetof(ArtParticle,life))&255)+0*sizeof(char[(uint32_t)(offsetof(ArtParticle,life))<256?1:-1])),201,29,177,5,184,18,79,71,120,3,129,4,13,93,
         178,2,0,
     };
+#endif
     art_run(code, vis, globals, art_native);
 }

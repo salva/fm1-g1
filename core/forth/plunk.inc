@@ -37,6 +37,10 @@ static void plunk_draw(const Vis *vis)
         (void *)&next_ring,
         (void *)&next_drop,
     };
+#ifdef G1_SYSTEM
+    const uint8_t *code = g1_forth_file(SYS_PLUNK);
+    if (!code) return;
+#else
     static const uint8_t code[] = {
         144,14,(((offsetof(Art,plunk.drop))&255)+0*sizeof(char[(uint32_t)(offsetof(Art,plunk.drop))<65536?1:-1])),((offsetof(Art,plunk.drop))>>8),121,144,14,(((offsetof(Art,plunk.ring))&255)+0*sizeof(char[(uint32_t)(offsetof(Art,plunk.ring))<65536?1:-1])),((offsetof(Art,plunk.ring))>>8),129,13,70,(((offsetof(Vis,dt))&255)+0*sizeof(char[(uint32_t)(offsetof(Vis,dt))<65536?1:-1])),((offsetof(Vis,dt))>>8),126,13,
         70,(((offsetof(Vis,t))&255)+0*sizeof(char[(uint32_t)(offsetof(Vis,t))<65536?1:-1])),((offsetof(Vis,t))>>8),135,13,14,(((offsetof(Vis,k))&255)+0*sizeof(char[(uint32_t)(offsetof(Vis,k))<65536?1:-1])),((offsetof(Vis,k))>>8),161,66,10,64,13,14,(((offsetof(Vis,k))&255)+0*sizeof(char[(uint32_t)(offsetof(Vis,k))<65536?1:-1])),((offsetof(Vis,k))>>8),
@@ -231,5 +235,6 @@ static void plunk_draw(const Vis *vis)
         87,225,29,194,101,27,68,204,232,101,68,214,81,68,184,2,
         79,71,120,254,165,95,91,94,97,81,184,4,0,
     };
+#endif
     art_run(code, vis, globals, art_native);
 }

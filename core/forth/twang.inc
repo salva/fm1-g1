@@ -28,6 +28,10 @@ static void twang_draw(const Vis *vis)
         (void *)&pk_vy,
         (void *)&pk_ang,
     };
+#ifdef G1_SYSTEM
+    const uint8_t *code = g1_forth_file(SYS_TWANG);
+    if (!code) return;
+#else
     static const uint8_t code[] = {
         144,14,(((offsetof(Art,twang))&255)+0*sizeof(char[(uint32_t)(offsetof(Art,twang))<65536?1:-1])),((offsetof(Art,twang))>>8),123,13,70,(((offsetof(Vis,dt))&255)+0*sizeof(char[(uint32_t)(offsetof(Vis,dt))<65536?1:-1])),((offsetof(Vis,dt))>>8),135,13,14,(((offsetof(Vis,k))&255)+0*sizeof(char[(uint32_t)(offsetof(Vis,k))<65536?1:-1])),((offsetof(Vis,k))>>8),161,66,
         10,48,195,8,184,30,5,62,13,14,(((offsetof(Vis,k))&255)+0*sizeof(char[(uint32_t)(offsetof(Vis,k))<65536?1:-1])),((offsetof(Vis,k))>>8),162,66,181,27,
@@ -184,5 +188,6 @@ static void twang_draw(const Vis *vis)
         80,163,64,7,126,67,17,80,164,64,7,92,67,7,228,65,
         86,69,17,254,0,1,
     };
+#endif
     art_run(code, vis, globals, art_native);
 }

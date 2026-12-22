@@ -24,6 +24,10 @@ static void lava_draw(const Vis *vis)
         (void *)&boil,
         (void *)&hoov_turn,
     };
+#ifdef G1_SYSTEM
+    const uint8_t *code = g1_forth_file(SYS_LAVA);
+    if (!code) return;
+#else
     static const uint8_t code[] = {
         144,14,(((offsetof(Art,lava.bl))&255)+0*sizeof(char[(uint32_t)(offsetof(Art,lava.bl))<65536?1:-1])),((offsetof(Art,lava.bl))>>8),122,13,70,(((offsetof(Vis,dt))&255)+0*sizeof(char[(uint32_t)(offsetof(Vis,dt))<65536?1:-1])),((offsetof(Vis,dt))>>8),123,13,14,(((offsetof(Vis,k))&255)+0*sizeof(char[(uint32_t)(offsetof(Vis,k))<65536?1:-1])),((offsetof(Vis,k))>>8),161,66,
         137,13,14,(((offsetof(Vis,k))&255)+0*sizeof(char[(uint32_t)(offsetof(Vis,k))<65536?1:-1])),((offsetof(Vis,k))>>8),162,66,138,13,14,(((offsetof(Vis,k))&255)+0*sizeof(char[(uint32_t)(offsetof(Vis,k))<65536?1:-1])),((offsetof(Vis,k))>>8),163,66,161,28,
@@ -90,5 +94,6 @@ static void lava_draw(const Vis *vis)
         79,15,(((sizeof(LavaBlob))&255)+0*sizeof(char[(uint32_t)(sizeof(LavaBlob))<256?1:-1])),78,(((offsetof(LavaBlob,pop))&255)+0*sizeof(char[(uint32_t)(offsetof(LavaBlob,pop))<256?1:-1])),179,8,68,81,79,15,(((sizeof(LavaBlob))&255)+0*sizeof(char[(uint32_t)(sizeof(LavaBlob))<256?1:-1])),78,(((offsetof(LavaBlob,s))&255)+0*sizeof(char[(uint32_t)(offsetof(LavaBlob,s))<256?1:-1])),198,29,
         177,6,89,29,182,11,79,71,120,3,101,3,0,
     };
+#endif
     art_run(code, vis, globals, art_native);
 }

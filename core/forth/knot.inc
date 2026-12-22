@@ -29,6 +29,10 @@ static void knot_draw(const Vis *vis)
         (void *)&rot,
         (void *)&scale_s,
     };
+#ifdef G1_SYSTEM
+    const uint8_t *code = g1_forth_file(SYS_KNOT);
+    if (!code) return;
+#else
     static const uint8_t code[] = {
         144,13,70,(((offsetof(Vis,algo))&255)+0*sizeof(char[(uint32_t)(offsetof(Vis,algo))<65536?1:-1])),((offsetof(Vis,algo))>>8),15,(((sizeof(KAlgo))&255)+0*sizeof(char[(uint32_t)(sizeof(KAlgo))<256?1:-1])),131,13,70,(((offsetof(Vis,dt))&255)+0*sizeof(char[(uint32_t)(offsetof(Vis,dt))<65536?1:-1])),((offsetof(Vis,dt))>>8),124,13,70,(((offsetof(Vis,t))&255)+0*sizeof(char[(uint32_t)(offsetof(Vis,t))<65536?1:-1])),
         ((offsetof(Vis,t))>>8),132,13,14,(((offsetof(Vis,k))&255)+0*sizeof(char[(uint32_t)(offsetof(Vis,k))<65536?1:-1])),((offsetof(Vis,k))>>8),161,66,139,13,14,(((offsetof(Vis,k))&255)+0*sizeof(char[(uint32_t)(offsetof(Vis,k))<65536?1:-1])),((offsetof(Vis,k))>>8),162,66,133,
@@ -81,5 +85,6 @@ static void knot_draw(const Vis *vis)
         28,29,186,10,81,71,122,254,212,88,161,66,89,161,66,233,
         211,82,177,3,68,198,161,149,16,179,5,68,86,182,8,0,
     };
+#endif
     art_run(code, vis, globals, art_native);
 }

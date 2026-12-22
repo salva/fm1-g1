@@ -40,6 +40,10 @@ static void orbit_draw(const Vis *vis)
         (void *)&big,
         (void *)&comet_t,
     };
+#ifdef G1_SYSTEM
+    const uint8_t *code = g1_forth_file(SYS_ORBIT);
+    if (!code) return;
+#else
     static const uint8_t code[] = {
         150,14,(((offsetof(Art,orbit.fly))&255)+0*sizeof(char[(uint32_t)(offsetof(Art,orbit.fly))<65536?1:-1])),((offsetof(Art,orbit.fly))>>8),10,76,13,70,(((offsetof(Vis,dt))&255)+0*sizeof(char[(uint32_t)(offsetof(Vis,dt))<65536?1:-1])),((offsetof(Vis,dt))>>8),137,13,70,(((offsetof(Vis,t))&255)+0*sizeof(char[(uint32_t)(offsetof(Vis,t))<65536?1:-1])),((offsetof(Vis,t))>>8),10,
         85,13,14,(((offsetof(Vis,k))&255)+0*sizeof(char[(uint32_t)(offsetof(Vis,k))<65536?1:-1])),((offsetof(Vis,k))>>8),161,66,10,86,13,14,(((offsetof(Vis,k))&255)+0*sizeof(char[(uint32_t)(offsetof(Vis,k))<65536?1:-1])),((offsetof(Vis,k))>>8),162,66,10,
@@ -258,5 +262,6 @@ static void orbit_draw(const Vis *vis)
         162,255,3,211,254,1,161,28,211,9,47,217,29,40,93,42,
         166,46,255,3,204,254,1,194,182,15,93,71,134,254,197,1,
     };
+#endif
     art_run(code, vis, globals, art_native);
 }

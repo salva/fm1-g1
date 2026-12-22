@@ -11,6 +11,10 @@ typedef union ArtCell {
 /* s points at argument zero, also the result slot for a returning native. */
 typedef void (*ArtNative)(unsigned id, ArtCell *s);
 
+#ifdef G1_SYSTEM
+const uint8_t *g1_forth_file(unsigned key);
+#endif
+
 /* Trusted assembled firmware only. Foreground, non-reentrant. Compile with
  * -ffp-contract=off. Locals and scratch are not cleared between runs. */
 void art_run(const uint8_t *code, const Vis *vis, void *const *globals, ArtNative native);

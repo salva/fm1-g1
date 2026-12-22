@@ -101,10 +101,12 @@ def generate(root, shared, dispatch):
         else:
             lines += dispatch('transport_native', local, False) + ['static void draw_seq_mark(void)', '{']
         lines += ['    static void *const globals[] = {', *[f'        (void *)&{g},' for g in globals_],
-                  '    };', '    static const uint8_t code[] = {']
+                  '    };', '#ifdef G1_SYSTEM', f'    const uint8_t *code = g1_forth_file(SYS_{name.upper()});',
+                  '    if (!code) return 0;' if control else '    if (!code) return;',
+                  '#else', '    static const uint8_t code[] = {']
         for i in range(0, len(code), 16):
             lines.append('        ' + ','.join(code[i:i+16]) + ',')
-        lines.append('    };')
+        lines += ['    };', '#endif']
         if control:
             lines += [f'    ArtCell local[{len(slots)}] = {{{{0}}}}, data[{max(depth, 1)}];',
                       f'    const uint8_t *ret[{max(ret, 1)}];',

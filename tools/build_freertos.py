@@ -66,7 +66,13 @@ config.write_text(text.replace(original, '''o2 = ["../core/*.c", "rtos/kernel/ta
 include = ["rtos", "rtos/kernel/include"]
 device_include = ["rtos/freestanding"]
 asm = ["../base/ble/shim/ctx.S"]'''))
-result = subprocess.run([sys.executable, str(base / 'tools/build.py'), str(app), *build_args])
+command = [sys.executable, str(base / 'tools/build.py'), str(app), *build_args]
+if forth and '--host' not in sys.argv:
+    import g1fs_system
+    g1fs_system.install_hook(target)
+    subprocess.run(command, check=True)
+    g1fs_system.stage(target)
+result = subprocess.run(command)
 if result.returncode:
     sys.exit(result.returncode)
 

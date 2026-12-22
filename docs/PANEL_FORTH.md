@@ -30,11 +30,13 @@ el destino. No hay intérprete de texto ni diccionario en el FM-1.
 
 ## Carga bajo demanda
 
-Cada programa es un vector `static const` independiente en flash XIP.
-Al entrar, el PC de la VM apunta al primer byte del programa solicitado;
-el procesador trae las líneas de flash según las necesita. No hay copia de
-todos los programas al arrancar, ni una copia RAM por instrumento. La caché
-del chip puede retener líneas; no hay una operación de descarga explícita.
+En el FM-1 los programas son ficheros independientes del volumen de sistema
+[G1FS SYS1](G1FS.md#volumen-de-sistema-sys1). Se comprimen en el ordenador.
+La primera llamada lee el fichero, lo descomprime y comprueba su CRC antes
+de entrar en la VM. Las siguientes reutilizan la copia hasta cambiar de
+instrumento. No se cargan todos al arrancar. La compilación de referencia
+para el host conserva vectores locales: sus offsets y punteros no tienen
+las dimensiones de PI32v2.
 
 Render usa el espacio de trabajo de las animaciones **después** de volver
 del dibujo para ejecutar `transport`. Control puede interrumpir Render
@@ -43,10 +45,10 @@ de Control (2 + 3 + 2 celdas de 4 B en PI32v2, sin contar llamadas C).
 No puede usar el área temporal de dibujo, bucles ni operaciones gráficas.
 No invocar la VM desde audio ni desde otras interrupciones.
 
-Si en el futuro se comprimen programas, comparar cada `.bin` por separado
-e incluir en el coste el índice, el decodificador y el espacio de trabajo.
-No sustituir el código de Render suspendido: su PC y sus retornos apuntan
-al programa activo. Control necesita acceso independiente incluso entonces.
+Solo Render puede sustituir la animación, y solo al entrar en otro dibujo,
+después de retornar de la VM anterior. El PC y los retornos de un dibujo
+suspendido permanecen válidos aunque Control cambie de instrumento. Las
+luces y el indicador tienen cada uno su propia caché de código.
 
 ## Reproducir
 
@@ -56,13 +58,26 @@ python3 tools/compile_art.py --check
 python3 tests/artforth.py
 G1_FORTH=1 sh tests/run_rtos.sh
 ./build.sh --freertos --forth --release 0.2.0
-python3 tools/forth_inventory.py build/freertos-forth/app/build/g1.elf --export build/forth-raw
+out=build/freertos-forth/app/build
+python3 tools/forth_inventory.py "$out/system.g1fs" --export build/forth-raw
+python3 tests/g1fs_system.py "$out"
 ```
 
-El inventario comprueba la ubicación de los 18 programas en el ELF de
-destino. Los binarios exportados contienen los offsets reales de PI32v2;
+El inventario extrae los 18 ficheros de SYS1. Los binarios exportados contienen los offsets reales de PI32v2;
 no son módulos independientes de sus tablas de enlaces. Los listados de
 las animaciones conservan la traducción optimizada del C comentado.
+
+## Mediciones
+
+Con SYS1, el ejecutable de dos núcleos ocupa 461 360 B y el volumen
+42 862 B (232 B de directorio incluidos). Con dos bytes de alineación,
+la imagen ocupa 504 224 B. El ahorro neto es de 8404 B frente a `3471398`;
+la SRAM estática aumenta en 6880 B. Quedan 43 568 B tras reservar 8192 B.
+El ensayo de grabación en emulador estricto dio 4803 µs de intervalo máximo
+de entrada, sin mitades de audio tardías, desbordamientos ni timeouts LCD.
+El volcado de RAM coincidió con el bytecode de COZY, luces e indicador.
+En la frase MIDI USB de los 16 instrumentos, 37,25 FPS de media y 5993 µs
+de intervalo máximo de entrada (PLUNK/HALL); todos por debajo de 8000 µs.
 
 En `3471398`, 51 981 B de bytecode (197 B de luces y 521 B de transporte).
 Imagen de dos núcleos: 512 628 B frente a 513 628 B en `f840a9b`, con

@@ -30,6 +30,10 @@ static void ink_draw(const Vis *vis)
         (void *)&col_n,
         (void *)&splay,
     };
+#ifdef G1_SYSTEM
+    const uint8_t *code = g1_forth_file(SYS_INK);
+    if (!code) return;
+#else
     static const uint8_t code[] = {
         144,14,(((offsetof(Art,ink))&255)+0*sizeof(char[(uint32_t)(offsetof(Art,ink))<65536?1:-1])),((offsetof(Art,ink))>>8),10,33,13,70,(((offsetof(Vis,dt))&255)+0*sizeof(char[(uint32_t)(offsetof(Vis,dt))<65536?1:-1])),((offsetof(Vis,dt))>>8),132,13,70,(((offsetof(Vis,t))&255)+0*sizeof(char[(uint32_t)(offsetof(Vis,t))<65536?1:-1])),((offsetof(Vis,t))>>8),10,
         26,13,14,(((offsetof(Vis,k))&255)+0*sizeof(char[(uint32_t)(offsetof(Vis,k))<65536?1:-1])),((offsetof(Vis,k))>>8),162,66,10,34,13,14,(((offsetof(Vis,k))&255)+0*sizeof(char[(uint32_t)(offsetof(Vis,k))<65536?1:-1])),((offsetof(Vis,k))>>8),163,66,133,
@@ -115,5 +119,6 @@ static void ink_draw(const Vis *vis)
         80,7,96,64,68,82,202,68,86,81,7,96,64,68,83,202,
         68,201,84,186,12,0,
     };
+#endif
     art_run(code, vis, globals, art_native);
 }

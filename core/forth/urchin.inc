@@ -33,6 +33,10 @@ static void urchin_draw(const Vis *vis)
         (void *)&phase2,
         (void *)&EYES,
     };
+#ifdef G1_SYSTEM
+    const uint8_t *code = g1_forth_file(SYS_URCHIN);
+    if (!code) return;
+#else
     static const uint8_t code[] = {
         149,14,(((offsetof(Art,urchin.cs_tab))&255)+0*sizeof(char[(uint32_t)(offsetof(Art,urchin.cs_tab))<65536?1:-1])),((offsetof(Art,urchin.cs_tab))>>8),10,24,149,14,(((offsetof(Art,urchin.echo))&255)+0*sizeof(char[(uint32_t)(offsetof(Art,urchin.echo))<65536?1:-1])),((offsetof(Art,urchin.echo))>>8),125,13,70,(((offsetof(Vis,dt))&255)+0*sizeof(char[(uint32_t)(offsetof(Vis,dt))<65536?1:-1])),((offsetof(Vis,dt))>>8),121,
         13,14,(((offsetof(Vis,k))&255)+0*sizeof(char[(uint32_t)(offsetof(Vis,k))<65536?1:-1])),((offsetof(Vis,k))>>8),164,66,137,161,138,13,70,(((offsetof(Vis,fresh))&255)+0*sizeof(char[(uint32_t)(offsetof(Vis,fresh))<65536?1:-1])),((offsetof(Vis,fresh))>>8),255,104,161,
@@ -109,5 +113,6 @@ static void urchin_draw(const Vis *vis)
         182,9,101,87,232,69,102,87,232,69,87,8,41,92,143,62,
         29,194,182,9,161,176,12,82,71,123,3,215,3,1,
     };
+#endif
     art_run(code, vis, globals, art_native);
 }

@@ -36,6 +36,10 @@ static void cozy_draw(const Vis *vis)
         (void *)&rec_ph,
         (void *)&lamp_v,
     };
+#ifdef G1_SYSTEM
+    const uint8_t *code = g1_forth_file(SYS_COZY);
+    if (!code) return;
+#else
     static const uint8_t code[] = {
         144,14,(((offsetof(Art,cozy.lit))&255)+0*sizeof(char[(uint32_t)(offsetof(Art,cozy.lit))<65536?1:-1])),((offsetof(Art,cozy.lit))>>8),10,69,144,14,(((offsetof(Art,cozy.fw))&255)+0*sizeof(char[(uint32_t)(offsetof(Art,cozy.fw))<65536?1:-1])),((offsetof(Art,cozy.fw))>>8),138,13,70,(((offsetof(Vis,dt))&255)+0*sizeof(char[(uint32_t)(offsetof(Vis,dt))<65536?1:-1])),((offsetof(Vis,dt))>>8),131,
         13,70,(((offsetof(Vis,t))&255)+0*sizeof(char[(uint32_t)(offsetof(Vis,t))<65536?1:-1])),((offsetof(Vis,t))>>8),10,26,13,14,(((offsetof(Vis,k))&255)+0*sizeof(char[(uint32_t)(offsetof(Vis,k))<65536?1:-1])),((offsetof(Vis,k))>>8),161,66,10,124,13,14,
@@ -381,5 +385,6 @@ static void cozy_draw(const Vis *vis)
         197,247,186,11,9,93,9,94,198,196,182,9,85,71,126,3,
         205,20,1,
     };
+#endif
     art_run(code, vis, globals, art_native);
 }

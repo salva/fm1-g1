@@ -91,6 +91,9 @@ jobs:
         run: |
           ./build.sh --freertos
           FM1B_CPU2=0 ./build.sh --freertos
+          ./build.sh --freertos --forth
+          python3 tests/g1fs_system.py build/freertos-forth/app/build
+          cmp app/build/loader/ota.bin build/freertos-forth/app/build/loader/ota.bin
           cmp app/build/loader/ota.bin build/freertos/app/build/loader/ota.bin
           cmp app/build/loader/ota.bin build/freertos-single/app/build/loader/ota.bin
       # for reading a crash record: its pc and rets are addresses in this table
