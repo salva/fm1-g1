@@ -12,8 +12,11 @@ static struct {
 #define work_state work_image.state
 static uint32_t work_gen, work_wait;
 static int work_pending;
-static unsigned project, confirm, project_save, wait_release;
+static unsigned project_save;
+#ifndef G1_APP_HOST
+static unsigned project, confirm, wait_release;
 static uint32_t confirm_at;
+#endif
 
 enum WorkOp { WORK_NONE, WORK_SAVE, WORK_COPY, WORK_LOAD, WORK_DELETE, WORK_GC };
 #if G1_FORTH
@@ -70,6 +73,7 @@ static int project_submit(enum WorkOp op)
     return status;
 }
 #endif
+#ifndef G1_APP_HOST
 static void project_show(const char *label)
 {
     char text[17] = "00 ";
@@ -135,6 +139,7 @@ static int project_input(uint32_t keys, uint32_t buttons)
     project_show(prompts[policy_prompt(confirm, exists)]);
     return 1;
 }
+#endif
 typedef char work_fits_frame[H1_LOOP_MAX + H1_SONG_MAX <= H1_FB_BYTES ? 1 : -1];
 typedef char work_fits_fs[sizeof work_head + PLAT_STORE_MAX + H1_LOOP_MAX + H1_SONG_MAX <= FS_MAX ? 1 : -1];
 
@@ -212,7 +217,9 @@ static void work_mount(int safe)
 {
     int status;
     work_pending = 0;
+#ifndef G1_APP_HOST
     project = confirm = project_save = wait_release = 0;
+#endif
     if (safe) { memset(&fs, 0, sizeof fs); fs.blocked = 1; return; }
     status = fs_mount();
 #ifdef G1_DYNAMIC
@@ -243,6 +250,9 @@ static void work_boot(int safe)
 {
 #ifdef G1_FREERTOS
     memset(&storage, 0, sizeof storage);
+#ifdef G1_APP_HOST
+    control_storage_reset();
+#endif
 #endif
     work_mount(safe);
 #ifdef G1_FREERTOS
@@ -315,6 +325,9 @@ static int fs_expect(const char *a, const char *b)
 }
 static void ring_dump(void)
 {
+#ifdef G1_APP_HOST
+    unsigned project = control_observe(0), confirm = control_observe(1);
+#endif
 #ifdef G1_FREERTOS
     printf("project=%u first=%u confirm=%u toast=%s\n", project, project_exists(1), confirm, h1_toast_now());
     printf("G1FS: free=%u busy=%u blocked=%u\n", storage.free, work_busy(), fs.blocked);

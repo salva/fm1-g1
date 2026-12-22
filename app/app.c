@@ -136,8 +136,15 @@ static void usb_news(void)
     }
 }
 
+#ifdef G1_APP_HOST
+static void control_boot(void);
+static void control_turn(unsigned frame, uint32_t keys, uint32_t btn, uint32_t now);
+static unsigned control_observe(unsigned confirmation);
+static void input(unsigned frame)
+#else
 static int project_input(uint32_t keys, uint32_t buttons);
 static void input(void)
+#endif
 {
 #ifdef G1_FREERTOS
     uint32_t ticks = plat_ticks24(), elapsed = US(ticks - scan.last);
@@ -162,6 +169,10 @@ static void input(void)
     }
     last_usb = session;
     uint32_t now = plat_ms();
+#ifdef G1_APP_HOST
+    (void)k;
+    control_turn(frame, keys, btn, now);
+#else
     if (now != input_ms) {
         input_ms = now;
         h1_control_tick(now);
@@ -187,6 +198,7 @@ static void input(void)
     keys_was = keys;
     btn_was = btn;
     midi_in();
+#endif
 }
 
 /* ---- fm1-base's calls ----------------------------------------------------------------------- */
@@ -428,6 +440,9 @@ void app_init(void)
     if (!policy_ready) safe = 1;
 #endif
     work_boot(safe);
+#ifdef G1_APP_HOST
+    control_boot();
+#endif
 #ifdef G1_LIBRARY
     library_panel();
 #endif
@@ -595,6 +610,9 @@ void g1_stack_floor(uintptr_t low)
 }
 
 #include "rtos/control.h"
+#ifdef G1_APP_HOST
+#include "control.h"
+#endif
 #endif
 
 void app_splash(void)
@@ -632,6 +650,10 @@ void app_frame(void)
 #endif
     if (g1_hold())
         return;
+#ifdef G1_APP_HOST
+    scr_clock();
+    input(1);
+#else
     scr_clock();
     input();
 #ifndef G1_FREERTOS
@@ -656,6 +678,7 @@ void app_frame(void)
     speak();
 #endif
     work_service();
+#endif
 }
 
 void app_input_only(void)
@@ -664,10 +687,14 @@ void app_input_only(void)
     if (g1.token) render_fence();
 #endif
     if (g1_hold()) return;
+#ifdef G1_APP_HOST
+    input(0);
+#else
     input();
 #ifdef G1_FREERTOS
     control_feedback();
     work_service();
+#endif
 #endif
 }
 

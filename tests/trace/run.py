@@ -97,6 +97,14 @@ def instrument(root):
             'g1_probe("input.turn", plat_ms(), k, d, 0);\n            h1_encoder((int)k, (int)d);')
     replace(app, '    render_request();',
             '    if (!g1_delayed || (picture.state == FREE && !g1_lcd_pending())) render_request();')
+    if '#define G1_APP_HOST 1' in (root/'app/app.h').read_text():
+        control = root/'app/control.h'
+        replace(control, '                h1_encoder(k, turn.delta[k]);',
+                '                g1_probe("input.turn", plat_ms(), k, turn.delta[k], 0);\n'
+                '                h1_encoder(k, turn.delta[k]);')
+        replace(control, 'if (!turn.fault && frame) render_request();',
+                'if (!turn.fault && frame && (!g1_delayed || '
+                '(picture.state == FREE && !g1_lcd_pending()))) render_request();')
 
 
 def limit_output():

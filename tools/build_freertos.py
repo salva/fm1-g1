@@ -13,6 +13,11 @@ if {'--web', '--rfm1'}.intersection(sys.argv):
 forth = '--forth' in sys.argv
 build_args = [arg for arg in sys.argv[1:] if arg != '--forth']
 name = 'freertos-forth' if forth else 'freertos'
+control_host = os.getenv('G1_APP_HOST') == '1'
+if control_host:
+    if not forth or '--host' not in sys.argv:
+        sys.exit('G1_APP_HOST requires --freertos --forth --host')
+    name += '-app'
 library = os.getenv('G1_SOUNDS')
 dynamic_layout = os.getenv('G1_DYNAMIC') == '1'
 tail_test = os.getenv('G1_TEST_TAIL') == '1'
@@ -103,6 +108,11 @@ header = app / 'app.h'
 header.write_text('#define G1_FREERTOS 1\n' + header.read_text())
 if forth:
     header.write_text('#define G1_FORTH 1\n' + header.read_text())
+if control_host:
+    for path in (header, internal):
+        path.write_text('#define G1_APP_HOST 1\n' + path.read_text())
+    subprocess.run([sys.executable, 'tools/control_forth.py', core/'forth/projects.fs',
+                    app/'control_image.h'], check=True)
 config = app / 'fm1.toml'
 text = config.read_text()
 if os.environ.get('FM1B_CPU2') == '0':

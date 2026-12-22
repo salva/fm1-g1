@@ -32,8 +32,10 @@ void trace_k1(const char *event, const uint8_t *image)
 }''')
     after(work, 'static uint32_t work_gen, work_wait;',
           'void trace_k1(const char *, const uint8_t *);')
+    candidate = '#define G1_APP_HOST 1' in (root/'app/app.h').read_text()
+    initial = 'control_observe(0)' if candidate else 'project'
     after(work, '    work_mount(safe);',
-          '    g1_probe("store.boot", safe, fs.blocked, !!fs.root[FS_WORK], project);')
+          f'    g1_probe("store.boot", safe, fs.blocked, !!fs.root[FS_WORK], {initial});')
     after(storage, '    storage.size = storage.song_at + song;', """
     g1_probe("store.capture", work_gen, state, loop, song);
     trace_k1("store.k1", (const uint8_t *)work_state);""")
@@ -60,6 +62,10 @@ void trace_k1(const char *event, const uint8_t *image)
     g1_probe("store.compare", op, same, work_gen, h1_loop_gen());""")
     after(storage, '        h1_state_saved();\n    }', """
     g1_probe("store.outcome", op, h1_state_dirty(), h1_state_asked(), h1_loop_dirty());""")
+    if candidate:
+        after(root/'app/control.h', '        turn.restarted = 1;',
+              '        g1_probe("store.restart", storage.slot, fs.blocked, storage.op, project_save);')
+        return
     replace(storage, 'if (rc == FS_OK && op == WORK_LOAD) service_restart();', """
     if (rc == FS_OK && op == WORK_LOAD) {
         g1_probe("store.restart", storage.slot, fs.blocked, storage.op, project_save);
