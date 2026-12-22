@@ -349,15 +349,32 @@ def read_records(flash, first=None, mode='files'):
         return subprocess.check_output([reader, mode] + ([str(first)] if first is not None else []), input=flash)
 
 
+def packed_name(text):
+    base, _, ext = text.partition('.')
+    if not 1 <= len(base) <= 8 or len(ext) > 2 or text.endswith('.') or ' ' in text:
+        raise ValueError('invalid G1FS name')
+    alphabet = ' abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_'
+    return sum(alphabet.index(c) << (6*i) for i, c in enumerate(base.ljust(8)+ext))
+
+
+def default_name(k):
+    return {0: 'work.g1', 33: 'settings.cf', 34: 'factory.bi'}.get(
+        k, f'{k:02}.' + ('g1' if k <= 32 else 'bi' if k < 48 else 'sm'))
+
+
 def projects(flash, first=None):
     records = read_records(flash, first)
+    slots = {packed_name(default_name(k)): k for k in range(64)}
     files = {}
     while records:
-        key, size = struct.unpack_from('<II', records)
-        if size > len(records)-8 or key in files:
+        entry, size = struct.unpack_from('<QI', records)
+        name = entry & ((1 << 60) - 1)
+        # Preserve numeric application API; arbitrary names cannot overlap it.
+        key = slots.get(name, (1 << 60) | name)
+        if size > len(records)-12 or key in files:
             raise ValueError('incomplete GFP1 extraction')
-        files[key] = records[8:8+size]
-        records = records[8+size:]
+        files[key] = records[12:12+size]
+        records = records[12+size:]
     return files
 
 

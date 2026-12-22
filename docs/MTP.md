@@ -5,16 +5,17 @@ USB MIDI and ten-channel recording. It is for copying the last committed
 version of a file. Changes still in RAM may not be visible until saved.
 Use G1 Companion for editing, full backups, updates and repartitioning.
 
-GFP1 stores numeric keys rather than paths. The names shown by a file
-manager label these records; the contents are the same bytes returned
-by G1FS, including the original G1W1 header where applicable.
+MTP decodes the stored 60-bit G1FS identity. The flat namespace includes
+custom names as well as the application names below. Older numeric
+records acquire the equivalent identity at mount. File contents retain
+the original G1W1 header where applicable.
 
-| Key | Display name | Contents |
+| Legacy key | G1FS name | Contents |
 |---|---|---|
-| 0 | `work.g1w1` | Last persisted work |
-| 1–32 | `01.g1w1` … `32.g1w1` | Saved project slots |
-| 33 | `settings.bin` | Panel settings |
-| 34 | `factory.bin` | Archived factory sector, if present |
+| 0 | `work.g1` | Last persisted work |
+| 1–32 | `01.g1` … `32.g1` | Saved project slots |
+| 33 | `settings.cf` | Panel settings |
+| 34 | `factory.bi` | Archived factory sector, if present |
 
 Empty slots and deleted records are absent. An erased factory sector
 doesn't produce a file. There are no generated exports. SYS2 and SND2
@@ -58,8 +59,8 @@ G1_MTP=1 G1_DYNAMIC=1 G1_SOUNDS=build/sounds-v2 \
 ```
 
 The staged output is `build/freertos-forth-sounds-dynamic-mtp/app/build`.
-The MTP profile selects the BSP's `-Oz` unity option. Core translation
-units (including synthesis and graphics) and scheduler stay at `-O2`.
+The MTP profile selects `-Oz` for BSP unity, h1 and sound_library, `-Os`
+for ui. Synthesis, graphics primitives and scheduler stay at `-O2`.
 The build checks the first writable sector against `0x6d` for the
 17-sound reference. `G1_MTP_MEASURE=1` permits an oversized experiment
 for measurements only. The regular map-4 build does not enable MTP.

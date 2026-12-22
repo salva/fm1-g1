@@ -8,7 +8,7 @@ static int mtp_valid_root(const uint8_t *r, unsigned k)
     unsigned parts = r[32], size = rd32(r + 24), total = 0;
     if (rd32(r) != FS_PAGE || parts > 15 ||
         rd32(r + 4) != (FS_ROOT | 0x100u | ((64u + 11u * parts) << 16)) ||
-        rd32(r + 16) != k << 16 || !fs_id(r + 8) ||
+        fs_entry(r) != fs.names[k] || !fs_id(r + 8) ||
         !size || size > FS_MAX || rd32(r + 20) != fs_crc(r)) return 0;
     for (unsigned i = 0; i < parts; ++i) {
         const uint8_t *d = r + 88 + 11 * i;
@@ -29,7 +29,7 @@ static void mtp_refresh(void)
         fs_checkpoint();
         const uint8_t *r = fs_at(fs.root[k]);
         if (!mtp_valid_root(r, k)) continue;
-        MtpEntry entry = { fs_id(r + 8), rd32(r + 24) };
+        MtpEntry entry = { fs_id(r + 8), rd32(r + 24), fs.names[k] & FS_NAME_MASK };
         memcpy(fs.raw + k * sizeof entry, &entry, sizeof entry);
     }
     if (fs.blocked) memset(mtp_catalog, 0, sizeof mtp_catalog);

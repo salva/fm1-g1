@@ -123,9 +123,18 @@ if control_host:
                     app/'control_image.h'], check=True)
 config = app / 'fm1.toml'
 if mtp:
-    # Keep every audio and graphics translation unit at -O2. The BSP's
+    # Keep synthesis and drawing primitives at -O2. The BSP's
     # size-oriented unity build makes room for MTP without evicting GFP1.
     config.write_text('unity_opt = "z"\n' + config.read_text())
+    driver = base/'tools/build.py'
+    marker = 'units.append(("cc", *o2, *o2_more,'
+    src = driver.read_text()
+    if src.count(marker) != 1:
+        sys.exit('Review per-unit optimization in build.py')
+    driver.write_text(src.replace(marker, '''size_units = ('sound_library.c', 'h1.c')
+            level = '-Oz' if f.name in size_units else '-Os' if f.name == 'ui.c' else '-O2'
+            opts = [level if x == '-O2' else x for x in o2]
+            units.append(("cc", *opts, *o2_more,'''))
 text = config.read_text()
 if os.environ.get('FM1B_CPU2') == '0':
     # fm1-base hashes sources, not environment overrides, into the crash ID.

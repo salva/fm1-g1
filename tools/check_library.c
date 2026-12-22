@@ -1,6 +1,6 @@
 /* Read-only Companion preflight using exactly the device GFP1 mount, root
  * selection, decompression and CRC rules. stdin: complete 1 MiB snapshot.
- * stdout: live files as key, byte count (little endian u32), payload. */
+ * stdout: packed entry (LE64), byte count (LE32), payload. */
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -49,10 +49,10 @@ int main(int argc, char **argv)
     }
     for (unsigned k = 0; k < FS_KEYS; k++) {
         if (!fs.root[k] || fs_at(fs.root[k])[4] == FS_DELETE) continue;
-        uint8_t header[8];
-        wr32(header, k);
-        wr32(header+4, rd32(fs_at(fs.root[k])+24));
-        if (emit(0, header, 8) || fs_read(k, emit, 0, -1)) return 1;
+        uint8_t header[12];
+        fs_putid(header, fs.names[k]);
+        wr32(header+8, rd32(fs_at(fs.root[k])+24));
+        if (emit(0, header, 12) || fs_read_name(fs.names[k], emit)) return 1;
     }
     return fflush(stdout) != 0;
 }

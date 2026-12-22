@@ -226,7 +226,7 @@ static uint16_t receive(void *params, void *priv, uint32_t n, unsigned char *dat
 int main(void)
 {
     for (unsigned i = 12; i < sizeof project; i++) project[i] = i * 37 + (i >> 8);
-    mtp_catalog[1] = (MtpEntry){ UINT64_C(0x100000002), sizeof project };
+    mtp_catalog[1] = (MtpEntry){ UINT64_C(0x100000002), sizeof project, fs_name_pack("Mix_2026.G1", 0) };
     mtp_reset();
     LIBMTP_Init();
     LIBMTP_raw_device_t *raw = NULL;
@@ -238,7 +238,7 @@ int main(void)
     LIBMTP_file_t *file = LIBMTP_Get_Filelisting_With_Callback(dev, NULL, NULL);
     if (!file) LIBMTP_Dump_Errorstack(dev);
     assert(file && !file->next && file->item_id && file->storage_id == dev->storage->id);
-    assert(!strcmp(file->filename, "01.g1w1") && file->filesize == sizeof project);
+    assert(!strcmp(file->filename, "Mix_2026.G1") && file->filesize == sizeof project);
     unsigned received = 0;
     assert(!LIBMTP_Get_File_To_Handler(dev, file->item_id, receive, &received, NULL, NULL));
     assert(received == sizeof project);

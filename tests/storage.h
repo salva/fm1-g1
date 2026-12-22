@@ -168,7 +168,7 @@ static void dense_volume(void)
         assert(!fs_prepare_page(-1));
         memcpy(fs.page, fs_at(fs.root[FS_WORK]), 256);
         fs_putid(fs.page + 8, ++fs.high);
-        wr32(fs.page + 16, k << 16);
+        fs_set_entry(fs.page, fs_legacy_entry(k));
         assert(fs_append(fs.page, -1));
     }
     work_boot(0);

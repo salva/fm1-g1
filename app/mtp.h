@@ -4,11 +4,13 @@
 /* Private unity-build boundary. The MTP store is the persisted GFP1
  * namespace: work, 32 projects, panel settings and archived factory data.
  * A zero id denotes absence. Never expose a movable NOR address to USB. */
-#define MTP_KEYS 35u
+#include "fs_name.h"
+#define MTP_KEYS 64u
 #define MTP_CHUNK 1640u
 typedef struct {
     uint64_t id;
     uint32_t size;
+    FsName name;
 } MtpEntry;
 static MtpEntry mtp_catalog[MTP_KEYS];
 

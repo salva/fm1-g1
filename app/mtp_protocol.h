@@ -4,7 +4,7 @@
 
 /* Control owns this state. AC79 and the host harness are little endian.
  * Allow DeviceInfo with 31 serial digits and a 16-character version,
- * or 35 handles (156 bytes). */
+ * or 64 handles (272 bytes). */
 enum { MTP_RX, MTP_DATA, MTP_FILE, MTP_ZLP, MTP_REPLY };
 /* StorageID consists of physical store 1 and logical store 1. */
 enum { MTP_VOLUME = (1u << 16) | 1u, MTP_BINARY = 0x3000, MTP_OK = 0x2001 };
@@ -14,7 +14,7 @@ static struct {
     uint32_t handle[MTP_KEYS], announced[MTP_KEYS];
     uint32_t cmd[8], since, result;
     unsigned received, phase, status, extra;
-    uint8_t meta[256], packet[64];
+    uint8_t meta[16 + 4 * MTP_KEYS], packet[64];
     unsigned len, sent, key, size, offset, left, filled;
     const uint8_t *chunk;
 } mtp;
@@ -54,10 +54,8 @@ static void mtp_string(const char *s)
 
 static void mtp_name(unsigned k)
 {
-    char name[] = "00.g1w1";
-    name[0] += k / 10;
-    name[1] += k % 10;
-    mtp_string(!k ? "work.g1w1" : k <= 32 ? name : k == 33 ? "settings.bin" : "factory.bin");
+    char name[12];
+    if (fs_name_text(mtp_catalog[k].name, name)) mtp_string(name);
 }
 
 static void mtp_array(const uint16_t *values, unsigned n)
@@ -144,7 +142,7 @@ static unsigned mtp_property(unsigned prop, unsigned k, int desc)
     case 0xdc03: mtp16(1); break;
     case 0xdc04: mtp64(mtp_catalog[k].size); break;
     case 0xdc0b: mtp32(0); break;
-    case 0xdc41: mtp64(mtp.id[k]); mtp64(k); break;
+    case 0xdc41: mtp64(mtp.id[k]); mtp64(mtp_catalog[k].name); break;
     default: mtp_name(k);
     }
     return MTP_OK;

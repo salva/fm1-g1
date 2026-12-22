@@ -60,6 +60,7 @@ static void put(unsigned k, unsigned n)
     assert(!fs_begin(k, src));
     while (fs.tx.busy) assert(fs_step() <= FS_BUSY);
 #endif
+    k = fs_lookup(fs_default_name(k));
     assert(!fs_read(k, collect, 0, -1) && !memcmp(data, result, n));
     assert(rd32(fs_at(fs.root[k]) + 28) == crc32_of(data, n));
 }
@@ -182,7 +183,7 @@ int main(void)
     fault_test(recycle);
     assert(!fs_publish(1, -1));
     put(FS_SAMPLES, 1000);
-    assert(fs_at(fs.root[FS_SAMPLES])[98] == 5);
+    assert(fs_at(fs.root[fs_lookup(fs_default_name(FS_SAMPLES))])[98] == 5);
     memset(data, 0, sizeof data);
     for (unsigned i = 0; i < 12000; i++) {
         if (fs_free() < 165) recycle();
@@ -190,6 +191,21 @@ int main(void)
         if (!(i % 97)) assert(!fs_mount());
     }
     assert(!fs_mount() && fs_at(fs.root[1])[4] == FS_DELETE);
+    char text[12];
+    FsName mix = fs_name_pack("Mix_2026.G1", 0), flagged = mix | FS_COMPRESSED | FS_RAM_EXEC;
+    assert(mix == UINT64_C(0xda1ef7d77fd8267));
+    assert(fs_name_text(flagged, text) && !strcmp(text, "Mix_2026.G1"));
+    assert(!fs_name_pack("123456789", 0) && !fs_name_pack("x.abc", 0));
+    assert(!fs_name_pack("x/y", 0) && !fs_name_pack(".ab", 0));
+    assert(!fs_name_text(1 | (1u << 12), text));
+    assert(fs_publish_name(flagged | FS_CONTIGUOUS, FS_WORK) == FS_BAD);
+    assert(fs_publish_name(flagged | FS_RESERVED, FS_WORK) == FS_BAD);
+    assert(!fs_publish_name(mix | FS_COMPRESSED, FS_WORK));
+    assert(!fs_publish_name(flagged, FS_WORK));
+    assert(!fs_mount() && fs.names[fs_lookup(mix)] == flagged);
+    assert(!fs_read_name(mix, collect) && rd32(result) == 11999);
+    assert(!fs_publish_name(mix, -1) && !fs_mount());
+    assert(fs_read_name(flagged, collect));
     assert(!fs_read(0, collect, 0, -1) && rd32(result) == 11999);
     unsigned lo = ~0u, hi = 0, sum = 0;
     for (unsigned i = 0; i < FS_N; i++) {
@@ -199,6 +215,16 @@ int main(void)
     }
     printf("G1FS: cuts, shared roots, raw banks, 12000 saves; wear %u..%u, total %u\n", lo, hi, sum);
     assert(hi * FS_N * 2 <= 3 * sum);
+    memset(flash, 255, sizeof flash);
+    assert(!fs_mount());
+    put(0, 256);
+    for (unsigned i = 1; i <= 29; ++i)
+        assert(!fs_publish_name(FS_COMPRESSED | i, FS_WORK));
+    assert(!fs_publish_name(2, -1));
+    assert(!fs_mount() && fs_read_name(2, collect));
+    assert(fs_publish_name(FS_COMPRESSED | 30, FS_WORK) == FS_BAD);
+    for (unsigned i = 1; i <= 29; ++i)
+        if (i != 2) assert(!fs_read_name(i, collect) && rd32(result) == 11999);
 #ifdef G1_FREERTOS
     storage_test();
     completion_test();

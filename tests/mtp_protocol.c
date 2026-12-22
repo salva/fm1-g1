@@ -116,7 +116,7 @@ static void open_session(void)
 int main(void)
 {
     for (unsigned i = 0; i < sizeof bytes; i++) bytes[i] = i * 7 + i / 256;
-    mtp_catalog[1] = (MtpEntry){ 0x100000005ull, sizeof bytes };
+    mtp_catalog[1] = (MtpEntry){ 0x100000005ull, sizeof bytes, fs_default_name(1) };
     mtp_reset();
     command(0x1001, 0, 0, 0, 0);
     assert(data(0x1001) > 64 && word(14) == 6);
@@ -138,15 +138,15 @@ int main(void)
     assert(data(0x1007) == 8 && word(12) == 1);
     unsigned h = word(16);
     command(0x1008, 1, h, 0, 0);
-    assert(data(0x1008) == 72 && word(20) == sizeof bytes);
-    assert(!memcmp(wire + 64, "\x08" "0\0" "1\0.\0g\0" "1\0w\0" "1\0\0\0", 17));
+    assert(data(0x1008) == 68 && word(20) == sizeof bytes);
+    assert(!memcmp(wire + 64, "\x06" "0\0" "1\0.\0g\0" "1\0\0\0", 13));
     command(0x9801, 1, 0x3000, 0, 0);
     unsigned size = data(0x9801);
     assert(size == 4 + 2 * word(12));
     command(0x9802, 2, 0xdc41, 0x3000, 0);
     assert(data(0x9802) == 26 && word(12) == 0x000adc41);
     command(0x9803, 2, h, 0xdc41, 0);
-    assert(data(0x9803) == 16 && word(12) == 5 && word(16) == 1 && word(20) == 1);
+    assert(data(0x9803) == 16 && word(12) == 5 && word(16) == 1 && word(20) == 0xdb5);
     command(0x9803, 2, h, 0xdc04, 0);
     assert(data(0x9803) == 8 && word(12) == sizeof bytes && !word(16));
 
@@ -182,7 +182,7 @@ int main(void)
     unsigned before = aborts;
     epoch++; /* cancel */
     command(0x1008, 1, h, 0, 0);
-    assert(data(0x1008) == 72 && aborts == before + 1);
+    assert(data(0x1008) == 68 && aborts == before + 1);
     command(0x1009, 1, h, 0, 0);
     wait_for(64);
     reset_bus();

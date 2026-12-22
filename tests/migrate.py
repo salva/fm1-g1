@@ -65,7 +65,7 @@ for i in range(START, END, 256):
     typ, _, n, uid, ordinal, key = struct.unpack_from('<BBHQHH', page, 4)
     if typ == 1:
         chunks.setdefault(uid, bytearray()).extend(page[24:24+n])
-    elif typ == 2 and key == 0:
+    elif typ == 2 and key == 65535 and struct.unpack_from('<Q', page, 40)[0] == 0x1d870000002d23d7:
         root_at = i
         work = bytearray()
         for j in range(page[32]):

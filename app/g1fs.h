@@ -31,6 +31,7 @@ static unsigned fs_sector(unsigned s)
 #define FS_PAY 232u
 #define FS_CHUNK 1640u
 #define FS_MAX 24576u
+#include "fs_name.h"
 #define FS_KEYS 64u
 #define FS_KEEP 28u
 #define FS_WORK_PAGES 121u
@@ -59,6 +60,7 @@ typedef struct { const uint8_t *p; uint32_t n; } FsSpan;
 #endif
 static struct {
     uint64_t high;
+    FsName names[FS_KEYS];
     uint32_t wear[FS_LIMIT];
     uint16_t valid[FS_LIMIT], live[FS_LIMIT], root[FS_KEYS];
     uint8_t used[FS_LIMIT], ready[FS_LIMIT];
@@ -108,7 +110,41 @@ static unsigned fs_capacity(void)
 #endif
     return n;
 }
-static unsigned fs_compressed(unsigned key) { return key < FS_SAMPLES && key != FS_SETTINGS; }
+/* The first 35 RAM positions cache application names. All other positions
+ * are assigned on demand, never persisted. Keep assignments through GC so
+ * a change in sector scan order cannot change a pending read's slot. */
+static unsigned fs_lookup(FsName name)
+{
+    unsigned k;
+    for (k = 0; k < FS_KEYS && fs.names[k]; ++k)
+        if (!((fs.names[k] ^ name) & FS_NAME_MASK)) return k;
+    return FS_KEYS;
+}
+static unsigned fs_slot(FsName name)
+{
+    char text[12];
+    /* A journal page is movable and cannot provide a stable pointer. */
+    if ((name & (FS_CONTIGUOUS | FS_RESERVED)) || !fs_name_text(name, text)) return FS_KEYS;
+    unsigned k = fs_lookup(name);
+    if (k == FS_KEYS)
+        for (k = 35; k < FS_KEYS && fs.names[k]; ++k) {}
+    return k;
+}
+static FsName fs_entry(const uint8_t *p)
+{
+    uint32_t tag = rd32(p + 16);
+    if (tag == 0xffff0000u) return fs_id(p + FS_NAME_AT);
+    return (tag & 65535) ? 0 : fs_legacy_entry(tag >> 16);
+}
+static void fs_set_entry(uint8_t *p, FsName name)
+{
+    wr32(p + 16, 0xffff0000u);
+    fs_putid(p + FS_NAME_AT, name);
+}
+static unsigned fs_compressed_name(FsName name)
+{
+    return !!(name & FS_COMPRESSED);
+}
 static unsigned fs_fail(void)
 {
 #ifndef G1_FREERTOS
@@ -278,7 +314,7 @@ static int fs_decode(unsigned key, const uint8_t *d, unsigned len, int mark, int
     if (!n || n > FS_CHUNK || n > FS_MAX - len || fs_find(d, pos, avoid)) return -1;
     bytes = fs_gather(pos, d[10], mark);
     if (bytes < 0) return -1;
-    if (fs_compressed(key)) {
+    if (fs_compressed_name(fs.names[key])) {
         if (fs_unpack(fs.coded, (unsigned)bytes, fs.raw, n)) return -1;
     } else {
         if ((unsigned)bytes != n) return -1;
@@ -310,6 +346,10 @@ static int fs_read(unsigned key, FsSink sink, int mark, int avoid)
     }
     return len == rd32(r + 24) && ~crc == rd32(r + 28) ? 0 : -1;
 }
+static inline int fs_read_name(FsName name, FsSink sink)
+{
+    return fs_read(fs_lookup(name), sink, 0, -1);
+}
 static int fs_mark(int avoid)
 {
     unsigned k;
@@ -328,13 +368,17 @@ static int fs_index(int avoid)
         for (i = 1; i <= fs.used[s]; i++) if (fs.valid[s] & (1u << i)) {
             unsigned page = s * 16 + i;
             const uint8_t *p = fs_at(page);
-            unsigned k = rd32(p + 16) >> 16;
             if (p[4] == FS_ROOT || p[4] == FS_DELETE) {
+                FsName name = fs_entry(p);
+                unsigned k = fs_slot(name);
                 const uint8_t *old;
                 if (k >= FS_KEYS) return -1;
                 old = fs.root[k] ? fs_at(fs.root[k]) : 0;
                 if (old && fs_id(p + 8) == fs_id(old + 8) && memcmp(p, old, 256)) return -1;
-                if (!old || fs_id(p + 8) > fs_id(old + 8)) fs.root[k] = (uint16_t)page;
+                if (!old || fs_id(p + 8) > fs_id(old + 8)) {
+                    fs.names[k] = name;
+                    fs.root[k] = (uint16_t)page;
+                }
             }
         }
     }
@@ -344,6 +388,7 @@ static int fs_mount(void)
 {
     unsigned s, i, bad = FS_N;
     memset(&fs, 0, sizeof fs);
+    for (i = 0; i < 35; ++i) fs.names[i] = fs_legacy_entry(i);
 #ifdef G1_DYNAMIC
     if (g1_first < G1_MIN_SECTOR || g1_first > G1_MAX_SECTOR) return fs_fail();
 #ifdef G1_SYSTEM
@@ -509,8 +554,9 @@ static int fs_admit(unsigned key, unsigned n)
 }
 #ifndef G1_FREERTOS
 /* Bare foreground returns after each page; the caller owns the spans. */
-static int fs_begin(unsigned key, const FsSpan src[4])
+static int fs_begin_name(FsName name, const FsSpan src[4])
 {
+    unsigned key = fs_slot(name);
     unsigned i, n = 0;
     int status;
     if (fs.tx.busy) return FS_BAD;
@@ -524,7 +570,12 @@ static int fs_begin(unsigned key, const FsSpan src[4])
     memcpy(fs.tx.src, src, sizeof fs.tx.src);
     fs.tx.size = n; fs.tx.key = key; fs.tx.busy = 1; fs.tx.crc = 0xFFFFFFFFu;
     fs_record(fs.publication, FS_ROOT, key, 0, 0, 64);
+    fs_set_entry(fs.publication, name);
     return FS_OK;
+}
+static int fs_begin(unsigned key, const FsSpan src[4])
+{
+    return fs_begin_name(key < 35 ? fs.names[key] : fs_legacy_entry(key), src);
 }
 static void fs_fill(unsigned offset, unsigned n)
 {
@@ -553,10 +604,10 @@ static int fs_same(const uint8_t *old, const uint8_t *d, unsigned bytes)
     }
     return at == bytes;
 }
-static unsigned fs_encode(unsigned key, const uint8_t *src, unsigned n, uint8_t *d)
+static unsigned fs_encode(FsName name, const uint8_t *src, unsigned n, uint8_t *d)
 {
     unsigned bytes = n;
-    if (fs_compressed(key)) bytes = fs_pack(src, n, fs.coded);
+    if (fs_compressed_name(name)) bytes = fs_pack(src, n, fs.coded);
     else memcpy(fs.coded, src, n);
     d[8] = (uint8_t)n; d[9] = (uint8_t)(n >> 8); d[10] = (uint8_t)((bytes + FS_PAY - 1) / FS_PAY);
     return bytes;
@@ -571,6 +622,7 @@ static int fs_commit(unsigned key, unsigned size, unsigned crc, unsigned parts)
     pos = fs_append(r, -1);
     if (!pos) return fs_fail();
     fs.root[key] = (uint16_t)pos;
+    fs.names[key] = fs_entry(r);
     return FS_OK;
 }
 #ifdef G1_FREERTOS
@@ -583,7 +635,7 @@ static int fs_work_fits(const uint8_t *old, const uint8_t *src, unsigned size)
     while (size) {
         uint8_t d[11];
         unsigned n = size > FS_CHUNK ? FS_CHUNK : size;
-        unsigned bytes = fs_encode(FS_WORK, src, n, d);
+        unsigned bytes = fs_encode(fs.names[FS_WORK], src, n, d);
         fs_checkpoint();
         if (!old || parts >= old[32] || !fs_same(old + 88 + 11 * parts, d, bytes)) {
             pages += d[10];
@@ -598,8 +650,9 @@ static int fs_work_fits(const uint8_t *old, const uint8_t *src, unsigned size)
 
 /* The task stack is the continuation. Only the immutable request and codec
  * buffers survive a switch; there is no externally visible transaction. */
-static int fs_write(unsigned key, const uint8_t *src, unsigned size)
+static int fs_write_name(FsName name, const uint8_t *src, unsigned size)
 {
+    unsigned key = fs_slot(name);
     unsigned at = 0, parts = 0, changed = 0;
     uint32_t crc = 0xFFFFFFFFu;
     const uint8_t *old;
@@ -613,12 +666,13 @@ static int fs_write(unsigned key, const uint8_t *src, unsigned size)
     if (old && old[4] != FS_ROOT) old = 0;
     if (status == FS_SPACE && !fs_work_fits(old, src, size)) return FS_SPACE;
     fs_record(fs.publication, FS_ROOT, key, 0, 0, 64);
+    fs_set_entry(fs.publication, name);
     while (at < size) {
         uint8_t *d = fs.publication + 88 + 11 * parts;
         unsigned n = size - at, bytes;
         if (n > FS_CHUNK) n = FS_CHUNK;
         crc = crc32_run(crc, src + at, n);
-        bytes = fs_encode(key, src + at, n, d);
+        bytes = fs_encode(name, src + at, n, d);
         fs_checkpoint();
         if (old && parts < old[32] && fs_same(old + 88 + 11 * parts, d, bytes)) {
             memcpy(d, old + 88 + 11 * parts, 11);
@@ -637,9 +691,13 @@ static int fs_write(unsigned key, const uint8_t *src, unsigned size)
         at += n;
         parts++;
     }
-    if (!changed && old && old[32] == parts) return FS_OK;
+    if (!changed && old && old[32] == parts && fs.names[key] == name) return FS_OK;
     if (fs_prepare_page(-1)) return fs_fail();
     return fs_commit(key, size, crc, parts);
+}
+static int fs_write(unsigned key, const uint8_t *src, unsigned size)
+{
+    return fs_write_name(key < 35 ? fs.names[key] : fs_legacy_entry(key), src, size);
 }
 #else
 /* At most one page program per call, including opening a fresh sector. */
@@ -658,7 +716,7 @@ static int fs_step(void)
         if (n > FS_CHUNK) n = FS_CHUNK;
         fs_fill(fs.tx.offset, n);
         fs.tx.crc = crc32_run(fs.tx.crc, fs.raw, n);
-        fs.tx.bytes = fs_encode(key, fs.raw, n, d);
+        fs.tx.bytes = fs_encode(fs_entry(r), fs.raw, n, d);
         fs.tx.offset += n;
         if (old && old[4] == FS_ROOT && fs.tx.parts < old[32] &&
             fs_same(old + 88 + 11 * fs.tx.parts, d, fs.tx.bytes)) {
@@ -669,7 +727,8 @@ static int fs_step(void)
         fs.tx.changed = 1;
         fs_putid(d, ++fs.high);
     }
-    if (!fs.tx.bytes && !fs.tx.changed && old && old[4] == FS_ROOT && old[32] == fs.tx.parts) {
+    if (!fs.tx.bytes && !fs.tx.changed && old && old[4] == FS_ROOT && old[32] == fs.tx.parts &&
+        fs.names[key] == fs_entry(r)) {
         fs.tx.busy = 0;
         return FS_OK;
     }
@@ -698,13 +757,15 @@ static int fs_step(void)
 
 /* Project keys 1..32 and work share a representation. Clone only the root;
  * retain tombstones (bounded by the key count) so old copies never return. */
-static int fs_publish(unsigned dst, int src)
+static int fs_publish_name(FsName name, int src)
 {
+    unsigned dst = fs_slot(name);
     unsigned n = 0, k, pos;
 #ifndef G1_FREERTOS
     if (fs.tx.busy) return FS_BAD;
 #endif
-    if (fs.blocked || fs.reclaim || dst > 32 || src > 32 || (src < 0 && !dst)) return FS_BAD;
+    if (fs.blocked || fs.reclaim || dst >= FS_KEYS || src >= (int)FS_KEYS || (src < 0 && !dst)) return FS_BAD;
+    if (src >= 0 && fs_compressed_name(name) != fs_compressed_name(fs.names[src])) return FS_BAD;
     if (src >= 0 && (!fs.root[src] || fs_at(fs.root[src])[4] != FS_ROOT)) return FS_BAD;
     /* A tombstone can release live data when GC alone cannot make space. */
     if (fs_free() <= FS_KEEP + (src < 0 ? 0 : FS_WORK_PAGES)) return FS_SPACE;
@@ -716,10 +777,18 @@ static int fs_publish(unsigned dst, int src)
     else {
         memcpy(fs.page, fs_at(fs.root[src]), 256);
         fs_putid(fs.page + 8, ++fs.high);
-        wr32(fs.page + 16, dst << 16);
     }
+    fs_set_entry(fs.page, name);
     pos = fs_append(fs.page, -1);
     if (!pos) return fs_fail();
     fs.root[dst] = (uint16_t)pos;
+    fs.names[dst] = name;
     return FS_OK;
+}
+static int fs_publish(unsigned dst, int src)
+{
+    if (dst > 32 || src > 32) return FS_BAD;
+    FsName name = fs.names[dst];
+    if (src >= 0) name = (name & ~FS_COMPRESSED) | (fs.names[src] & FS_COMPRESSED);
+    return fs_publish_name(name, src);
 }
