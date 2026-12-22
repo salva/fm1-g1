@@ -23,7 +23,7 @@ with tempfile.TemporaryDirectory(dir=root/'build') as temp:
         before = archive.read(name)
     envelope = (job/'migration.g1job').read_bytes()
     raw = envelope[36:]
-    if envelope[:4] != b'G1J4' or sha256(raw).digest() != envelope[4:36]:
+    if envelope[:4] not in (b'G1J4', b'G1Q4') or sha256(raw).digest() != envelope[4:36]:
         raise ValueError('invalid Companion job')
     logical = b''.join(raw[i:i+47] for i in range(0, 960, 48)) + raw[960:]
     result = subprocess.check_output([exe], input=before+logical)
