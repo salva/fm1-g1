@@ -59,6 +59,9 @@ per drawer. Parents are independent of the global 60-bit identities used by
 presets. Companion reads the prior flat `G1X4` source and validates the
 exact target table before migration. It rejects a downgrade to flat storage.
 
+For the proposed wear-levelled user namespace and its measured tradeoffs,
+see [Creating drawers](DRAWERS.md). The installed `G1D4` tree is read-only.
+
 ## Build and verification
 
 With the same toolchain and 17-sound Moon tree as the [MTP build](MTP.md):
