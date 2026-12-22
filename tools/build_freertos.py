@@ -77,6 +77,16 @@ base = target / 'base'
 subprocess.run(['git', 'apply', '--directory=' + str(base), 'tools/rtos-platform.patch'], check=True)
 
 app = target / 'app'
+if '--host' in sys.argv and forth:
+    # Exact virtual-clock replays must not give Storage an extra worker
+    # turn merely because the desktop descheduled us mid-draw. Keep the
+    # normal host path and the device budget intact outside these replays.
+    render = app / 'rtos/render.h'
+    anchor = 'static void render_checkpoint(void)\n{'
+    text = render.read_text()
+    if text.count(anchor) != 1:
+        sys.exit('Review host render checkpoint')
+    render.write_text(text.replace(anchor, anchor + '\n    if (getenv("G1_SYNC_REPLAY")) return;'))
 if os.getenv('G1_BENCH_CC'):
     # Simulator-only: route two unused CCs to the normal encoders. --bench
     # accepts TRS notes but does not deliver the USB preset-selection SysEx.

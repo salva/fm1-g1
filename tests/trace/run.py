@@ -164,7 +164,8 @@ def main():
         (root/'docs/img').mkdir(parents=True)
         shutil.copyfile(ROOT/'docs/img/cozy.png', root/'docs/img/cozy.png')
         (root/'script').write_text((CASES/'trace.txt').read_text() + TAIL)
-        plain = run(stage/'app/build/host/g1_host', root/'script', root/'plain', env)
+        plain = run(stage/'app/build/host/g1_host', root/'script', root/'plain',
+                    dict(env, G1_SYNC_REPLAY='1'))
         assert plain == (CASES/'trace.expected').read_text(), plain
         instrument(root)
         for module in modules:

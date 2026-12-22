@@ -23,6 +23,7 @@ def compare(name, expected, actual):
 def replay(host, name, directory):
     directory.mkdir()
     result = subprocess.run([host, CASES / (name + '.txt'), directory],
+                            env=dict(os.environ, G1_SYNC_REPLAY='1'),
                             cwd=directory, stdout=subprocess.PIPE,
                             stderr=subprocess.STDOUT, text=True, timeout=30)
     if result.returncode:
