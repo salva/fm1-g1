@@ -95,7 +95,7 @@ static volatile uint32_t ev_w, ev_r;
 static volatile uint32_t ev_cut, ev_inst, ev_overflows;
 static unsigned ev_skip;
 
-#ifdef G1_APP_HOST
+#if defined(G1_APP_HOST) || G1_CTL_VM
 enum { CONTROL_OK, CONTROL_STOP, CONTROL_MUTED };
 static volatile unsigned control_state;
 
@@ -111,7 +111,7 @@ void h1_control_fault(void)
  * posted AFTER the cut remain playable, even before the next render. */
 void h1_panic(void)
 {
-#ifdef G1_APP_HOST
+#if defined(G1_APP_HOST) || G1_CTL_VM
     if (control_state) return;
 #endif
 #ifdef G1_SLICES
@@ -123,7 +123,7 @@ uint32_t h1_overflows(void) { return ev_overflows; }
 
 static void post(uint32_t e)
 {
-#ifdef G1_APP_HOST
+#if defined(G1_APP_HOST) || G1_CTL_VM
     if (control_state) return;
 #endif
     uint32_t w = ev_w, nx = (w + 1u) & 63u;
@@ -2325,7 +2325,7 @@ static void lim_block(f32 *L, f32 *R)
     static f32 NL[CTRL], NR[CTRL];               /* the next block: the one the gain looks at */
     f32 need_now = lim_need, g0 = lim_g, g1, dg;
     int i;
-#ifdef G1_APP_HOST
+#if defined(G1_APP_HOST) || G1_CTL_VM
     /* Silence includes limiter lookahead, FX tails and the free-running click. */
     if (control_state == CONTROL_MUTED) {
         for (i = 0; i < CTRL; i++)
@@ -2380,7 +2380,7 @@ int eng_silent(void)
  * turn a queued command into a sounding voice or an armed take. */
 int h1_events_pending(void)
 {
-#ifdef G1_APP_HOST
+#if defined(G1_APP_HOST) || G1_CTL_VM
     if (control_state == CONTROL_STOP) return 1;
 #endif
     return ev_r != ev_w || ev_cut || ev_inst || pending_i >= 0 || loop_state == LOOP_ARMED;
@@ -2411,7 +2411,7 @@ void eng_render(int32_t *lr, uint32_t n)
     static f32 L[CTRL], R[CTRL];
     static uint32_t have, pos;                   /* frames of a block not yet handed out */
     uint32_t at = 0, run;
-#ifdef G1_APP_HOST
+#if defined(G1_APP_HOST) || G1_CTL_VM
     if (control_state == CONTROL_STOP) {
         /* Discard even ordered commands: REC/PLAY must not restart transport.
          * Finish held notes before loop_stop forgets their reserved offs. */
@@ -2468,7 +2468,7 @@ SMALL void eng_init(uint32_t sample_rate)
 {
     int i;
     if (sample_rate) {                           /* 0: keep the rate (a state load) */
-#ifdef G1_APP_HOST
+#if defined(G1_APP_HOST) || G1_CTL_VM
         control_state = CONTROL_OK;
 #endif
         SR = (f32)sample_rate;

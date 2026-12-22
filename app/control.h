@@ -1,9 +1,11 @@
-/* Opt-in host only. The supervisor owns physical leases; the compiled
+/* The supervisor owns physical leases; the compiled
  * program chooses when to acquire and retire its child. No worker borrows
  * these cells: notices and storage requests are copied at the boundary. */
 #include "rtos/arena.h"
+#if !G1_CTL_VM
 #include "../core/artcell.h"
 #include "control_image.h"
+#endif
 
 static struct {
     Arena arena;
@@ -12,14 +14,23 @@ static struct {
     uint32_t keys, buttons, now;
     int32_t delta[NE];
     unsigned consume, cancel, fault, drained, restarted;
+#if G1_CTL_VM
+    uint32_t span[CONTROL_ROOT_CELLS + CONTROL_CHILD_CELLS];
+    unsigned enter, release, armed, revision, permit;
+    uint32_t armed_at;
+#else
     /* Host stand-in for linker bounds. Only committed intervals count as
      * live storage. This array is never part of a device build. */
     unsigned char span[8192];
+#endif
 } turn;
 
 static void control_boot(void)
 {
     memset(&turn, 0, sizeof turn);
+#if G1_CTL_VM
+    project = 0;
+#endif
     if (arena_init(&turn.arena, turn.span, sizeof turn.span, turn.grants, 2, NULL, 0))
         turn.root = arena_open(&turn.arena, 0, CONTROL_ROOT_CELLS * 4, 4);
     turn.fault = !turn.root;
@@ -43,17 +54,71 @@ static unsigned control_observe(unsigned confirmation)
 
 static void control_notice(unsigned number, unsigned text)
 {
-    if (text >= sizeof control_text / sizeof control_text[0] || number > 99) {
+#if G1_CTL_VM
+    const char *label = ctl_text(text);
+#else
+    const char *label = text < sizeof control_text / sizeof control_text[0] ? control_text[text] : NULL;
+#endif
+    if (!label || number > 99) {
         turn.fault = 1;
         return;
     }
-    if (!number) h1_toast(control_text[text]);
+    if (!number) h1_toast(label);
     else {
-        char line[17];
-        snprintf(line, sizeof line, "%02u %.13s", number, control_text[text]);
+        char line[17] = {'0' + number / 10, '0' + number % 10, ' '};
+        for (unsigned i = 3; i < 16 && *label; ++i) line[i] = *label++;
         h1_toast(line);
     }
 }
+
+#if G1_CTL_VM
+/* Writable child fields are presentation, never authority. Derive a
+ * single-use grant from the real panel before dispatch, not from calls
+ * made by the program (which could repeat within one sample). */
+static void control_authorize(void)
+{
+    unsigned down = turn.buttons & ~btn_was;
+    if (!turn.child) {
+        turn.enter = turn.buttons == ((1u << B_EDIT) | (1u << B_SAVE)) &&
+                     (down & (1u << B_SAVE)) && !(btn_was & ~(1u << B_EDIT)) &&
+                     !turn.keys && !keys_was && !fs.blocked && !work_busy() &&
+                     h1_loop_quiet() && !h1_voices_active();
+        return;
+    }
+    if (turn.release) {
+        turn.release = !!(turn.buttons | turn.keys);
+        return;
+    }
+    if (down & (1u << B_HOME)) {
+        project = 0;
+        return;
+    }
+    if (!project) return;
+    int32_t d = turn.delta[EN_SELECT];
+    if (d) {
+        int next = (int)project + (d < -31 ? -31 : d > 31 ? 31 : d);
+        project = next < 1 ? 1 : next > 32 ? 32 : next;
+        turn.armed = 0;
+    }
+    if (turn.now - turn.armed_at > 3000u || turn.revision != control_revision(project))
+        turn.armed = 0;
+    unsigned op = down == (1u << B_SAVE) ? WORK_COPY :
+                  down == (1u << B_EDIT) ? WORK_LOAD :
+                  down == (1u << B_REC) ? WORK_DELETE : WORK_NONE;
+    if (!op || work_busy() || h1_voices_active() || !h1_loop_quiet()) return;
+    if (!project_exists(project)) {
+        turn.armed = 0;
+        if (op == WORK_COPY) turn.permit = op;
+    } else if (turn.armed == op) {
+        turn.permit = op;
+        turn.armed = 0;
+    } else {
+        turn.armed = op;
+        turn.armed_at = turn.now;
+        turn.revision = control_revision(project);
+    }
+}
+#endif
 
 static void control_word(unsigned word, ArtCell *s)
 {
@@ -80,12 +145,22 @@ static void control_word(unsigned word, ArtCell *s)
     case CW_PENDING_Q: s->u = project_save || control_result.ticket; break;
     case CW_OPEN_CHILD:
         if (turn.child) { turn.fault = 1; break; }
+#if G1_CTL_VM
+        if (!turn.enter || !turn.consume) { s->u = 0; break; }
+        turn.enter = 0;
+#endif
         turn.child = arena_open(&turn.arena, turn.root, 4 * CONTROL_CHILD_CELLS, 4);
+#if G1_CTL_VM
+        if (turn.child) project = turn.release = 1;
+#endif
         s->u = !!turn.child;
         break;
     case CW_CLOSE_CHILD:
         if (!arena_close(&turn.arena, turn.child)) turn.fault = 1;
         turn.child = 0;
+#if G1_CTL_VM
+        project = turn.armed = turn.permit = 0;
+#endif
         break;
     case CW_CONSUME: turn.consume = 1; break;
     case CW_FAULT: turn.fault = 1; break;
@@ -96,7 +171,16 @@ static void control_word(unsigned word, ArtCell *s)
         if (s->u < 1 || s->u > 32) { turn.fault = 1; break; }
         s->u = word == CW_EXISTS_Q ? (unsigned)project_exists(s->u) : control_revision(s->u);
         break;
+#if G1_CTL_VM
+    case CW_SUBMIT:
+        if (!turn.consume || !turn.permit || s->u != turn.permit || s[1].u != project)
+            s->u = 0;
+        else s->u = control_submit(s->u, project, s[2].u);
+        turn.permit = 0;
+        break;
+#else
     case CW_SUBMIT: s->u = control_submit(s[0].u, s[1].u, s[2].u); break;
+#endif
     case CW_VALID_Q: s->u = !!s->u; break;
     case CW_RESULT_Q: s->u = !!control_result.ticket; break;
     case CW_RESULT_TICKET: s->u = control_result.ticket; break;
@@ -136,8 +220,10 @@ static void control_panel(void)
 
 static void control_actions(const uint8_t *actions, unsigned count, unsigned frame, unsigned *fuel)
 {
+#if !G1_CTL_VM
     ArtCell data[CONTROL_DATA];
     const uint8_t *ret[CONTROL_RET];
+#endif
     for (unsigned i = 0; i < count && !turn.fault; i++) {
         if (!*fuel) { turn.fault = 1; break; }
         --*fuel;
@@ -151,8 +237,17 @@ static void control_actions(const uint8_t *actions, unsigned count, unsigned fra
             break;
         case CA_DISPATCH:
         case CA_FINISH:
+#if G1_CTL_VM
+            if (actions[i] == CA_DISPATCH) control_authorize();
+            if (!ctl_run(actions[i] == CA_FINISH, control_word, fuel, &turn.fault)) turn.fault = 1;
+            turn.enter = turn.permit = 0;
+            /* A child may not count ordinary instrument input as a
+             * confirmation. Losing modal ownership requires a new chord. */
+            if (turn.child && !turn.consume) project = 0;
+#else
             if (!control_run(actions[i] == CA_DISPATCH ? control_dispatch : control_finish,
                              control_word, data, ret, fuel, &turn.fault)) turn.fault = 1;
+#endif
             break;
         case CA_PANEL: control_panel(); break;
         case CA_MIDI: midi_in(); break;
@@ -161,7 +256,12 @@ static void control_actions(const uint8_t *actions, unsigned count, unsigned fra
             break;
         case CA_RENDER: return; /* simulator drain outside both roots */
         case CA_FEEDBACK: control_feedback(); break;
-        case CA_STORAGE: work_service(); break;
+        case CA_STORAGE:
+            work_service();
+#ifdef G1_MTP
+            service_mtp();
+#endif
+            break;
         default: turn.fault = 1;
         }
     }
@@ -169,8 +269,12 @@ static void control_actions(const uint8_t *actions, unsigned count, unsigned fra
 
 static void control_turn(unsigned frame, uint32_t keys, uint32_t btn, uint32_t now)
 {
+#if G1_CTL_VM
+    unsigned fuel = 512;
+#else
     unsigned fuel = CONTROL_FUEL;
     if (fuel < CONTROL_FUEL) turn.fault = 1;
+#endif
     turn.keys = keys;
     turn.buttons = btn;
     turn.now = now;
@@ -183,6 +287,9 @@ static void control_turn(unsigned frame, uint32_t keys, uint32_t btn, uint32_t n
             turn.drained = 1;
             arena_close(&turn.arena, turn.root);
             turn.root = turn.child = 0;
+#if G1_CTL_VM
+            project = 0;
+#endif
             h1_control_fault();
         }
         keys_was = keys;

@@ -35,7 +35,7 @@ static void fs_timing(int erase, uint32_t elapsed)
 static int work_busy(void) { return storage.op || storage.reclaim || project_save; }
 static int project_exists(unsigned k) { return (storage.slots >> (k - 1)) & 1u; }
 
-#ifdef G1_APP_HOST
+#if defined(G1_APP_HOST) || G1_CTL_VM
 enum { CONTROL_CANCEL = 5 };
 static struct control_result {
     unsigned ticket, op, slot, durable, same;
@@ -180,7 +180,7 @@ void g1_storage_task(void *arg)
             rc = FS_BAD;
             break;
         }
-#ifdef G1_APP_HOST
+#if defined(G1_APP_HOST) || G1_CTL_VM
         /* Publication, unlike comparison or ack, is irreversible. */
         if (rc == FS_OK) {
             if (storage.op == WORK_LOAD) control_store.restart = 1;
@@ -262,7 +262,7 @@ static void storage_post(enum WorkOp op, unsigned slot)
     g1_wake(G1_STORAGE);
 }
 
-#ifdef G1_APP_HOST
+#if defined(G1_APP_HOST) || G1_CTL_VM
 static unsigned control_submit(unsigned op, unsigned slot, unsigned revision)
 {
     if (op < WORK_COPY || op > WORK_DELETE || !slot || slot > 32 ||
@@ -325,7 +325,7 @@ static void storage_complete(void)
         } else if (rc != FS_OK) h1_toast("G1FS SAVE ERROR");
         return;
     }
-#ifdef G1_APP_HOST
+#if defined(G1_APP_HOST) || G1_CTL_VM
     control_finish_request(op, rc, storage.durable, same);
 #else
     project_save = project = 0;
@@ -336,7 +336,7 @@ static void storage_complete(void)
 #endif
 }
 
-#ifdef G1_APP_HOST
+#if defined(G1_APP_HOST) || G1_CTL_VM
 /* Fault mode has no VM consumer. Retire results locally and cancel only
  * unposted reservations. A parked worker may also be waiting for silence. */
 static void control_drain(void)
@@ -359,7 +359,7 @@ static void control_drain(void)
 static void work_service(void)
 {
     uint32_t now = plat_ms();
-#ifdef G1_APP_HOST
+#if defined(G1_APP_HOST) || G1_CTL_VM
     if (control_store.draining) { control_drain(); return; }
     if (control_result.ticket) return;
 #endif
@@ -376,7 +376,7 @@ static void work_service(void)
         if (work_idle() && erase_quiet()) { storage.waiting = 0; g1_wake(G1_STORAGE); }
         return;
     }
-#ifdef G1_APP_HOST
+#if defined(G1_APP_HOST) || G1_CTL_VM
     if (project_save) {
         if (fs.blocked || !h1_loop_quiet() || h1_voices_active())
             control_finish_request(WORK_COPY, CONTROL_CANCEL, 0, 0);
@@ -388,7 +388,7 @@ static void work_service(void)
         if (h1_state_asked()) h1_toast("G1FS READ ONLY");
         return;
     }
-#ifndef G1_APP_HOST
+#if !defined(G1_APP_HOST) && !G1_CTL_VM
     if (project_save) {
         if (!h1_loop_quiet() || h1_voices_active()) {
             project_save = project = 0;

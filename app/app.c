@@ -136,7 +136,7 @@ static void usb_news(void)
     }
 }
 
-#ifdef G1_APP_HOST
+#if defined(G1_APP_HOST) || G1_CTL_VM
 static void control_boot(void);
 static void control_turn(unsigned frame, uint32_t keys, uint32_t btn, uint32_t now);
 static unsigned control_observe(unsigned confirmation);
@@ -169,7 +169,7 @@ static void input(void)
     }
     last_usb = session;
     uint32_t now = plat_ms();
-#ifdef G1_APP_HOST
+#if defined(G1_APP_HOST) || G1_CTL_VM
     (void)k;
     control_turn(frame, keys, btn, now);
 #else
@@ -445,7 +445,12 @@ void app_init(void)
         case START_ENGINE: start_engine(); break;
         case START_MIDI: h1_midi_out(midi_send); break;
         case START_STEMS: h1_stems(plat_usb_ch, PLAT_USB_CH_STRIDE); break;
-        case START_PROJECT: work_boot(0); break;
+        case START_PROJECT:
+            work_boot(0);
+#if defined(G1_APP_HOST) || G1_CTL_VM
+            control_boot();
+#endif
+            break;
         case START_UI:
             library_panel();
             mtp_init_extents();
@@ -488,7 +493,7 @@ void app_init(void)
     if (!policy_ready) safe = 1;
 #endif
     work_boot(safe);
-#ifdef G1_APP_HOST
+#if defined(G1_APP_HOST) || G1_CTL_VM
     control_boot();
 #endif
 #ifdef G1_LIBRARY
@@ -666,7 +671,7 @@ void g1_stack_floor(uintptr_t low)
 }
 
 #include "rtos/control.h"
-#ifdef G1_APP_HOST
+#if defined(G1_APP_HOST) || G1_CTL_VM
 #include "control.h"
 #endif
 #endif
@@ -706,7 +711,7 @@ void app_frame(void)
 #endif
     if (g1_hold())
         return;
-#ifdef G1_APP_HOST
+#if defined(G1_APP_HOST) || G1_CTL_VM
     scr_clock();
     input(1);
 #else
@@ -746,7 +751,7 @@ void app_input_only(void)
     if (g1.token) render_fence();
 #endif
     if (g1_hold()) return;
-#ifdef G1_APP_HOST
+#if defined(G1_APP_HOST) || G1_CTL_VM
     input(0);
 #else
     input();
