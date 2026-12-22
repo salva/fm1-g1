@@ -83,8 +83,16 @@ class Compiler(unittest.TestCase):
                       compile_source(program('busy? if else 1 drop then')))
         chain = ': w0 ( -- ) consume ;\n' + ''.join(
             f': w{i} ( -- ) w{i-1} w{i-1} ;\n' for i in range(1, 31))
+        with self.assertRaisesRegex(ValueError, 'turn fuel 2684354574 exceeds host limit 512'):
+            compile_source(program('w29', helpers=chain))
         self.reject([program('0 ' * 33 + 'drop ' * 33),
                      program('w30', helpers=chain), program('consume ' * 33000)])
+
+    def test_whole_turn_limit(self):
+        half = 'consume ' * 248
+        self.assertIn('#define CONTROL_FUEL 512u', compile_source(program(half, half)))
+        with self.assertRaisesRegex(ValueError, 'turn fuel 513 exceeds host limit 512'):
+            compile_source(program(half, half + 'consume'))
 
     def test_entry_reachability(self):
         def sizes(left, right, unused):

@@ -11,6 +11,7 @@ import control_spec as spec
 
 
 ACTIONS = sum(spec.ROOTS.values(), ())
+HOST_TURN_LIMIT = 512  # Independent of the generated image's fuel reservation.
 TYPES = {'u', 'flag', 'ms', 'ticket', 'text'}
 RESERVED = (set(OPS) | set(spec.WORDS) | set(spec.CONSTANTS) | set(ACTIONS)
             | {'if', 'else', 'then', 'elapsed', 'true', 'false'})
@@ -218,8 +219,8 @@ def compile_source(source):
         lines.append(f'static const uint8_t control_{entry}[] = {{')
         lines.extend('    ' + ','.join(code[i:i+16]) + ',' for i in range(0, len(code), 16))
         lines.append('};')
-    if fuel > 0xffffffff:
-        raise ValueError('turn fuel exceeds uint32')
+    if fuel > HOST_TURN_LIMIT:
+        raise ValueError(f'turn fuel {fuel} exceeds host limit {HOST_TURN_LIMIT}')
     lines.append('static const char *const control_text[] = {')
     for text in texts or ['']:
         escaped = text.replace('\\', '\\\\').replace('?', '\\?')
