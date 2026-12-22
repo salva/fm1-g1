@@ -263,3 +263,27 @@ checked by the kernel without relying on Companion, independent of CRC.
   the installed executable even after independent edits. D1 edits only
   disjoint paths, coordinator requires B and successful C before D2. D is simulator-only;
   no device writes. Revert to storage-only build if >0x71 or earlier gate fails.
+
+## Evidence, 2026-12-23 (offline)
+
+* `build/c4-ref-b21d054`, `build/c4-run01`: 279688-byte executable,
+  156748-byte GFX2, first writable sector 0x6f, 440112 bytes linked SRAM
+  (+4688). Migration of the fresh I4 snapshot retained 83 files and 21
+  drawers, 23 byte-identical projects including work. 14 shared fragment
+  references. Free pages before reserves: 816 → 1316. Reinstall and both
+  PLUNK variants replayed, six interruptions per job; no device writes.
+* `python3 tests/c4_stress.py build/c4-ref-b21d054 build/c4-run01/device`
+  checked 104 MTP objects before and after GC, 9252 save and 771 GC cut
+  points, 256 alternating high-entropy/compressible saves crossing chunk
+  boundaries, then 12000 clone/delete operations (926 erases; peak 20).
+  Full journal survivors compared including tombstones. Host NOR evidence,
+  not hardware wear or concurrent audio qualification.
+* Review fixes `0f429e5` and Companion `ba379f5`: verify visible Moon
+  dependencies before activation, reject executable startup and empty
+  journal files, check project contents and cleared migration sectors.
+* `tests/frame_probe.py` rebuilds a private stage with a 128-entry LCD
+  completion ring. For matching instrumented jobs `kernel_bench.py` gates
+  on pooled frame intervals after 1400 ms (three measured runs); otherwise
+  its draw summary is only a diagnostic. Probe SRAM is not release SRAM.
+  `G1_CONTROL=1` is the build option; use `G1_CTL_VM` in C to avoid
+  colliding with scheduler task `G1_CONTROL`.
