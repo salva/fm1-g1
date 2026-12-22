@@ -10,6 +10,9 @@ static struct {
 
 static void control_reset(void)
 {
+#ifdef G1_MTP
+    mtp_usb_pause(0);
+#endif
     storage_pause(0);
     control.feedback_ms = plat_ms() - 16u;
     control.last_pass = plat_ticks24();
@@ -58,6 +61,7 @@ static void lcd_complete(void)
 static void service_quiesce(void)
 {
 #ifdef G1_MTP
+    mtp_usb_pause(1);
     mtp_reset();
 #endif
     storage_pause(1);

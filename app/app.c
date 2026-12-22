@@ -358,6 +358,15 @@ void sound_restore(uint32_t);
 #include "work.h"
 #ifdef G1_MTP
 #include "mtp_protocol.h"
+static void service_mtp(void)
+{
+    /* No work between sessions until an OUT packet arrives. Still poll
+     * active transactions so reset or cancellation can retire a read. */
+#ifndef PLAT_HOST
+    if (!mtpu.rx && !mtp.session && !mtp.phase && !mtp.received) return;
+#endif
+    mtp_poll(plat_ms());
+}
 #endif
 #ifdef G1_LIBRARY
 void sound_mount(const uint8_t *, unsigned);
@@ -690,7 +699,7 @@ void app_frame(void)
 #endif
     work_service();
 #ifdef G1_MTP
-    mtp_poll(plat_ms());
+    service_mtp();
 #endif
 #endif
 }
@@ -709,7 +718,7 @@ void app_input_only(void)
     control_feedback();
     work_service();
 #ifdef G1_MTP
-    mtp_poll(plat_ms());
+    service_mtp();
 #endif
 #endif
 #endif
