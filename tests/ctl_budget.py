@@ -8,9 +8,9 @@ from control_forth import compile_device
 
 
 def source(extra):
-    # 62 busy checks, two notices. The remainder is straight-line arithmetic.
+    # 62 arena reads, two notices. The remainder is straight-line arithmetic.
     actions = (root/'core/forth/projects.fs').read_text().partition(': app.scan')[2]
-    return (': busy-loop ( -- ) ' + 'busy? drop '*31 + ';\n'
+    return (': busy-loop ( -- ) ' + 'gate@ drop '*31 + ';\n'
             ': compute ( -- ) ' + '63 62 + drop '*44 + ';\n'
             ': dispatch ( -- ) busy-loop busy-loop compute compute '
             '"0123456789ABCDEF" notice 32 "0123456789ABC" numbered-notice '
