@@ -1,9 +1,10 @@
-"""G1K4: place the independent mapped volume before SDK UFW packaging."""
+"""G1K4/G1C4: place the independent mapped volume before SDK UFW packaging."""
 
 
 def layout(image, volume):
     end = 0x4120 + len(image) + 1102
-    if not image.endswith(b'G1KERN01') or len(image) % 4 or end > 0x4f000:
+    profiles = {b'G1KERN01': b'G1FSGFX1', b'G1CAT001': b'G1FSGFX2'}
+    if profiles.get(bytes(image[-8:])) != volume[:8] or len(image) % 4 or end > 0x4f000:
         raise ValueError('invalid kernel marker, alignment or SDK end')
     off = (end + 31) & ~31
     stop = off + len(volume)
@@ -33,5 +34,6 @@ def verify(pkg, package, out):
             or flash[0x4120:0x4120 + len(image)] != image
             or flash[off:stop] != volume):
         raise ValueError('decoded kernel or seed differs from build')
-    print(f'G1K4: SDK end {end:#x}, verified seed [{off:#x}, {stop:#x})')
+    profile = 'G1C4' if image.endswith(b'G1CAT001') else 'G1K4'
+    print(f'{profile}: SDK end {end:#x}, verified seed [{off:#x}, {stop:#x})')
     return (stop + 4095) >> 12

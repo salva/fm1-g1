@@ -20,7 +20,8 @@ import sounds
 
 HEADER = struct.Struct('<4s4sIII')
 ENTRY = struct.Struct('<QIIII')
-RESERVED = {sounds.default_name(i) for i in range(64)}
+ROLES = {sounds.default_name(i) for i in range(35)}
+RESERVED = ROLES | {sounds.default_name(i) for i in range(35, 64)}
 BANKS = {'mixed.sm', 'drums.sm'}
 OWNERS = (*sounds.ENGINES, 'moon')
 DRAWERS = ('Projects', 'System', 'Samples', 'Sounds', *(n.upper() for n in OWNERS))
@@ -127,8 +128,13 @@ def corpus(build: Path) -> dict[str, tuple[bytes, bool]]:
         refs = struct.pack('<QQ', sounds.packed_name(owner+'.bc'), extension)
         files[owner+'.pr'] = (data[pos:pos+28] + refs, False)
     if actual != reference:
-        volume = pack(files)
         exe = (build/'executable.bin').read_bytes()
+        if actual == exe + b'G1CAT001':
+            import catalogue
+            if catalogue.pack(files) != (build/'extents.g1fs').read_bytes():
+                raise ValueError('GFX2 volume differs from build')
+            return files
+        volume = pack(files)
         kernel = actual == exe + b'G1KERN01'
         if not kernel and len(actual) < len(exe) + len(volume):
             volume = pack(files, drawers=False)  # archived flat build
@@ -176,6 +182,10 @@ def drawer_table(names):
 
 
 def pack(files: dict[str, tuple[bytes, bool]], drawers=True) -> bytes:
+    return _pack(files, b'GFX1', BANKS, _packbits, RESERVED, drawers)
+
+
+def _pack(files, profile, raw, compressor, reserved, drawers):
     if not files:
         raise ValueError('empty GFX1 corpus')
     directory = bytearray()
@@ -184,9 +194,9 @@ def pack(files: dict[str, tuple[bytes, bool]], drawers=True) -> bytes:
     names = sorted(files, key=sounds.packed_name)
     for name in names:
         logical, ram_exec = files[name]
-        if name in RESERVED or (drawers and name in DRAWERS) or not logical:
+        if name in reserved or (drawers and name in DRAWERS) or not logical:
             raise ValueError(f'{name}: reserved name or empty file')
-        stored = logical if name in BANKS else _packbits(logical)
+        stored = logical if name in raw else compressor(logical)
         flags = 1 << 62
         if len(stored) < len(logical):
             flags |= 1 << 60
@@ -200,7 +210,7 @@ def pack(files: dict[str, tuple[bytes, bool]], drawers=True) -> bytes:
         payload.extend(bytes(-len(stored) % 4))
     if drawers:
         payload.extend(drawer_table(names))
-    volume = bytearray(HEADER.pack(b'G1FS', b'GFX1', len(files), base + len(payload), 0))
+    volume = bytearray(HEADER.pack(b'G1FS', profile, len(files), base + len(payload), 0))
     volume.extend(directory)
     volume.extend(payload)
     struct.pack_into('<I', volume, 16, zlib.crc32(volume[:16] + volume[20:]))
@@ -231,8 +241,12 @@ def configure(target, tree):
 if __name__ == '__main__':
     build = Path(sys.argv[1])
     files = corpus(build)
-    volume = pack(files)
+    if sys.argv[2:] == ['--catalogue']:
+        import catalogue
+        volume = catalogue.pack(files)
+    else:
+        volume = pack(files)
     if len(files) > 64:
         raise ValueError('too many immutable MTP files')
     (build/'extents.g1fs').write_bytes(volume)
-    print(f'GFX1: {len(files)} files in {len(volume)} bytes')
+    print(f'{volume[4:8].decode()}: {len(files)} files in {len(volume)} bytes')
