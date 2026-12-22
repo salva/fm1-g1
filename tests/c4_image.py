@@ -111,6 +111,29 @@ def journal(flash, first):
     return files, roots
 
 
+def rename_visible(flash, old, new):
+    """Make a graph-valid negative fixture. Keep backing and payload intact."""
+    first, _, paths, _ = read(flash)
+    files, roots = journal(flash, first)
+    image = bytearray(files[CAT+1][1])
+    index, = [i for i in range(0,len(image),17) if any(image[i:i+8])
+              and text(int.from_bytes(image[i:i+8],'little')) == old]
+    assert old[1:] == new[1:] and new[0] in ABC[1:]
+    image[index] = (image[index] & 192) | ABC.index(new[0])
+    _, page, root_off = roots[CAT]
+    leaf = index//221
+    seq = page[88+leaf*11:96+leaf*11]
+    part, = [off for off in range(first*4096,0xff000,256)
+             if flash[off:off+5] == b'G1PG\x01' and flash[off+8:off+16] == seq]
+    flash[part+24:part+245] = image[leaf*221:leaf*221+221]
+    struct.pack_into('<I',flash,root_off+28,zlib.crc32(image))
+    for off in (part,root_off):
+        flash[off+20:off+24] = bytes(4)
+        struct.pack_into('<I',flash,off+20,zlib.crc32(flash[off:off+256],0x32504647))
+    assert read(flash)[2] == {'/'.join([*p.split('/')[:-1],new]) if p.split('/')[-1] == old
+                              else p: data for p,data in paths.items()}
+
+
 def read(flash):
     assert len(flash) == 1048576
     mapped = bytearray(flash[0x4000:0x93000])

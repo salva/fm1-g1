@@ -88,7 +88,7 @@ def run(build, out, boot):
             subprocess.run([sys.executable, root/'tests/startup_boot.py', job, build,
                             out/('boot-'+mode), mode], check=True)
         with ThreadPoolExecutor(4) as pool:
-            list(pool.map(replay, ['normal','edited','broken','oversize','corrupt']))
+            list(pool.map(replay, ['normal','edited','broken','invalid','oversize','corrupt']))
 
 
 if __name__ == '__main__':

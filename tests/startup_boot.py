@@ -59,7 +59,9 @@ if mode == 'oversize':
     struct.pack_into('<I', replacement, 12, 0xfffffffc)
     flash[start:start+32] = replacement
     pkg.sfc(flash, start, 32, 0x4000, pkg.KEY)
-if mode == 'broken' and catalogue:
+if mode == 'invalid' and catalogue:
+    c4_image.rename_visible(flash, 'buttons.bc', 'Buttons.bc')
+elif mode == 'broken' and catalogue:
     pos = roots['startup.fs']
     flash[pos:pos+256] = b'\xff'*256
 elif mode == 'broken':
