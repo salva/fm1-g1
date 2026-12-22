@@ -6,6 +6,7 @@ import sys
 import zlib
 
 from compile_art import MODULES
+import forth_lz
 
 FILES = (*MODULES, 'transport', 'buttons')
 HEADER = struct.Struct('<4sIII')
@@ -60,26 +61,37 @@ def compress(raw):
     return bytes(out)
 
 
-def volume(files):
+def volume(files, legacy=False):
     directory = bytearray()
     payload = bytearray()
-    base = HEADER.size + len(FILES) * ENTRY.size
+    table, packed = (b'', {k: compress(v) for k, v in files.items()}) if legacy else forth_lz.encode(files)
+    base = HEADER.size + len(FILES) * ENTRY.size + len(table)
     for key, name in enumerate(FILES, 1):
         raw = files[name]
-        coded = compress(raw)
+        coded = packed[name]
         directory.extend(ENTRY.pack(key, base + len(payload), len(coded), len(raw), zlib.crc32(raw)))
         payload.extend(coded)
     total = base + len(payload)
     if total > 65535:
-        raise ValueError('G1FS system profile 1 exceeds 16-bit offsets')
-    return HEADER.pack(b'G1FS', 0x31535953, len(FILES), total) + directory + payload
+        raise ValueError('G1FS system volume exceeds 16-bit offsets')
+    return HEADER.pack(b'G1FS', 0x31535953 if legacy else 0x32535953, len(FILES), total) + directory + table + payload
 
 
 def unpack(system):
     """Independent host reader for packaging checks and binary inventories."""
-    if len(system) < HEADER.size or HEADER.unpack_from(system) != (b'G1FS', 0x31535953, len(FILES), len(system)):
-        raise ValueError('bad G1FS SYS1 header')
+    if len(system) < HEADER.size:
+        raise ValueError('short G1FS header')
+    magic, profile, count, size = HEADER.unpack_from(system)
+    if magic != b'G1FS' or profile not in (0x31535953, 0x32535953) or count != len(FILES) or size != len(system):
+        raise ValueError('bad G1FS system header')
     offset = HEADER.size + len(FILES) * ENTRY.size
+    decode = None
+    if profile == 0x32535953:
+        end = offset + forth_lz.TABLE.size
+        if end > len(system):
+            raise ValueError('short SYS2 prefix table')
+        decode = forth_lz.decoder(system[offset:end])
+        offset = end
     files = {}
     if offset > len(system):
         raise ValueError('short G1FS system directory')
@@ -89,6 +101,9 @@ def unpack(system):
             raise ValueError(f'{name}: invalid directory entry')
         offset += size
         data = bytearray()
+        if decode:
+            data = decode(system[start:offset], raw)
+            start = offset
         while len(data) < raw:
             if start >= offset:
                 raise ValueError(f'{name}: missing flags')
@@ -126,7 +141,7 @@ def stage(target):
     system = volume(files)
     if unpack(system) != files:
         raise ValueError('G1FS system compression changed bytecode')
-    directory = system[:HEADER.size + len(FILES) * ENTRY.size]
+    directory = system[:HEADER.size + len(FILES) * ENTRY.size + forth_lz.TABLE.size]
     (out / 'system.g1fs').write_bytes(system)
     config = ['#define G1_SYSTEM 1', f'#define SYS_FILES {len(FILES)}u',
               f'#define SYS_SIZE {len(system)}u', f'#define SYS_DIRECTORY_CRC {zlib.crc32(directory)}u',

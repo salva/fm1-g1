@@ -31,7 +31,7 @@ el destino. No hay intérprete de texto ni diccionario en el FM-1.
 ## Carga bajo demanda
 
 En el FM-1 los programas son ficheros independientes del volumen de sistema
-[G1FS SYS1](G1FS.md#volumen-de-sistema-sys1). Se comprimen en el ordenador.
+[G1FS SYS2](G1FS.md#volumen-de-sistema-sys2). Se comprimen en el ordenador.
 La primera llamada lee el fichero, lo descomprime y comprueba su CRC antes
 de entrar en la VM. Las siguientes reutilizan la copia hasta cambiar de
 instrumento. No se cargan todos al arrancar. La compilación de referencia
@@ -63,11 +63,29 @@ python3 tools/forth_inventory.py "$out/system.g1fs" --export build/forth-raw
 python3 tests/g1fs_system.py "$out"
 ```
 
-El inventario extrae los 18 ficheros de SYS1. Los binarios exportados contienen los offsets reales de PI32v2;
+El inventario extrae los 18 ficheros de SYS2. Los binarios exportados contienen los offsets reales de PI32v2;
 no son módulos independientes de sus tablas de enlaces. Los listados de
 las animaciones conservan la traducción optimizada del C comentado.
 
 ## Mediciones
+
+SYS2: para los mismos 51 981 B de bytecode, 35 928 B de flujos comprimidos,
+608 B de tabla compartida y 232 B de directorio. La imagen completa de dos
+núcleos pasa de 504 224 a 498 432 B (5792 B menos), sin aumentar la SRAM
+estática. La diferencia de 302 B entre el ahorro del volumen y el de la
+imagen incluye alineación y cambios en el código del cargador.
+
+Como referencia, sumando los flujos de 18 compresiones independientes en
+el ordenador, sin directorio ni coste del descodificador: DEFLATE crudo
+`-9` 37 208 B; Zstandard `-19` 37 186 B; LZMA1 crudo con `lc=lp=pb=0`
+35 650 B, con los parámetros del arranque `lc=lp=pb=1` 36 145 B.
+
+En el emulador estricto, el máximo entre lecturas durante la grabación fue
+7604 µs al descomprimir sin ceder y 4569 µs con los puntos de cesión.
+No se perdieron mitades de audio. Dos recorridos desde COZY, de ocho
+cambios de instrumento cada uno (PRESET +1 y −1 cada 310 ms), dieron
+4064 y 4356 µs con SYS2 frente a 4200 y 4421 µs con SYS1. Son intervalos
+de servicio de entrada, no tiempos de carga de un fichero.
 
 Con SYS1, el ejecutable de dos núcleos ocupa 461 360 B y el volumen
 42 862 B (232 B de directorio incluidos). Con dos bytes de alineación,

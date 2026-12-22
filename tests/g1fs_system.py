@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check a device package's SYS1 files with the actual C loader and host reader."""
+"""Check a device package's SYS2 files with the actual C loader and host reader."""
 from pathlib import Path
 import os
 import subprocess

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Inspect G1FS SYS1 or extract raw programs from the PI32v2 layout pass."""
+"""Inspect G1FS SYS1/SYS2 or extract raw programs from the PI32v2 layout pass."""
 import argparse
 from pathlib import Path
 import re

@@ -1,11 +1,11 @@
 # G1FS: perfil implementado 1, mapa USB 2
 
-## Volumen de sistema SYS1
+## Volumen de sistema SYS2
 
-`--freertos --forth` usa dos volúmenes distintos. SYS1 contiene los
-programas Forth de solo lectura y GFP1 los datos de usuario. SYS1 no ocupa
+`--freertos --forth` usa dos volúmenes distintos. SYS2 contiene los
+programas Forth de solo lectura y GFP1 los datos de usuario. SYS2 no ocupa
 sectores de GFP1 ni de la reserva de expansión. No se asignan claves del
-usuario, no hay GC en SYS1 y el mapa de copia USB no cambia.
+usuario, no hay GC en SYS2 y el mapa de copia USB no cambia.
 
 1. La primera pasada del enlazador resuelve offsets y tamaños para PI32v2.
    `tools/forth_inventory.py` extrae el bytecode de ese ELF provisional.
@@ -19,16 +19,29 @@ usuario, no hay GC en SYS1 y el mapa de copia USB no cambia.
    comprueba sobre la suma. El instalador habitual actualiza ambos en el
    mismo paquete `.fwsc`. No instalar el volumen por separado ni escribirlo
    con la herramienta de recursos. No hay actualización independiente en
-   caliente ni una segunda copia de recuperación de SYS1.
+   caliente ni una segunda copia de recuperación de SYS2.
 
-Cabecera de 16 B: `G1FS`, `SYS1`, cantidad de ficheros y longitud total
+Cabecera de 16 B: `G1FS`, `SYS2`, cantidad de ficheros y longitud total
 (enteros LE32). Directorio denso, una entrada de 12 B por fichero: clave
 desde 1, offset desde el volumen, tamaño comprimido y tamaño original
 (LE16), CRC32 de los bytes originales (LE32). Orden de `FILES` en
-`tools/g1fs_system.py`. El perfil fija LZSS para todos los ficheros:
-banderas de ocho tokens, bit bajo primero; 0 = literal, 1 = LE16 con
-distancia menos uno en los 12 bits bajos y longitud menos tres en los
-cuatro altos. Las referencias solapadas se copian hacia delante.
+`tools/g1fs_system.py`. El lector del ordenador admite también el anterior
+SYS1 (LZSS); el dispositivo solo necesita el perfil de su compilación.
+
+SYS2 comparte una tabla Huffman canónica en flash entre todos los ficheros.
+Tras las entradas hay 16 contadores LE16 (códigos de 1 a 16 bits) y 288
+símbolos LE16 en orden canónico. El CRC del directorio incluye la tabla.
+`tools/forth_lz.py` alterna la selección de coincidencias de coste mínimo
+y el ajuste de las longitudes de código. Cada fichero empieza con historial
+vacío y se lee del bit alto al bajo. Los símbolos 0–255 son literales;
+256–287 copian de 2 a 33 bytes de la salida, hacia delante incluso si se
+solapan. La distancia se representa por 4 bits de exponente `k` y `k` bits
+de valor a sumar a `2^k`. Solo se admite relleno cero hasta el siguiente
+byte. No hay tablas de probabilidad ni diccionario en RAM.
+
+En una carga en frío de animación se comprueba el presupuesto de Render
+cada 512 bytes de salida aproximadamente. El búfer sigue siendo privado
+hasta validar el CRC. Control no cede al descomprimir las luces.
 
 `app/g1fs_system.h` coteja el directorio con el ejecutable y valida límites,
 longitud y CRC al abrir. Ante un error no se ejecuta el programa: el dibujo

@@ -30,7 +30,7 @@ El compilador de destino resuelve `offsetof` y los pasos de arrays. Las
 celdas admiten punteros del host sin truncarlos; en PI32v2 ocupan 32 bits.
 La referencia original ejecutaba las tablas de `core/forth/` desde flash.
 En `more-forth` la compilación para FM-1 las convierte en ficheros
-comprimidos de [G1FS SYS1](G1FS.md#volumen-de-sistema-sys1).
+comprimidos de [G1FS SYS2](G1FS.md#volumen-de-sistema-sys2).
 No hay diccionario, intérprete de texto ni asignación dinámica en el FM-1.
 
 | Programa | Bytes | Locales | Celdas temporales | Pila / retornos |
