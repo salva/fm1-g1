@@ -341,7 +341,22 @@ one mutually exclusive page arena and a resident transition view. During a
 miss, performance input remains live; a requested modal cannot accept blind
 destructive actions. Never demand-decompress in `app.scan` or `screen.frame`.
 Control logic for a page must already be resident. Prefer compact page data
-over separate programs. No cold cache until the resident version is measured.
+over separate programs. Measure the resident version as a baseline.
+
+**Opening an app may take multiple turns. Music cannot wait for it.**
+Keep the current view or a minimal loading view visible until the new
+instance is ready. Control acknowledges the request, keeps servicing
+keys, releases, transport and MIDI, and never waits on the loader.
+Prepare inactive code and state in bounded worker slices. Yield before
+the next input deadline, including time spent in other workers and IRQs;
+defer non-interruptible work until safe. A user can cancel or supersede
+the request. Publish only a fully initialized matching generation at a
+turn boundary. An old instance need not stay resident if its last view
+can be retained safely. Discard stale completions and retire their grants.
+Measure request-to-ready time separately from input gaps and audio
+deadlines. Test a deliberately slow open during playback, live note
+releases, recording and MIDI bursts; reject lost events, changed musical
+ordering, audio starvation or transport drift regardless of startup time.
 
 SYS2 currently uses dense positions, generated counts and one shared Huffman
 table with SND2. The current reader recognizes specific counts; never infer
