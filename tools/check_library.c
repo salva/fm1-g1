@@ -1,4 +1,4 @@
-/* Read-only Companion preflight using exactly the device GFP1 mount, root
+/* Read-only Companion preflight using exactly the device journal mount, root
  * selection, decompression and CRC rules. stdin: complete 1 MiB snapshot.
  * stdout: packed entry (LE64), byte count (LE32), payload. */
 #include <stdint.h>
@@ -12,6 +12,11 @@ static const uint8_t *plat_data(unsigned off) { return off < sizeof flash ? flas
 static int plat_data_write(unsigned off, const void *buf, unsigned n) { return -1; }
 static int plat_data_erase(unsigned off) { return -1; }
 #include "../app/g1fs.h"
+#if G1_CATALOGUE
+#define PROFILE "GFP2"
+#else
+#define PROFILE "GFP1"
+#endif
 
 static int emit(unsigned at, const uint8_t *p, unsigned n)
 {
@@ -28,13 +33,17 @@ int main(int argc, char **argv)
 #endif
     if (fread(flash, 1, sizeof flash, stdin) != sizeof flash || getchar() != EOF ||
         fs_mount() || fs.reclaim || fs_mark(-1) || !fs.root[FS_WORK] ||
-        fs_at(fs.root[FS_WORK])[4] != FS_ROOT) {
-        fprintf(stderr, "Cannot verify GFP1: missing work, damaged volume or pending recovery\n");
+        fs_at(fs.root[FS_WORK])[4] != FS_ROOT
+#if G1_CATALOGUE
+        || !fs.root[FS_CAT_KEY]
+#endif
+        ) {
+        fprintf(stderr, "Cannot verify " PROFILE ": missing required root, damaged volume or pending recovery\n");
         return 1;
     }
-    fprintf(stderr, "GFP1: %u sectors, %u free pages before save/GC reserves\n", fs_capacity(), fs_free());
+    fprintf(stderr, PROFILE ": %u sectors, %u free pages before save/GC reserves\n", fs_capacity(), fs_free());
     if (!strcmp(argv[1], "pages")) {
-        /* Physical pointers are not part of GFP1 descriptors. Copy each
+        /* Physical pointers are not part of journal descriptors. Copy each
          * marked immutable page once, even when 32 projects share it.
          * Tombstones and completed reclaim intents have no new referent. */
         for (unsigned s = 0; s < FS_N; s++) {

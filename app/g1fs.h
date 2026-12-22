@@ -1,4 +1,4 @@
-/* G1FS, profile 1. Included once by the platform unity build, or by the NOR
+/* G1FS. Included once by the platform unity build, or by the NOR
  * fault harness. Single owner (boot, then Storage). Flash pointers are read-only.
  * Dependencies: plat_data[_write/_erase], rd32, wr32, crc32_run, ring_blank. */
 #define FS_BASE 0xA3000u /* 64 KiB after the end of the updater's application */
@@ -35,7 +35,16 @@ static unsigned fs_sector(unsigned s)
 #ifdef G1_EXTENTS
 static int fs_pinned(FsName name);
 #endif
-#define FS_KEYS 64u
+#define FS_USER_KEYS 64u
+#if G1_CATALOGUE
+#define FS_KEYS 65u
+#define FS_CAT_KEY 64u
+#define FS_CAT_NAME UINT64_C(0xdc70001cf314043)
+#define FS_VOLUME 0x32504647u
+#else
+#define FS_KEYS FS_USER_KEYS
+#define FS_VOLUME 0x31504647u
+#endif
 #define FS_KEEP 28u
 #define FS_WORK_PAGES 121u
 #define FS_WORK 0u
@@ -43,7 +52,6 @@ static int fs_pinned(FsName name);
 #define FS_SAMPLES 48u
 #define FS_SECTOR 0x53463147u /* G1FS */
 #define FS_PAGE 0x47503147u   /* G1PG */
-#define FS_VOLUME 0x31504647u
 
 #if defined(G1_SYSTEM) && !defined(G1_EXTENTS)
 #include "g1fs_system.h"
@@ -118,7 +126,10 @@ static unsigned fs_capacity(void)
 static unsigned fs_lookup(FsName name)
 {
     unsigned k;
-    for (k = 0; k < FS_KEYS && fs.names[k]; ++k)
+#if G1_CATALOGUE
+    if ((name & FS_NAME_MASK) == FS_CAT_NAME) return FS_CAT_KEY;
+#endif
+    for (k = 0; k < FS_USER_KEYS && fs.names[k]; ++k)
         if (!((fs.names[k] ^ name) & FS_NAME_MASK)) return k;
     return FS_KEYS;
 }
@@ -131,15 +142,21 @@ static unsigned fs_slot(FsName name)
     if (fs_pinned(name)) return FS_KEYS;
 #endif
     unsigned k = fs_lookup(name);
-    if (k == FS_KEYS)
-        for (k = 35; k < FS_KEYS && fs.names[k]; ++k) {}
+    if (k == FS_KEYS) {
+        for (k = 35; k < FS_USER_KEYS && fs.names[k]; ++k) {}
+        if (k == FS_USER_KEYS) return FS_KEYS;
+    }
     return k;
 }
 static FsName fs_entry(const uint8_t *p)
 {
     uint32_t tag = rd32(p + 16);
     if (tag == 0xffff0000u) return fs_id(p + FS_NAME_AT);
+#if G1_CATALOGUE
+    return 0;
+#else
     return (tag & 65535) ? 0 : fs_legacy_entry(tag >> 16);
+#endif
 }
 static void fs_set_entry(uint8_t *p, FsName name)
 {
@@ -238,6 +255,11 @@ static int fs_prepare_page(int avoid)
     return s < 0 || (!fs.ready[s] && fs_open_sector(s, ++fs.high, 0));
 }
 
+#if G1_CATALOGUE
+#include "fs_lz.h"
+_Static_assert(FS_CHUNK == 1640 && FS_CHUNK + (FS_CHUNK + 7)/8 <= sizeof fs.coded,
+               "GFP2 literal bound");
+#else
 /* Fixed PackBits variant: high bit = repeat, low 7 bits = length minus
  * one. A run costs two bytes; only encode runs of at least three. */
 static unsigned fs_pack(const uint8_t *x, unsigned n, uint8_t *out)
@@ -275,6 +297,7 @@ static int fs_unpack(const uint8_t *x, unsigned n, uint8_t *out, unsigned want)
     }
     return at == want ? 0 : -1;
 }
+#endif
 
 /* Resolve a logical fragment, accepting identical GC copies. Only boot,
  * maintenance and opening a file need a scan. Never called by the ISR. */
@@ -341,6 +364,16 @@ static int fs_read(unsigned key, FsSink sink, int mark, int avoid)
     if (mark) fs.live[fs.root[key] / 16] |= 1u << (fs.root[key] % 16);
     if (r[4] == FS_DELETE) return sink ? -1 : 0;
     if (r[32] > 15 || (rd32(r + 4) >> 16) != 64u + 11u * r[32]) return -1;
+#if G1_CATALOGUE
+    if (key == FS_CAT_KEY) {
+        if (r[32] != 13) return -1;
+        for (const uint8_t *d = r + 88; d < r + 88 + 13*11; d += 11) {
+            if (d[8] != 221 || d[9] || d[10] != 1) return -1;
+            for (const uint8_t *a = r + 88; a < d; a += 11)
+                if (fs_id(a) == fs_id(d)) return -1;
+        }
+    }
+#endif
     for (i = 0; i < r[32]; i++) {
         int n = fs_decode(key, r + 88 + 11 * i, len, mark, avoid);
         if (n < 0) return -1;
@@ -378,6 +411,9 @@ static int fs_index(int avoid)
                 unsigned k = fs_slot(name);
                 const uint8_t *old;
                 if (k >= FS_KEYS) return -1;
+#if G1_CATALOGUE
+                if (k == FS_CAT_KEY && (name != FS_CAT_NAME || p[4] != FS_ROOT)) return -1;
+#endif
                 old = fs.root[k] ? fs_at(fs.root[k]) : 0;
                 if (old && fs_id(p + 8) == fs_id(old + 8) && memcmp(p, old, 256)) return -1;
                 if (!old || fs_id(p + 8) > fs_id(old + 8)) {
@@ -394,6 +430,9 @@ static int fs_mount(void)
     unsigned s, i, bad = FS_N;
     memset(&fs, 0, sizeof fs);
     for (i = 0; i < 35; ++i) fs.names[i] = fs_legacy_entry(i);
+#if G1_CATALOGUE
+    fs.names[FS_CAT_KEY] = FS_CAT_NAME;
+#endif
 #ifdef G1_DYNAMIC
     if (g1_first < G1_MIN_SECTOR || g1_first > G1_MAX_SECTOR) return fs_fail();
 #ifdef G1_SYSTEM
@@ -404,7 +443,7 @@ static int fs_mount(void)
 #endif
     for (s = 0; s < FS_N; s++) {
         const uint8_t *h = FS_SECTOR_AT(s);
-#if defined(G1_LIBRARY) && !defined(G1_DYNAMIC)
+#if defined(G1_LIBRARY) && !defined(G1_DYNAMIC) && !G1_CATALOGUE
         /* Existing legacy, panel and radio records are never free space.
          * A torn erase may only resume via an already committed GC record. */
         if (s >= FS_ORIGINAL && h && !ring_blank(h, 4096) &&
@@ -415,6 +454,10 @@ static int fs_mount(void)
 #endif
         if (!h || !ring_blank(h + 3840, 256)) return fs_fail();
         if (ring_blank(h, 4096)) continue; /* lazy sector initialisation */
+#if G1_CATALOGUE
+        /* Even a pending erase must not consume a foreign volume. */
+        if (rd32(h) == FS_SECTOR && rd32(h + 4) == 0x31504647u) return fs_fail();
+#endif
         if (rd32(h) != FS_SECTOR || rd32(h + 4) != FS_VOLUME || rd32(h + 24) != fs_sector(s) ||
             rd32(h + 20) != fs_crc(h)) {
             /* Several first-use opens can be interrupted on successive
@@ -438,7 +481,13 @@ static int fs_mount(void)
             const uint8_t *p = fs_at(page);
             if (ring_blank(p, 256)) continue;
             fs.used[s] = (uint8_t)i;
-            if (rd32(p + 20) != fs_crc(p)) continue; /* torn append */
+            uint32_t mismatch = rd32(p + 20) ^ fs_crc(p);
+#if G1_CATALOGUE
+            /* CRC32 seed difference propagated through 256 bytes. A valid
+             * GFP1 page is a profile mix, not a torn append. */
+            if (mismatch == 0xa6b85d6fu) return fs_fail();
+#endif
+            if (mismatch) continue; /* torn append */
             if (rd32(p) != FS_PAGE || p[5] != 1 || p[4] < FS_DATA || p[4] > FS_RECLAIM ||
                 !fs_id(p + 8) || (rd32(p + 4) >> 16) > FS_PAY) return fs_fail();
             fs.valid[s] |= 1u << i;
@@ -544,7 +593,7 @@ static int fs_gc(void)
 static int fs_admit(unsigned key, unsigned n)
 {
     unsigned i, need, live = 0;
-    if (fs.blocked || key >= FS_KEYS || n > FS_MAX || fs.reclaim) return FS_BAD;
+    if (fs.blocked || key >= FS_USER_KEYS || n > FS_MAX || fs.reclaim) return FS_BAD;
     need = ((n + FS_CHUNK - 1) / FS_CHUNK) * 8 + 1;
     if (key != FS_WORK) {
         if (fs_mark(-1)) return fs_fail();
@@ -766,7 +815,7 @@ static int fs_publish_name(FsName name, int src)
 #ifndef G1_FREERTOS
     if (fs.tx.busy) return FS_BAD;
 #endif
-    if (fs.blocked || fs.reclaim || dst >= FS_KEYS || src >= (int)FS_KEYS || (src < 0 && !dst)) return FS_BAD;
+    if (fs.blocked || fs.reclaim || dst >= FS_USER_KEYS || src >= (int)FS_USER_KEYS || (src < 0 && !dst)) return FS_BAD;
     if (src >= 0 && fs_compressed_name(name) != fs_compressed_name(fs.names[src])) return FS_BAD;
     if (src >= 0 && (!fs.root[src] || fs_at(fs.root[src])[4] != FS_ROOT)) return FS_BAD;
     /* A tombstone can release live data when GC alone cannot make space. */

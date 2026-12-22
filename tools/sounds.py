@@ -338,13 +338,18 @@ def extract(volume, tree):
             (tree/owner/'display.g1f').write_bytes(code)
 
 
-def read_records(flash, first=None, mode='files'):
-    bundled = ROOT/'tools'/('read-dynamic' if first is not None else 'read-fixed')
+def read_records(flash, first=None, mode='files', *, catalogue=False):
+    if catalogue and first is None:
+        raise ValueError('GFP2 requires a dynamic journal boundary')
+    bundled = ROOT/'tools'/('read-catalogue' if catalogue else
+                            'read-dynamic' if first is not None else 'read-fixed')
     if bundled.is_file():
         return subprocess.check_output([bundled, mode] + ([str(first)] if first is not None else []), input=flash)
     with tempfile.TemporaryDirectory(dir=os.environ.get('G1_TEMP', ROOT/'build')) as temp:
         reader = Path(temp)/'check_library'
         flags = ['-DG1_DYNAMIC'] if first is not None else []
+        if catalogue:
+            flags.append('-DG1_CATALOGUE=1')
         subprocess.run(['cc', '-O2', *flags, ROOT/'tools/check_library.c', '-o', reader], check=True)
         return subprocess.check_output([reader, mode] + ([str(first)] if first is not None else []), input=flash)
 
