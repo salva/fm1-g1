@@ -188,7 +188,9 @@ empty drawer.
 2. Resolve interrupted reclaim before indexing. Scan file publications and
    buckets independently, retaining the newest per key/group and folding
    revisions into `fs.high`. Ignore torn CRC-invalid appends under current
-   NOR assumptions. Equal revision copies must be byte-identical. Do not
+   NOR assumptions. Copies of the same logical record, revision and ordinal
+   must be byte-identical. DATA ordinals in one fragment share a revision
+   but contain different bytes. Do not
    retain transient `fs_view` pointers. Validate the complete graph after
    both scans so sector order cannot affect collision or parent checks.
    An invalid committed graph blocks writes and exposes a recovery error;
@@ -208,6 +210,15 @@ empty drawer.
    than postponing releases, audio or autosave.
 
 ## From file manager to NOR
+
+In an offline `libmtp` 1.1.22 probe using the `tests/mtp_client.c` fake
+USB interface and a stub writable responder, `LIBMTP_Create_Folder` for
+`Bass` sent a 20-byte `SendObjectInfo` command (storage `0x10001`, parent
+zero), then a 78-byte data container split **64 + 14**. The filename was
+entirely in the second packet. After a successful three-parameter reply it
+immediately requested `GetObjectInfo` for the returned handle, without
+`SendObject`. This characterizes one client, not the current firmware:
+the new association must be queryable before replying.
 
 1. `app/mtp_protocol.h`: advertise only implemented operations, writable
    storage with meaningful capacity and free-object counts, and protection
@@ -279,6 +290,14 @@ recovery and factory regions and the existing verified migration receipt.
 
 Release evidence still required:
 
+- **Existing recovery gap:** the `tests/g1fs.c` NOR model with a blank
+  volume, cut on the first sector-header program and prefixes 0..28,
+  returned `FS_IO` and blocked writes on remount for prefixes 1, 2 and 3.
+  `fs_mount` requires all four magic bytes before quarantining an incomplete
+  first-use header. The existing 64-byte sampling skips these cases. Resolve
+  this before claiming automatic recovery at every byte: quarantine only
+  proven interrupted allocations, never erase ambiguous foreign data. Test
+  multiple interrupted allocations across successive boots as well.
 - Test 0/1/9/10/36 users, full, fragmented and reused slots, ID 255 in
   format fixtures, depth, cycles, duplicate births, tombstones, maximum
   ROOT, metadata-only moves, repeated deletion/recreation, autosave and
