@@ -83,6 +83,26 @@ entered recovery for 6.5 s with no application frames or journal changes.
 The loader replay rejected stale/corrupt input and resumed six cuts.
 These tests do not establish all-preset timing or physical USB behavior.
 
+## Physical deployment, 2026-12-22
+
+Installed `C41A04CA` from G1D4 using Companion `49d4a70`. The first
+automatic post-reboot dump reported busy. Retried only `g1-core dump`
+and `g1-companion verify`. All 256 sectors of the readback matched the
+replay, including SPL and factory data. SHA-256:
+
+- G1I4 template: `4e296088acbc34d98e6465446aa6f122ebe6f581f771434f7d38e8b179985af5`
+- Migration job: `5dae7d75993080eef74b7a33fc6e4da93a9c1e09167f18477896974a9e5c0d6a`
+- Installed flash: `0f6d61f1a0cd9be633b831952724652a46d9848495d8a9ad4f653be80948910b`
+
+The device reported PLUNK and no saved crashes. GIO retrieved 61 files
+in 21 drawers (172,521 logical bytes). All original files matched the
+previous physical copy; `Projects/startup.fs` matched the source. During
+the transfer check, a USB MIDI note and release yielded a 132,300-frame
+capture at 44,100 Hz, 10 channels S16_LE, signal on master and channels
+9–10. This was a short smoke test, not sustained timing qualification.
+The physical safe loop and power-interruption recovery remain untested.
+The local Companion recovery directory is `backups/init-20261222-221420/`.
+
 ## Scope of this step
 
 The current 59 GFX1 files and DRW1 hierarchy are still fixed. G1I4 makes
