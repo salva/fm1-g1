@@ -8,7 +8,8 @@ H1, no de esta variante. El ejecutable permanece en XIP.
 **Diseño objetivo de G1:** [aplicación musical en Forth y servicios
 nativos](docs/FORTH_APPLICATION.md) · [migración, presupuestos y pruebas
 de aceptación](docs/FORTH_MIGRATION.md). Para el estado ya implementado,
-ver [Forth de panel](docs/PANEL_FORTH.md) y [FreeRTOS](docs/FREERTOS.md).
+ver [Forth de panel](docs/PANEL_FORTH.md), [arranque editable en Forth](docs/STARTUP.md)
+y [FreeRTOS](docs/FREERTOS.md).
 
 El [perfil gráfico de animación](docs/ARCHITECTURE.md#the-picture) usa 4 bits
 por píxel: negro, blanco, rojo, verde y doce tonos del instrumento. En LOOP,

@@ -1,5 +1,11 @@
 # G1FS: one writable catalogue for the entire instrument
 
+**Design revision:** the stable birth identifiers and kernel binding manifest
+below are superseded by [filename-based Forth startup](STARTUP.md). Retain
+the wear, physical layout and crash-consistency analysis as alternatives,
+not an approved disk format. Directory membership must be independent of
+the 60-bit file key; applications own their references.
+
 Design proposal, not an installed format. Baseline: firmware `93f8eb1`,
 Companion `9826db5`, map 4. Supersedes the [fixed-tree overlay](DRAWERS-rejected-overlay.md).
 

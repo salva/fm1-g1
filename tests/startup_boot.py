@@ -3,6 +3,7 @@
 JOB is a Companion plan replayed with migrate_loader.py. BUILD contains
 the corresponding g1.elf. 'broken' erases the startup ROOT in the simulator
 copy only; 'edited' expects a swap of cozy/plunk and both outputs off.
+'invalid' takes a prebuilt negative fixture (valid ROOT, missing dependency).
 """
 import os
 from pathlib import Path
@@ -13,7 +14,8 @@ import sys
 root = Path(__file__).resolve().parents[1]
 job, build, out = map(Path, sys.argv[1:4])
 mode = sys.argv[4] if len(sys.argv) > 4 else 'normal'
-assert mode in ('normal', 'broken', 'edited', 'reference')
+assert mode in ('normal', 'broken', 'invalid', 'edited', 'reference')
+recovery = mode in ('broken', 'invalid')
 out.mkdir()
 flash = bytearray((job/'emulated.bin').read_bytes())
 first = (0x4120 + (build/'g1.bin').stat().st_size + 1102 + 4095) >> 12
@@ -37,7 +39,7 @@ notes = [60, 64, 67, 71, 72, 76, 79, 83]
 keys = ','.join(f'{1400+i*100}:m90{note:02x}5f' for i, note in enumerate(notes))
 emu = root/'build/fm1-emu-0.6.0-linux-x86_64/fm1-live'
 proc = subprocess.run([emu, '--fwsc', 'job.fwsc', '--flash', 'flash.bin', '--bench',
-                       '6500' if mode == 'broken' else '2700'], cwd=out, text=True,
+                       '6500' if recovery else '2700'], cwd=out, text=True,
                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=90,
                       env=dict(os.environ, FM1_STRICT='1', FM1_DUMPRAM='ram.bin', FM1_BENCH_KEYS=keys))
 (out/'log').write_text(proc.stdout)
@@ -52,13 +54,15 @@ def value(key, offset=0):
     return struct.unpack_from('<I', ram, objects[key][0]+offset)[0]
 
 
-if mode == 'broken':
+for callback in ('stem_get', 'eng_midi_fn'):
+    assert bool(value(callback)) == (not recovery and mode != 'edited'), callback
+if recovery:
     assert not value('sound_count') and not value('pf.0') and not value('pf_audio_max')
     assert ram[objects['startup_recovery'][0]] == 1
     after = (out/'flash.bin').read_bytes()
     assert after[first*4096:0xe0000] == flash[first*4096:0xe0000]
     assert after[0xe5000:] == flash[0xe5000:]
-    print('Missing startup: recovery, no engine frames or journal changes')
+    print(mode, 'recovery, no engine frames or journal changes')
 else:
     start, size = objects['voices']
     gates = sorted(ram[j+2] for j in range(start, start+size, size//8) if ram[j+1])
