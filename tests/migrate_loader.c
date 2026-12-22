@@ -2,6 +2,8 @@
  * real OTA framing, host, NOR model, and ldr_core.c to this translation unit. */
 #include <assert.h>
 #include "migrate_loader.h"
+_Static_assert(OTA_AREA == STG_LO && OTA_RES == STG_HI-256 && MIG_TABLE == STG_LO &&
+               MIG_RECEIPT == OTA_RES-256, "staging layout mismatch");
 
 static void viol(const char *why, int kind, uint32_t off, uint32_t n) { abort(); }
 static void tb_op(int kind, uint32_t off, const uint8_t *p, uint32_t n)
@@ -36,7 +38,8 @@ int main(void)
     assert(fread(h_hdr, 1, h_fl_off, stdin) == h_fl_off);
     assert(fread(h_fl, 1, NOR_SIZE, stdin) == NOR_SIZE);
     memset(before+STG_LO, 255, STG_HI-STG_LO);
-    memset(before+0xe4f00, 0, 80);
+    ota_record(before+OTA_RES, 80);
+    assert(ldr_is_record(before+OTA_RES) && ota_rd32(before+OTA_RES+72) == STG_LO);
     restart();
     nor[0xa3150] ^= 1;
     assert(!mig_session() && op_index == 1 && in_finish);
@@ -54,7 +57,7 @@ int main(void)
         restart();
         cut_at = cuts[i];
         if (!setjmp(cut_jmp)) { mig_session(); abort(); }
-        assert(!in_finish && nor[0xe4f00] == 0);
+        assert(!in_finish && !memcmp(nor+OTA_RES, before+OTA_RES, 80));
         cut_at = -1;
         assert(!mig_session());
         verified();

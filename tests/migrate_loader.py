@@ -17,7 +17,10 @@ with tempfile.TemporaryDirectory(dir=root/'build') as temp:
                     '-x', 'c', '-', '-o', exe], check=True, text=True,
                    input=prefix+'#include "../loader/ldr_core.c"\n'+Path(__file__).with_suffix('.c').read_text())
     with zipfile.ZipFile(job/'before.zip') as archive:
-        before = archive.read('flash.bin')
+        name, = [n for n in archive.namelist() if n.endswith('.bin')]
+        if archive.getinfo(name).file_size != 1048576:
+            raise ValueError('not a complete FM-1 dump')
+        before = archive.read(name)
     envelope = (job/'migration.g1job').read_bytes()
     raw = envelope[36:]
     if envelope[:4] != b'G1J4' or sha256(raw).digest() != envelope[4:36]:

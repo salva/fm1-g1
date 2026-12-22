@@ -15,6 +15,9 @@ build_args = [arg for arg in sys.argv[1:] if arg != '--forth']
 name = 'freertos-forth' if forth else 'freertos'
 library = os.getenv('G1_SOUNDS')
 dynamic_layout = os.getenv('G1_DYNAMIC') == '1'
+tail_test = os.getenv('G1_TEST_TAIL') == '1'
+if tail_test and not dynamic_layout:
+    sys.exit('G1_TEST_TAIL requires G1_DYNAMIC')
 if dynamic_layout and not library:
     sys.exit('G1_DYNAMIC requires G1_SOUNDS')
 if library:
@@ -23,6 +26,8 @@ if library:
     name += '-sounds'
     if dynamic_layout:
         name += '-dynamic'
+        if tail_test:
+            name += '-tail-test'
 bank = os.environ.get('G1_XQ', 'assets/xq')
 if bank == '0':
     name += '-mu'
@@ -116,6 +121,8 @@ if forth and '--host' not in sys.argv:
         if dynamic_layout:
             import dynamic
             dynamic.stage(base, app)
+            if tail_test:
+                dynamic.tail_test(base, app)
             header.write_text('#define G1_DYNAMIC 1\n#define G1_SDK_BYTES 1102u\n' + header.read_text())
         panel = base / 'device/panel.c'
         old = 'plat_store_save(OBJ_PANEL, &panel, sizeof panel);'
@@ -152,7 +159,11 @@ if '--host' not in sys.argv:
         if (app/'build/loader/ota.bin').stat().st_size > 0x4d00:
             sys.exit('Migration loader overlaps retry receipt')
         data = package.read_bytes()
-        package.with_suffix('.g1update').write_bytes(b'G1U4' + hashlib.sha256(data).digest() + data)
+        if tail_test:
+            # Never publish a Companion template for an unverified SPL layout.
+            package.with_suffix('.simulation').write_bytes(b'TEST' + hashlib.sha256(data).digest() + data)
+        else:
+            package.with_suffix('.g1update').write_bytes(b'G1U4' + hashlib.sha256(data).digest() + data)
         package.unlink()
         (app/'build/firmware.json').unlink(missing_ok=True)
 

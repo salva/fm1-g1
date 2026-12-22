@@ -23,7 +23,7 @@ static int mig_session(void)
         return -1;
     for (unsigned s = 0; s < 256; s++) {
         if (mig_sector(off, s, sec)) return -2;
-        if (s == 0xe0)
+        if (s == MIG_TABLE / 4096u)
             for (unsigned j = 0; j < sizeof mig_meta; j++) mig_meta[j] = sec[j];
         target[s] = ldr_crc32(sec, 4096);
         crc = ota_crc16(sec, 4096, crc);
@@ -37,7 +37,7 @@ static int mig_session(void)
     int retry = ota_memeq(cur, receipt, sizeof receipt);
     if (receipt[0] != 'G' || receipt[1] != '4') return -4;
     for (unsigned s = 0; s < 256; s++) {
-        if (s >= 0xe0 && s < 0xe5) continue;
+        if (s >= MIG_TABLE / 4096u && s < MIG_TABLE / 4096u + 5) continue;
         uint32_t old = ota_rd32(mig_meta + 24 + s*4);
         if (ldr_fread(s*4096, cur, 4096)) return -5;
         if (s < 4 || s == 255) {
@@ -48,7 +48,7 @@ static int mig_session(void)
             if (ldr_fread(MIG_RECEIPT, cur, sizeof receipt)) return -7;
             for (unsigned j = 0; j < sizeof receipt; j++) if (cur[j] != 255) return -7;
             ldr_record_clear();
-            return ldr_erase(0xe4000u) ? -7 : 0;
+            return ldr_erase(MIG_RECEIPT & ~4095u) ? -7 : 0;
         }
     }
     if (!retry && (ldr_prog(MIG_RECEIPT, receipt, sizeof receipt) ||
@@ -58,7 +58,7 @@ static int mig_session(void)
      * retain OTA_RES so the resident SPL can return to this loader. */
     for (unsigned i = 5; i <= 255; i++) {
         unsigned s = i == 255 ? 4 : i;
-        if (s >= 0xe0 && s < 0xe5) continue;
+        if (s >= MIG_TABLE / 4096u && s < MIG_TABLE / 4096u + 5) continue;
         if (ldr_fread(s*4096, cur, 4096)) return -9;
         if (ldr_crc32(cur, 4096) != target[s]) {
             if (mig_sector(off, s, sec) || ldr_crc32(sec, 4096) != target[s] ||
@@ -68,5 +68,5 @@ static int mig_session(void)
     }
     for (unsigned j = 0; j < 4; j++) if (!ota_read(0xf0000000u, sec, 8)) break;
     ldr_record_clear();
-    return ldr_erase(0xe4000u);
+    return ldr_erase(MIG_RECEIPT & ~4095u);
 }
