@@ -1,8 +1,24 @@
 #include <stdio.h>
 #include "../app/startup.h"
+#if G1_CTL_VM
+#include "../core/artcell.h"
+#include "control_abi.h"
+static struct { uint8_t raw[1640]; } fs;
+#include "../app/ctl.h"
+#endif
 
-int main(void)
+int main(int argc, char **argv)
 {
+#if G1_CTL_VM
+    if (argc == 2 && !strcmp(argv[1], "verify")) {
+        uint8_t image[4097];
+        unsigned n = fread(image, 1, sizeof image, stdin);
+        return ferror(stdin) || n > 4096 || !ctl_bind(image, n);
+    }
+#else
+    (void)argv;
+#endif
+    if (argc != 1) return 1;
     uint8_t src[1640];
     G1Launch launch;
     unsigned n = fread(src, 1, sizeof src, stdin);
@@ -14,5 +30,9 @@ int main(void)
         for (unsigned j = 0; j < 8; ++j, name >>= 8)
             if (putchar(name & 255) == EOF) return 1;
     }
+#if G1_CTL_VM
+    for (unsigned j = 0; j < 8; ++j)
+        if (putchar((launch.control >> (8*j)) & 255) == EOF) return 1;
+#endif
     return fflush(stdout) != 0;
 }

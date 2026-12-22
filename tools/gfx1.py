@@ -129,7 +129,7 @@ def corpus(build: Path) -> dict[str, tuple[bytes, bool]]:
         files[owner+'.pr'] = (data[pos:pos+28] + refs, False)
     if actual != reference:
         exe = (build/'executable.bin').read_bytes()
-        if actual == exe + b'G1CAT001':
+        if actual in (exe + b'G1CAT001', exe + b'G1CTL001G1CAT001'):
             import catalogue
             if catalogue.pack(files) != (build/'extents.g1fs').read_bytes():
                 raise ValueError('GFX2 volume differs from build')

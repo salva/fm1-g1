@@ -86,5 +86,5 @@ def decompress(data: bytes, size: int) -> bytes:
 def pack(files: dict[str, tuple[bytes, bool]]) -> bytes:
     if not 1 <= len(files) <= 64:
         raise ValueError('invalid GFX2 count')
-    raw = gfx1.BANKS | {'buttons.bc', 'transprt.bc', 'policy.bc'}
+    raw = gfx1.BANKS | {'buttons.bc', 'transprt.bc', 'policy.bc', 'projects.bc'}
     return gfx1._pack(files, b'GFX2', raw, compress, gfx1.ROLES | {'catlog.g2'}, drawers=False)

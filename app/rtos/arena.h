@@ -2,7 +2,10 @@
 #define G1_ARENA_H
 
 #include <stdint.h>
+#include <stddef.h>
+#if !G1_CTL_VM
 #include <string.h>
+#endif
 
 /* Control only. Initialize once per token lifetime with disjoint, persistent
  * storage. Tokens are opaque within this arena; zero means failure/no parent.
@@ -72,7 +75,7 @@ static inline ArenaId arena_open(Arena *a, ArenaId parent, size_t size, size_t a
         }
     }
     if (p) p->children++;
-    memmove(g + i + 1, g + i, (a->count - i) * sizeof *g);
+    for (unsigned j = a->count; j > i; --j) g[j] = g[j-1];
     g[i] = (ArenaGrant){ .at = at, .size = size, .id = ++a->last, .parent = parent };
     a->count++;
     if (size) memset(a->base + at, 0, size);
@@ -112,7 +115,7 @@ static inline void arena_drain(Arena *a)
             ArenaGrant *g = &a->grants[i - 1];
             if (!g->closing || g->pins || g->children) continue;
             if (g->parent) arena_find(a, g->parent)->children--;
-            memmove(g, g + 1, (a->count - i) * sizeof *g);
+            for (unsigned j = i; j < a->count; ++j) a->grants[j-1] = a->grants[j];
             a->count--;
         }
     } while (before != a->count);

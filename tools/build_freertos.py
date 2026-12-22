@@ -26,6 +26,9 @@ extents = os.getenv('G1_EXTENTS') == '1'
 startup = os.getenv('G1_INIT') == '1'
 kernel = os.getenv('G1_KERNEL') == '1'
 catalogue = os.getenv('G1_CATALOGUE') == '1'
+control = os.getenv('G1_CONTROL') == '1'
+if control and not catalogue:
+    sys.exit('G1_CONTROL requires G1_CATALOGUE')
 if catalogue and not kernel:
     sys.exit('G1_CATALOGUE requires G1_KERNEL')
 if kernel and not startup:
@@ -58,6 +61,8 @@ if library:
                     name += '-kernel'
                     if catalogue:
                         name += '-catalogue'
+                        if control:
+                            name += '-control'
 bank = os.environ.get('G1_XQ', 'assets/xq')
 if bank == '0':
     name += '-mu'
@@ -175,6 +180,11 @@ if forth and '--host' not in sys.argv:
     g1fs_system.install_hook(target)
     subprocess.run(command, check=True)
     g1fs_system.stage(target, library=bool(library))
+    if control:
+        import control_forth
+        for path in (header, internal):
+            path.write_text('#define G1_CTL_VM 1\n' + path.read_text())
+        (app/'control_abi.h').write_text(control_forth.device_header())
     if extents:
         import gfx1
         gfx1.configure(target, Path(library))
@@ -240,6 +250,8 @@ if forth and '--host' not in sys.argv:
             suffix = repr(b'G1INIT01' if startup else b'') + ' + (OUT / "extents.g1fs").read_bytes()'
             if kernel:
                 suffix = repr(b'G1CAT001' if catalogue else b'G1KERN01')
+                if control:
+                    suffix = repr(b'G1CTL001G1CAT001')
                 # Insert into flash.bin before the SDK computes UFW checks.
                 shutil.copy('tools/kernel_seed.py', base/'tools')
                 dynamic.replace(hook, '    pkg = fm1pkg_make.ufw(fm1pkg_make.flash_image(img, fm1pkg_make.KEY),',

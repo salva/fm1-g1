@@ -5,6 +5,11 @@ extern uint8_t _app_xip_end[];
 extern unsigned sound_count;
 #ifdef G1_INIT
 #include "startup.h"
+#if G1_CTL_VM
+#include "../core/artcell.h"
+#include "control_abi.h"
+#include "ctl.h"
+#endif
 void sound_mount_extents(const uint64_t *, uint64_t, uint64_t);
 static G1Launch launch;
 static unsigned startup_size;
@@ -90,6 +95,9 @@ const uint8_t *g1_forth_prepare(unsigned key)
 
 static int g1_system_start(void)
 {
+#if G1_CTL_VM
+    ctl_bind(0, 0);
+#endif
     const uint8_t *app = fm1_xip_ptr(0x4000u);
 #if G1_CATALOGUE
     sound_count = 0;
@@ -106,11 +114,16 @@ static int g1_system_start(void)
     unsigned n = rd32(app + 40);
     if (rd32(app + 36) != 0x120 || n < 8 ||
         n > ((G1_MIN_SECTOR - 1) << 12) - 0x4120u - G1_SDK_BYTES ||
+#if G1_CTL_VM
+        n < 16 || fm1_xip_ptr(0x4120u + n - 16) != _g1_system ||
+        memcmp(_g1_system, "G1CTL001G1CAT001", 16)) return 0;
+#else
         fm1_xip_ptr(0x4120u + n - 8) != _g1_system ||
 #if G1_CATALOGUE
         memcmp(_g1_system, "G1CAT001", 8)) return 0;
 #else
         memcmp(_g1_system, "G1KERN01", 8)) return 0;
+#endif
 #endif
     /* The SDK bound above leaves room for the entire header. The volume
      * is independent of the app slot and mapped up to the map-4 ceiling. */
@@ -147,6 +160,11 @@ static int g1_system_start(void)
     if (fs_read_name(fs_name_pack("startup.fs", 0), startup_sink)) return 0;
 #endif
     if (!startup_size || !startup_run(&launch, fs.raw, startup_size)) return 0;
+#if G1_CTL_VM
+    FsExtent ctl;
+    if (fs_extent_lookup(&fs_pins, launch.control, &ctl) || !ctl.logical ||
+        (ctl.name & FS_RAM_EXEC) || !ctl_bind(ctl.logical, ctl.size)) return 0;
+#endif
     _Static_assert(PROGRAM_COUNT == sizeof program_crc / sizeof *program_crc, "startup ABI");
 #endif
     for (unsigned i = 0; i < PROGRAM_COUNT; ++i) {

@@ -9,6 +9,9 @@ typedef struct {
     FsName program[19], preset[17], mixed, drums;
     unsigned services;
     uint8_t actions[6]; /* at most five distinct service starts, then zero */
+#if G1_CTL_VM
+    FsName control;
+#endif
 } G1Launch;
 
 /* Interpret directly from immutable source. A definition becomes visible
@@ -16,10 +19,18 @@ typedef struct {
  * also bounds repeated expansion. Discard out on any error. */
 static int startup_run(G1Launch *out, const uint8_t *src, unsigned n)
 {
-    enum { Colon, End, Program, Preset, Mixed, Drums, Engine, Project, Ui,
+    enum { Colon, End, Program, Preset, Mixed, Drums,
+#if G1_CTL_VM
+           Control,
+#endif
+           Engine, Project, Ui,
            Midi, Stems, User };
     static const char native[][9] = {
-        ":", ";", "program", "preset", "mixed", "drums", "engine",
+        ":", ";", "program", "preset", "mixed", "drums",
+#if G1_CTL_VM
+        "control",
+#endif
+        "engine",
         "project", "ui", "midi-out", "stems"
     };
     struct { uint16_t at, len; } dict[8];
@@ -83,8 +94,11 @@ static int startup_run(G1Launch *out, const uint8_t *src, unsigned n)
         else if (op == User) {
             ret[depth++] = pc;
             pc = dict[i].at + dict[i].len;
-        } else if (op <= Drums) {
+        } else if (op < Engine) {
             if (!top || top == out->mixed || top == out->drums) return 0;
+#if G1_CTL_VM
+            if (top == out->control) return 0;
+#endif
             for (unsigned j = 0; j < programs; ++j)
                 if (out->program[j] == top) return 0;
             for (unsigned j = 0; j < presets; ++j)
@@ -93,6 +107,9 @@ static int startup_run(G1Launch *out, const uint8_t *src, unsigned n)
             else if (op == Preset && presets < 17) out->preset[presets++] = top;
             else if (op == Mixed && !out->mixed) out->mixed = top;
             else if (op == Drums && !out->drums) out->drums = top;
+#if G1_CTL_VM
+            else if (op == Control && !out->control) out->control = top;
+#endif
             else return 0;
             top = 0;
         } else {
@@ -103,6 +120,9 @@ static int startup_run(G1Launch *out, const uint8_t *src, unsigned n)
             } else {
                 if (top || op != next || programs != 19 || presets != 17 ||
                     !out->mixed || !out->drums) return 0;
+#if G1_CTL_VM
+                if (!out->control) return 0;
+#endif
                 ++next;
             }
             out->actions[actions++] = START_ENGINE + op - Engine;
