@@ -56,8 +56,9 @@ that volume, in sectors `0x50..0x93`, not the SDK end. The plaintext and
 write windows start only at the journal. Bounds precede dereferences.
 
 The G1K4 template carries the seed inside the existing SDK-sized flash
-payload, with renewed UFW checks and named-template digest; jobs still
-carry the complete 1 MiB. For this first experiment allow only G1I4 or
+payload, with renewed UFW checks and named-template digest; offline jobs
+use `G1Q4` (not resumable by legacy installers) and carry the complete
+1 MiB. For this first experiment allow only G1I4 or
 G1K4 sources into G1K4. Preserve the decoded installed volume exactly,
 including programs and native module, or reject incompatibility. Re-encode
 at the destination address. Reject downgrade, implicit seed restoration
@@ -75,3 +76,49 @@ voices, ≤5% median frame-time regression per preset, and ≤8 KiB net added
 peak RAM. A single preset or linked SRAM alone cannot qualify deployment.
 Keep experimental images offline until the interoperability, recovery,
 performance and physical storage gates pass.
+
+## Offline evidence
+
+The split at `51593cb` moved the same 166240 bytes to `[0x48600,0x70f60)`.
+The 278664-byte SDK application includes the marker. Only 48 executable
+bytes were saved; alignment consumes ten of them. Linked SRAM is unchanged.
+`tests/kernel_bench.py` alternated the reference against the split image
+on the same PLUNK journal (one warmup and three measured pairs per preset).
+The median of run-average draw times changed by −2.09% to +1.38% across
+17 presets. Maximum scan gap was 5969 µs, maximum audio block 4285 µs.
+All eight notes were held; no starvation, event overflow or LCD timeout
+was detected. These are short strict emulator traces, not individual frame
+distributions, sustained USB stress tests or peak stack measurements.
+
+The subsequent interrupted-header fix (`e7ba038`, build `6F6952D2`)
+retained the same boundaries and linked memory. Its PLUNK smoke run gave
+25 frames, mean draw 56391.4 µs, scan 5859 µs and audio 2418 µs. Its
+G1Q4 plans from two G1I4 backups preserved 2 and 24 journal files; NOR
+replay took 2059 and 4184 operations respectively, with stale and corrupt
+sources rejected and six interrupted installs resumed per job.
+
+## Writable catalogue pilot (host only)
+
+Run `python3 tests/catalogue_nor.py JOB/emulated.bin BUILD` with the
+populated 24-file fixture and matching K4 build. The harness imports all
+21 drawers, 59 extents and 24 journal files into one authoritative graph
+on a disposable copy. It never writes the supplied image. The K4 device
+still uses DRW1. Do not mount a pilot image on the device.
+
+The 2873-byte image uses 13 independently shared 221-byte fragments plus
+one GFP1 ROOT. A row is a packed name with flags, a byte parent (zero
+for root) and a 64-bit reference. Zero denotes a drawer, bit 63 selects
+a one-based mapped extent, otherwise the value is one plus the backing
+name's low 60 bits. Backing names are independent of visible names and
+never transient RAM slots. Serial publication checks the expected ROOT
+revision. Deletion unlinks before retiring the backing file. Ordinary
+renames write one DATA and one ROOT plus occasional sector headers.
+
+On the populated fixture 12000 edits over 21 drawers took 27595 programs
+and 1790 erases (0–28 per sector), leaving 1000 live pages. These are
+measured GFP1 costs, not a guarantee of evenly distributed lifetime wear.
+The host uses a full second image and temporary transaction snapshot.
+Before device use, stream comparisons, reserve an internal metadata key
+without reducing the 64-key budget, enforce backing revision and reader
+leases across cleanup/reuse, and integrate mount, autosaves, MTP and both
+Companion readers. The pinned payloads still require offline repacking.

@@ -1,4 +1,5 @@
-/* Host only. Read a replayed K4 NOR and its matching decoded extents.
+/* Host only. Read a replayed K4 NOR and its matching decoded extents
+ * from catalogue_nor.py.
  * The old directory is used exactly once, at explicit import. */
 #include <assert.h>
 #include <setjmp.h>
@@ -108,12 +109,80 @@ static void cuts(void)
             assert(0);
         }
         reload();
-        assert(!memcmp(&current, &old, sizeof old) || !memcmp(&current, &next, sizeof next));
+        if (cut < total) assert(!memcmp(&current, &old, sizeof old));
+        else if (prefix == 256) assert(!memcmp(&current, &next, sizeof next));
+        else assert(!memcmp(&current, &old, sizeof old) || !memcmp(&current, &next, sizeof next));
     }
     cut = 0;
     memcpy(flash, saved, sizeof flash);
     reload();
     printf("%u interrupted page programs: only complete old or new trees\n", total * 257);
+}
+
+/* Isolated destructive transactions on the simulated copy. A catalogue
+ * commit unlinks a name before its backing ROOT can be retired. */
+static void unlink_test(void)
+{
+    memcpy(saved, flash, sizeof flash);
+    uint64_t refs[CAT_SLOTS];
+    for (unsigned id = 1; id <= CAT_SLOTS; id++) {
+        refs[id-1] = cat_ref(&current, id);
+        if (cat_parent(&current, id))
+            assert(!cat_set(&current, id, cat_name(&current, id), 0, refs[id-1]));
+    }
+    for (unsigned id = 1; id <= FS_DRAWERS; id++)
+        assert(!cat_set(&current, id, 0, 0, 0));
+    assert(!cat_commit(key, current.bytes, revision));
+    reload();
+    for (unsigned id = 1; id <= CAT_SLOTS; id++) {
+        assert(cat_ref(&current, id) == refs[id-1]);
+        assert(!cat_parent(&current, id));
+        if (id <= FS_DRAWERS) assert(!cat_name(&current, id));
+    }
+    /* No implicit resurrection from the original directory. Reuse an
+     * empty drawer ID and unlink two unrelated files. */
+    FsName project = fs_default_name(1);
+    unsigned song = cat_find(&current, project);
+    unsigned bank = cat_find(&current, fs_name_pack("mixed.sm", 0));
+    assert(song && bank);
+    uint64_t old_root = fs_id(fs_at(fs.root[1]) + 8);
+    assert(!cat_set(&current, song, 0, 0, 0));
+    assert(!cat_set(&current, bank, 0, 0, 0));
+    assert(!cat_set(&current, 1, fs_name_pack("MySongs", 0), 0, 0));
+    assert(!cat_commit(key, current.bytes, revision));
+    reload();
+    assert(!cat_find(&current, project) && !cat_find(&current, fs_name_pack("mixed.sm", 0)));
+    assert(fs_id(fs_at(fs.root[1]) + 8) == old_root);
+    /* Retry a cleanup after each possible program prefix. Never retire
+     * the replacement when a stale cleanup request is replayed. */
+    static uint8_t unlinked[sizeof flash];
+    memcpy(unlinked, flash, sizeof flash);
+    for (prefix = 0; prefix <= 256; prefix++) {
+        memcpy(flash, unlinked, sizeof flash);
+        reload();
+        programs = 0;
+        cut = 1;
+        if (!setjmp(reset)) {
+            fs_publish(1, -1);
+            assert(0);
+        }
+        cut = 0;
+        reload();
+        assert(!cat_find(&current, project));
+        if (fs_id(fs_at(fs.root[1]) + 8) == old_root) assert(!fs_publish(1, -1));
+        reload();
+        assert(fs_at(fs.root[1])[4] == FS_DELETE);
+    }
+    assert(!fs_publish(1, FS_WORK));
+    assert(fs_id(fs_at(fs.root[1]) + 8) != old_root);
+    assert(!cat_set(&current, song, fs.names[1], 1, project + 1));
+    assert(!resolve(&current) && !cat_commit(key, current.bytes, revision));
+    reload();
+    assert(cat_find(&current, project) == song && cat_parent(&current, song) == 1);
+    assert(!cat_find(&current, fs_name_pack("mixed.sm", 0)));
+    memcpy(flash, saved, sizeof flash);
+    reload();
+    puts("21 drawers removed, 83 payloads preserved; unlink, cleanup and name reuse OK");
 }
 static void edits(unsigned count)
 {
@@ -145,21 +214,16 @@ static void edits(unsigned count)
     printf("%u edits: %u programs, %u erases (%u..%u), %u live pages\n",
            count, programs, sum, lo, hi, live);
 }
-int main(int argc, char **argv)
+int main(void)
 {
-    assert(argc == 3);
-    FILE *f = fopen(argv[1], "rb");
-    assert(f && fread(flash, 1, sizeof flash, f) == sizeof flash && getc(f) == EOF);
-    fclose(f);
-    f = fopen(argv[2], "rb");
-    assert(f);
-    unsigned n = fread(mapped, 1, sizeof mapped, f);
-    assert(feof(f));
-    fclose(f);
+    assert(fread(flash, 1, sizeof flash, stdin) == sizeof flash);
+    unsigned n = fread(mapped, 1, sizeof mapped, stdin);
+    assert(feof(stdin));
     g1_first = 0x71;
     key = fs_name_pack("catlog.g2", 0);
     assert(!fs_mount() && !fs.reclaim && !fs_extent_mount(&fs_pins, (const uint8_t *)mapped, n));
     seed();
     cuts();
+    unlink_test();
     edits(12000);
 }
