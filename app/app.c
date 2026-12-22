@@ -351,6 +351,10 @@ static uint32_t ring_scan(int slot, uint32_t *at, uint32_t *len, uint32_t *seq)
 }
 
 #include "g1fs.h"
+#ifdef G1_EXTENTS
+#include "fs_extent.h"
+#include "fs_system_files.h"
+#endif
 #ifdef G1_LIBRARY
 uint32_t sound_selected(void);
 void sound_restore(uint32_t);
@@ -421,6 +425,9 @@ void app_init(void)
     discard_midi();
     comms_reset();
 #ifdef G1_LIBRARY
+#ifdef G1_EXTENTS
+    int policy_ready = flash_ok && g1_system_start();
+#else
     const uint8_t *sounds = _g1_system + ((SYS_SIZE+3u) & ~3u);
     extern uint8_t _app_xip_end[];
     sound_mount(sounds, (uintptr_t)_app_xip_end - (uintptr_t)sounds);
@@ -437,6 +444,7 @@ void app_init(void)
         if (first >= G1_MIN_SECTOR && first <= G1_MAX_SECTOR && !g1_plain_start(first << 12))
             g1_first = first;
     }
+#endif
 #endif
 #endif
     h1_init(44100);
@@ -462,6 +470,9 @@ void app_init(void)
 #ifdef G1_LIBRARY
     library_panel();
 #ifdef G1_MTP
+#ifdef G1_EXTENTS
+    mtp_init_extents();
+#endif
     /* work_boot published the catalogue; any panel write refreshed it. */
     mtp_reset();
 #endif

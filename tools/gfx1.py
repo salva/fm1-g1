@@ -8,6 +8,7 @@ Sizes live in the directory. mixed.sm includes the four guard bytes before
 drums.sm. Neither bank needs decoding for direct sample access.
 """
 import json
+import sys
 from pathlib import Path
 import struct
 import zlib
@@ -67,7 +68,9 @@ def corpus(build: Path) -> dict[str, tuple[bytes, bool]]:
     data = (build/'sounds.g1fs').read_bytes()
     image = (build/'executable.bin').read_bytes() + system
     image += b'\xff' * (-len(image) % 4) + data
-    if (build/'g1.bin').read_bytes() != image + b'\xff' * (-len(image) % 4):
+    reference = image + b'\xff' * (-len(image) % 4)
+    actual = (build/'g1.bin').read_bytes()
+    if actual != reference and not (build/'extents.g1fs').exists():
         raise ValueError('volumes do not match g1.bin')
     panel = sys2.unpack(system)
     if system[:8] != b'G1FSSYS2' or set(panel) != set(sys2.PANEL):
@@ -121,6 +124,10 @@ def corpus(build: Path) -> dict[str, tuple[bytes, bool]]:
             extension = 0
         refs = struct.pack('<QQ', sounds.packed_name(owner+'.bc'), extension)
         files[owner+'.pr'] = (data[pos:pos+28] + refs, False)
+    if actual != reference:
+        volume = pack(files)
+        if volume != (build/'extents.g1fs').read_bytes() or actual != (build/'executable.bin').read_bytes() + volume:
+            raise ValueError('GFX1 volume differs from build')
     return files
 
 
@@ -173,3 +180,34 @@ def pack(files: dict[str, tuple[bytes, bool]]) -> bytes:
     volume.extend(payload)
     struct.pack_into('<I', volume, 16, zlib.crc32(volume[:16] + volume[20:]))
     return bytes(volume)
+
+
+def configure(target, tree):
+    """Bind the native word tables and preset priority order to this link."""
+    out = target/'app/build/forth-raw'
+    names = [*sys2.PANEL, *sounds.ENGINES]
+    configs = [(p.parent.name, json.loads(p.read_text())) for p in tree.glob('*/config.json')]
+    configs.sort(key=lambda c: (not c[1]['listed'], c[1]['priority'], c[0]))
+    def literal(name):
+        return f'0x{sounds.packed_name(name):x}ULL'
+    def define(name, values):
+        return f'#define {name} {{' + ','.join(values) + '}\n'
+    code = [f'#define G1_EXTENTS 1\n', define('G1_PRESETS', [literal(n+'.pr') for n, _ in configs]),
+            f'#define G1_MIXED_NAME {literal("mixed.sm")}\n',
+            f'#define G1_DRUMS_NAME {literal("drums.sm")}\n']
+    code.append(define('G1_PROGRAMS', [literal(('transprt' if n == 'transport' else n)+'.bc')
+                                       for n in names]))
+    code.append(define('G1_PROGRAM_CRC', [str(zlib.crc32((out/(n+'.bin')).read_bytes()))+'u'
+                                          for n in names]))
+    with (target/'core/system_files.h').open('a') as f:
+        f.writelines(code)
+
+
+if __name__ == '__main__':
+    build = Path(sys.argv[1])
+    files = corpus(build)
+    volume = pack(files)
+    if len(files) > 64:
+        raise ValueError('too many immutable MTP files')
+    (build/'extents.g1fs').write_bytes(volume)
+    print(f'GFX1: {len(files)} files in {len(volume)} bytes')

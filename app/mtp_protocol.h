@@ -94,7 +94,11 @@ static void mtp_device(void)
 
 static uint64_t mtp_object_id(unsigned k)
 {
+#ifdef G1_EXTENTS
     return k < MTP_JOURNAL ? mtp.id[k] : mtp_catalog[k].id;
+#else
+    return mtp.id[k];
+#endif
 }
 
 /* Handles never alias a replacement in the same session. Coalesce changes

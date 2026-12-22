@@ -45,7 +45,7 @@ static int fs_pinned(FsName name);
 #define FS_PAGE 0x47503147u   /* G1PG */
 #define FS_VOLUME 0x31504647u
 
-#ifdef G1_SYSTEM
+#if defined(G1_SYSTEM) && !defined(G1_EXTENTS)
 #include "g1fs_system.h"
 #endif
 

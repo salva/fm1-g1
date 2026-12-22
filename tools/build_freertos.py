@@ -22,6 +22,9 @@ library = os.getenv('G1_SOUNDS')
 dynamic_layout = os.getenv('G1_DYNAMIC') == '1'
 tail_test = os.getenv('G1_TEST_TAIL') == '1'
 mtp = os.getenv('G1_MTP') == '1'
+extents = os.getenv('G1_EXTENTS') == '1'
+if extents and not mtp:
+    sys.exit('G1_EXTENTS requires the MTP map 4 build')
 if mtp and (not dynamic_layout or tail_test or os.getenv('FM1B_CDC','0') != '0'):
     sys.exit('G1_MTP requires dynamic map 4 without the CDC console')
 if tail_test and not dynamic_layout:
@@ -38,6 +41,8 @@ if library:
             name += '-tail-test'
         if mtp:
             name += '-mtp'
+        if extents:
+            name += '-gfx1'
 bank = os.environ.get('G1_XQ', 'assets/xq')
 if bank == '0':
     name += '-mu'
@@ -131,7 +136,8 @@ if mtp:
     src = driver.read_text()
     if src.count(marker) != 1:
         sys.exit('Review per-unit optimization in build.py')
-    driver.write_text(src.replace(marker, '''size_units = ('sound_library.c', 'h1.c')
+    units = ('sound_library.c', 'h1.c', 'ui.c') if extents else ('sound_library.c', 'h1.c')
+    driver.write_text(src.replace(marker, f'''size_units = {units!r}
             level = '-Oz' if f.name in size_units else '-Os' if f.name == 'ui.c' else '-O2'
             opts = [level if x == '-O2' else x for x in o2]
             units.append(("cc", *opts, *o2_more,'''))
@@ -152,6 +158,9 @@ if forth and '--host' not in sys.argv:
     g1fs_system.install_hook(target)
     subprocess.run(command, check=True)
     g1fs_system.stage(target, library=bool(library))
+    if extents:
+        import gfx1
+        gfx1.configure(target, Path(library))
     if library:
         # Both banks share their translation units with resident decoder
         # tables. Remove only the payloads, even on linkers merging rodata.
@@ -183,6 +192,13 @@ if forth and '--host' not in sys.argv:
     img += (OUT / "sounds.g1fs").read_bytes()
     img += b"\\xff" * (-len(img) % 4)
 ''' + marker))
+        if extents:
+            # SYS2 and SND2 are host-side compiler intermediates only.
+            # Ship one directory of logical files directly after the link.
+            dynamic.replace(hook, marker, f'''    (OUT / "g1.bin").write_bytes(img)
+    subprocess.run([sys.executable, {str(Path("tools/gfx1.py").resolve())!r}, str(OUT.resolve())], check=True)
+    img = (OUT / "executable.bin").read_bytes() + (OUT / "extents.g1fs").read_bytes()
+''' + marker)
 result = subprocess.run(command)
 if result.returncode:
     sys.exit(result.returncode)
@@ -204,8 +220,9 @@ if '--host' not in sys.argv:
             # quietly surrender a project sector to an optional interface.
             size = (app/'build/g1.bin').stat().st_size
             first = (0x4120 + ((size + 3) & ~3) + 1102 + 4095) >> 12
-            print(f'MTP: first GFP1 sector 0x{first:x} (reference 0x6d)')
-            if first > 0x6d and os.getenv('G1_MTP_MEASURE') != '1':
+            limit = 0x72 if extents else 0x6d
+            print(f'MTP: first GFP1 sector 0x{first:x} (limit 0x{limit:x})')
+            if first > limit and os.getenv('G1_MTP_MEASURE') != '1':
                 sys.exit('MTP exceeds the reference flash budget; G1_MTP_MEASURE=1 for experiments only')
         if (app/'build/loader/ota.bin').stat().st_size > 0x4d00:
             sys.exit('Migration loader overlaps retry receipt')
@@ -216,7 +233,8 @@ if '--host' not in sys.argv:
         else:
             # Named roots are not readable by older firmware. Bind this
             # capability into the template digest before offline migration.
-            package.with_suffix('.g1update').write_bytes(b'G1N4' + hashlib.sha256(b'G1N4'+data).digest() + data)
+            magic = b'G1X4' if extents else b'G1N4'
+            package.with_suffix('.g1update').write_bytes(magic + hashlib.sha256(magic+data).digest() + data)
         package.unlink()
         (app/'build/firmware.json').unlink(missing_ok=True)
 
