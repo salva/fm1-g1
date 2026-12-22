@@ -342,10 +342,28 @@ cell type or an API wrapping several interpreters with one VM. Audit
 `startup_run`, `ctl_run`, `control_run`, `art_execute`, panel policy,
 custom display and native overlay entry points. Editable startup source
 needs a bounded frontend targeting the common VM, with no mutable runtime
-dictionary. Preserve boot recovery without depending on application code.
+dictionary. This is the only on-device source compilation: compile at boot,
+before starting tasks, with source <1640 bytes and at most 3496 bytes of
+temporary space (the existing 1640-byte `fs.raw` + 1856-byte `fs.coded`,
+after journal reads). Bound names, definitions, emitted bytes and work;
+reject overflow rather than allocate. Admit the entire image before running
+it to produce a launch plan; validate all dependencies before activation.
+Preserve boot recovery without depending on application code.
 Keep trusted graphics-only pointer operations inaccessible to uploaded
 programs. A separate verifier must recompute bounds from final bytes,
-including native effects, transitive calls and both branch arms.
+including native effects, transitive calls and both branch arms. Check
+capabilities through every import and callback under the original caller's
+profile. A native service cannot delegate greater privilege. Use typed
+handles at the boundary, never cells that could be reinterpreted as pointers.
+
+Non-yielding words complete atomically with respect to the scheduler. A
+Render checkpoint suspends the **existing** native call on its task stack;
+resume after the checkpoint, never by reissuing the call. Advance the VM
+PC past the call before entry. Cancellation is observed at a safe boundary
+and unwinds once before returning leases. Count the suspended C stack,
+VM frame, grants, pending DMA and simultaneous scan/worker/IRQ stacks in
+peak SRAM. For split-phase I/O publish a ticket, return, and consume the
+completion in a later invocation; never suspend Control inside a primitive.
 
 For G/H, require a minimal new pure Forth word and one native word usable
 by two contexts **without editing the interpreter or a central switch**.
@@ -357,7 +375,8 @@ Identify which old interpreters, encodings and glue can be retired only
 after parity. Plan the reviewed migration in reversible steps.
 
 Keep the tested stack interpreter and offline compiler as the starting
-point, not a commitment to their current encoding. No runtime source parser,
+point, not a commitment to their current encoding. Apart from the bounded
+boot-only frontend above, no runtime source parser,
 dictionary, general heap, recursion, dynamic execution tokens or arbitrary
 memory operations. Application cells are 32-bit integers, canonical flags,
 FP32, IDs or typed handles. Model wrap, signed comparisons, shifts, division
