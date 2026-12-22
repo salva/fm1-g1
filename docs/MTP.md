@@ -18,9 +18,12 @@ the original G1W1 header where applicable.
 | 34 | `factory.bi` | Archived factory sector, if present |
 
 Empty slots and deleted records are absent. An erased factory sector
-doesn't produce a file. There are no generated exports. SYS2 and SND2
-are separate packed firmware volumes: for example, the sound sources
-share a single compressed dictionary rather than individual GFP1 files.
+doesn't produce a file. There are no generated exports. With [GFX1](GFX1.md)
+enabled, the same flat store includes the two sample banks (`.sm`), sound
+presets (`.pr`), JSON configurations (`.js`), Forth bytecode (`.bc`),
+Moon sources (`.fs`, `.c`) and its native RAM module (`.pi`). Copy files
+locally before opening them if a client doesn't support streaming reads.
+Older SYS2/SND2 builds show only the journal.
 
 ## Scheduling and consistency
 
@@ -63,7 +66,9 @@ The MTP profile selects `-Oz` for BSP unity, h1 and sound_library, `-Os`
 for ui. Synthesis, graphics primitives and scheduler stay at `-O2`.
 The build checks the first writable sector against `0x6d` for the
 17-sound reference. `G1_MTP_MEASURE=1` permits an oversized experiment
-for measurements only. The regular map-4 build does not enable MTP.
+for measurements only. The GFX1 profile has a separate sector limit and
+selects `-Oz` for the scheduler, kernel tasks/list and artpath as well.
+The regular map-4 build does not enable MTP.
 
 Before release, check a physical composite device with standard clients:
 enumerate and copy every present file, compare to the same committed

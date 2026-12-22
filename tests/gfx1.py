@@ -84,9 +84,10 @@ def measure(build):
     sectors = 0xe0 - first + 0xff - 0xe5
     print(f'{len(files)} files verified, {sum(len(b) for b, _ in files.values())} logical B, '
           f'{len(image)} B including directory and padding')
-    print(f'Existing executable proxy {proxy} B + GFX1 = {size} B vs {base} B; '
+    label = 'Linked executable' if (build/'extents.g1fs').exists() else 'Executable proxy'
+    print(f'{label} {proxy} B + GFX1 = {size} B vs {base} B; '
           f'first 0x{first:x}, {sectors} writable sectors; '
-          f'{size - 428688:+} B vs 0x6d budget. Host measurement only.')
+          f'{size - 428688:+} B vs 0x6d budget.')
 
 
 if __name__ == '__main__':

@@ -1,8 +1,11 @@
-# Named, contiguous flash files (host prototype)
+# Named, contiguous flash files (map 4)
 
 The named journal is implemented separately in [GFP1](G1FS.md).
-The GFX1 prototype measures replacing SYS2 and SND2 with immutable files
-in that same namespace. The device still boots the two old volumes.
+The `G1_EXTENTS=1` profile replaces SYS2 and SND2 on the device with
+immutable GFX1 files in the same namespace. The old volumes are compiler
+intermediates only. Boot validates the directory against the JLFS application
+length, resolves audio pointers and loads presets before starting the engine.
+The movable journal then mounts with immutable names reserved.
 
 ## Contract
 
@@ -35,12 +38,16 @@ with zeros. Empty entries, gaps, overlaps and duplicate identities are
 invalid. The C reader validates the complete mapping before publishing
 it and reserves its names against subsequent journal publications.
 
-## Capacity experiment
+## Build and verification
 
-After the 17-sound [MTP build](MTP.md), run:
+With the same toolchain and 17-sound Moon tree as the [MTP build](MTP.md):
 
 ```
-python3 tests/gfx1.py build/freertos-forth-sounds-dynamic-mtp/app/build
+G1_EXTENTS=1 G1_MTP=1 G1_DYNAMIC=1 G1_SOUNDS=build/sounds-v2 \
+  ./build.sh --freertos --forth --release 0.2.0
+out=build/freertos-forth-sounds-dynamic-mtp-gfx1/app/build
+python3 tests/gfx1.py "$out"
+python3 tests/mtp_extents.py "$out"
 ```
 
 The packer first decodes legacy assets and checks the matched executable
@@ -49,11 +56,10 @@ The new files use only raw storage or PackBits, with no embedded SYS2,
 SND2 or compressed JSON archive. The test also checks malformed streams,
 flag combinations, padding, duplicate identities and invalid extents.
 
-On the measured build: 59 files, 164,750 logical bytes, 165,984 bytes
-including the directory. Using the existing 278,928-byte executable as
-a **proxy**, the resulting 444,912 bytes exceed the 141-sector budget
-by 16,224 bytes (first writable sector `0x71`, 137 sectors). The real
-linked size will change with removal of legacy loaders, boot code,
-application extraction and unified MTP enumeration. No device build or
-update package uses GFX1 yet. Preserve independent geometry validation,
-the recovery area and the autosave reserve before enabling it.
+Build `436dc09`: 59 files, 164,750 logical bytes, 165,984 bytes including
+the directory. The linked image is 444,888 bytes (first writable sector
+`0x71`, 137 sectors). G1 Companion `dc78d06` accepts the `G1X4` template
+and checks the original sound assets and namespace before migration.
+The installed FM-1 passed full readback and Linux GIO downloaded all 59
+files and the 6,620-byte work file byte-for-byte. The existing native UI,
+engine, VM and platform services remain linked into the executable.
