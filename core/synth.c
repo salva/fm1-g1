@@ -95,11 +95,25 @@ static volatile uint32_t ev_w, ev_r;
 static volatile uint32_t ev_cut, ev_inst, ev_overflows;
 static unsigned ev_skip;
 
+#ifdef G1_APP_HOST
+enum { CONTROL_OK, CONTROL_STOP, CONTROL_MUTED };
+static volatile unsigned control_state;
+
+void h1_control_fault(void)
+{
+    if (control_state == CONTROL_OK)
+        control_state = CONTROL_STOP;
+}
+#endif
+
 /* CPU0 foreground publishes one word; only its audio interrupt consumes it.
  * The cut stores the write index plus one (zero means no request). Notes
  * posted AFTER the cut remain playable, even before the next render. */
 void h1_panic(void)
 {
+#ifdef G1_APP_HOST
+    if (control_state) return;
+#endif
 #ifdef G1_SLICES
     art_cancelled = 1;
 #endif
@@ -109,6 +123,9 @@ uint32_t h1_overflows(void) { return ev_overflows; }
 
 static void post(uint32_t e)
 {
+#ifdef G1_APP_HOST
+    if (control_state) return;
+#endif
     uint32_t w = ev_w, nx = (w + 1u) & 63u;
     if (nx == ev_r) {
         ev_overflows++;
@@ -1027,13 +1044,17 @@ static void take_fit(void)                       /* at a take's start over a loo
         take_len = take_left = want;
 }
 
-static void loop_record(int note, int on, int vel);
+static void close_held_notes(void)
+{
+    for (int i = 0; i < 128; i++)
+        if (rec_open[i >> 5] >> (i & 31) & 1u)
+            loop_record(i, 0, 0);
+}
+
 static void take_close(void)                     /* a short take, its length up: closed, and repeated out */
 {
     int i, k, n, copies = (int)(loop_len / take_len + 0.5f);
-    for (i = 0; i < 128; i++)                    /* (keys still down: their notes end here, in the take) */
-        if (rec_open[i >> 5] >> (i & 31) & 1u)
-            loop_record(i, 0, 0);
+    close_held_notes();
     n = nlev;
     for (i = 0; i < n; i++) {
         int j;
@@ -2304,6 +2325,15 @@ static void lim_block(f32 *L, f32 *R)
     static f32 NL[CTRL], NR[CTRL];               /* the next block: the one the gain looks at */
     f32 need_now = lim_need, g0 = lim_g, g1, dg;
     int i;
+#ifdef G1_APP_HOST
+    /* Silence includes limiter lookahead, FX tails and the free-running click. */
+    if (control_state == CONTROL_MUTED) {
+        for (i = 0; i < CTRL; i++)
+            L[i] = R[i] = NL[i] = NR[i] = 0.0f;
+        stem_ok[0] = stem_ok[1] = 0;
+        return;
+    }
+#endif
     for (i = 0; i < CTRL; i++) {
         L[i] = NL[i];
         R[i] = NR[i];
@@ -2350,6 +2380,9 @@ int eng_silent(void)
  * turn a queued command into a sounding voice or an armed take. */
 int h1_events_pending(void)
 {
+#ifdef G1_APP_HOST
+    if (control_state == CONTROL_STOP) return 1;
+#endif
     return ev_r != ev_w || ev_cut || ev_inst || pending_i >= 0 || loop_state == LOOP_ARMED;
 }
 
@@ -2378,6 +2411,27 @@ void eng_render(int32_t *lr, uint32_t n)
     static f32 L[CTRL], R[CTRL];
     static uint32_t have, pos;                   /* frames of a block not yet handed out */
     uint32_t at = 0, run;
+#ifdef G1_APP_HOST
+    if (control_state == CONTROL_STOP) {
+        /* Discard even ordered commands: REC/PLAY must not restart transport.
+         * Finish held notes before loop_stop forgets their reserved offs. */
+        ev_r = ev_w;
+        ev_cut = ev_inst = ev_skip = 0;
+        pending_i = -1;
+        close_held_notes();
+        step_write = 0;
+        loop_stop();
+        step_stop();
+        panic(0);
+        for (int i = 0; i < NVOICE; i++)
+            voices[i].stage = 0;
+        cue_p = 0;
+        free_on = 0;
+        click_env = 0.0f;
+        have = 0;
+        control_state = CONTROL_MUTED;
+    }
+#endif
     stem_on = stem_get && stem_get(0, &run) != 0;   /* a computer records */
     while (n) {
         uint32_t take, i;
@@ -2414,6 +2468,9 @@ SMALL void eng_init(uint32_t sample_rate)
 {
     int i;
     if (sample_rate) {                           /* 0: keep the rate (a state load) */
+#ifdef G1_APP_HOST
+        control_state = CONTROL_OK;
+#endif
         SR = (f32)sample_rate;
         ISR = 1.0f / SR;
     }

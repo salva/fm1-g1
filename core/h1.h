@@ -41,6 +41,9 @@ int h1_global_volume(void);                      /* The port owns MASTER's gain 
 void h1_frame(uint32_t now_ms);                  /* advance the animation and draw the frame */
 void h1_control_tick(uint32_t now_ms);           /* hold timers independent of display availability */
 void h1_panic(void);                             /* unconditional recovery, even with a full input queue */
+#ifdef G1_APP_HOST
+void h1_control_fault(void);                     /* terminal Control trap: shut down on next render until h1_init */
+#endif
 int h1_events_pending(void);
 uint32_t h1_overflows(void);
 
