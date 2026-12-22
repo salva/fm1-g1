@@ -130,7 +130,8 @@ def corpus(build: Path) -> dict[str, tuple[bytes, bool]]:
         volume = pack(files)
         if len(actual) < len((build/'executable.bin').read_bytes()) + len(volume):
             volume = pack(files, drawers=False)  # archived flat build
-        if volume != (build/'extents.g1fs').read_bytes() or actual != (build/'executable.bin').read_bytes() + volume:
+        exe = (build/'executable.bin').read_bytes()
+        if volume != (build/'extents.g1fs').read_bytes() or actual not in (exe + volume, exe + b'G1INIT01' + volume):
             raise ValueError('GFX1 volume differs from build')
     return files
 

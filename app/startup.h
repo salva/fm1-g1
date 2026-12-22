@@ -4,9 +4,11 @@
 #include <string.h>
 #endif
 
+enum { START_ENGINE = 1, START_PROJECT, START_UI, START_MIDI, START_STEMS };
 typedef struct {
     FsName program[19], preset[17], mixed, drums;
     unsigned services;
+    uint8_t actions[6]; /* at most five distinct service starts, then zero */
 } G1Launch;
 
 /* Interpret directly from immutable source. A definition becomes visible
@@ -23,7 +25,7 @@ static int startup_run(G1Launch *out, const uint8_t *src, unsigned n)
     struct { uint16_t at, len; } dict[8];
     uint16_t ret[8];
     unsigned pc = 0, depth = 0, defs = 0, defining = 0, budget = 512;
-    unsigned programs = 0, presets = 0, next = Engine;
+    unsigned programs = 0, presets = 0, next = Engine, actions = 0;
     FsName top = 0;
     if (!src || !out || !n || n >= 1640) return 0;
     memset(out, 0, sizeof *out);
@@ -93,14 +95,17 @@ static int startup_run(G1Launch *out, const uint8_t *src, unsigned n)
             else if (op == Drums && !out->drums) out->drums = top;
             else return 0;
             top = 0;
-        } else if (op >= Midi) {
-            unsigned bit = 1u << (op - Midi);
-            if (next != Project || (out->services & bit)) return 0;
-            out->services |= bit;
         } else {
-            if (top || op != next || programs != 19 || presets != 17 ||
-                !out->mixed || !out->drums) return 0;
-            ++next;
+            if (op >= Midi) {
+                unsigned bit = 1u << (op - Midi);
+                if (next != Project || (out->services & bit)) return 0;
+                out->services |= bit;
+            } else {
+                if (top || op != next || programs != 19 || presets != 17 ||
+                    !out->mixed || !out->drums) return 0;
+                ++next;
+            }
+            out->actions[actions++] = START_ENGINE + op - Engine;
         }
     }
     return !defining && !depth && next == Ui + 1;

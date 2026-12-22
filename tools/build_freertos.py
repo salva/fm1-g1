@@ -23,6 +23,9 @@ dynamic_layout = os.getenv('G1_DYNAMIC') == '1'
 tail_test = os.getenv('G1_TEST_TAIL') == '1'
 mtp = os.getenv('G1_MTP') == '1'
 extents = os.getenv('G1_EXTENTS') == '1'
+startup = os.getenv('G1_INIT') == '1'
+if startup and not extents:
+    sys.exit('G1_INIT requires G1_EXTENTS')
 if extents and not mtp:
     sys.exit('G1_EXTENTS requires the MTP map 4 build')
 if mtp and (not dynamic_layout or tail_test or os.getenv('FM1B_CDC','0') != '0'):
@@ -43,6 +46,8 @@ if library:
             name += '-mtp'
         if extents:
             name += '-gfx1'
+            if startup:
+                name += '-init'
 bank = os.environ.get('G1_XQ', 'assets/xq')
 if bank == '0':
     name += '-mu'
@@ -163,6 +168,26 @@ if forth and '--host' not in sys.argv:
     if extents:
         import gfx1
         gfx1.configure(target, Path(library))
+        if startup:
+            import dynamic
+            with (target/'core/system_files.h').open('a') as init_header:
+                init_header.write('#define G1_INIT 1\n')
+            # The existing BSP safe loop owns USB without starting audio,
+            # FreeRTOS or any application. Dispatch snapshots synchronously.
+            main = target/'base/device/main_fm1.c'
+            dynamic.replace(main, '    if (safe_mode)\n        safe_main();',
+                            '''    if (safe_mode || last_start_failed() || !flash_ok || !g1_system_start()) {
+        startup_recovery = 1;
+        safe_main();
+    }''')
+            dynamic.replace(main, '"IT CRASHED TWICE"', '"CHECK STARTUP.FS"')
+            dynamic.replace(main, '"WHILE STARTING."', '"OR THE BOOT LOG."')
+            dynamic.replace(main, '"WEB INSTALLER."', '"G1 COMPANION."')
+            dynamic.replace(main, 'if (ota_frame_get(&p, &n) && (log_frame(p, n) || CL_REQUEST(p, n) || DS_REQUEST(p, n)))',
+                            '''discard_midi();
+            if (usb.ota_req || usb.uboot_req) g1.token = 0;
+            if (ota_frame_get(&p, &n) && (g1_request(p, n) || g1_live() ||
+                    log_frame(p, n) || CL_REQUEST(p, n) || DS_REQUEST(p, n)))''')
     if library:
         # Both banks share their translation units with resident decoder
         # tables. Remove only the payloads, even on linkers merging rodata.
@@ -199,7 +224,7 @@ if forth and '--host' not in sys.argv:
             # Ship one directory of logical files directly after the link.
             dynamic.replace(hook, marker, f'''    (OUT / "g1.bin").write_bytes(img)
     subprocess.run([sys.executable, {str(Path("tools/gfx1.py").resolve())!r}, str(OUT.resolve())], check=True)
-    img = (OUT / "executable.bin").read_bytes() + (OUT / "extents.g1fs").read_bytes()
+    img = (OUT / "executable.bin").read_bytes() + {b'G1INIT01' if startup else b''!r} + (OUT / "extents.g1fs").read_bytes()
 ''' + marker)
 result = subprocess.run(command)
 if result.returncode:
@@ -222,7 +247,7 @@ if '--host' not in sys.argv:
             # quietly surrender a project sector to an optional interface.
             size = (app/'build/g1.bin').stat().st_size
             first = (0x4120 + ((size + 3) & ~3) + 1102 + 4095) >> 12
-            limit = 0x72 if extents else 0x6d
+            limit = 0x71 if startup else 0x72 if extents else 0x6d
             print(f'MTP: first GFP1 sector 0x{first:x} (limit 0x{limit:x})')
             if first > limit and os.getenv('G1_MTP_MEASURE') != '1':
                 sys.exit('MTP exceeds the reference flash budget; G1_MTP_MEASURE=1 for experiments only')
@@ -235,7 +260,7 @@ if '--host' not in sys.argv:
         else:
             # Named roots are not readable by older firmware. Bind this
             # capability into the template digest before offline migration.
-            magic = b'G1D4' if extents else b'G1N4'
+            magic = b'G1I4' if startup else b'G1D4' if extents else b'G1N4'
             package.with_suffix('.g1update').write_bytes(magic + hashlib.sha256(magic+data).digest() + data)
         package.unlink()
         (app/'build/firmware.json').unlink(missing_ok=True)

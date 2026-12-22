@@ -46,6 +46,11 @@ static int g1_live(void)
     return g1.token != 0;
 }
 
+#ifdef G1_INIT
+static unsigned startup_recovery;
+#else
+#define startup_recovery 0
+#endif
 static int g1_request(const uint8_t *p, uint32_t n)
 {
     static const uint8_t info[] = "G1 " APP_VERSION " H1@144e131 1 1048576 256 "
@@ -77,9 +82,9 @@ static int g1_request(const uint8_t *p, uint32_t n)
     } else if (op == 'B') {
         if (g1.token) {
             g1_reply(p, g1.token == token && !g1.next ? 0 : 1, 0, 0);
-        } else if (work_busy() || ex.usb || keys_was || btn_was || !backup_quiet() ||
+        } else if (!startup_recovery && (work_busy() || ex.usb || keys_was || btn_was || !backup_quiet() ||
                    plat_ms()-g1_activity < 2000u || !h1_loop_quiet() ||
-                   h1_voices_active() || h1_loop_dirty() || h1_state_dirty()) {
+                   h1_voices_active() || h1_loop_dirty() || h1_state_dirty())) {
             g1_reply(p, 1, 0, 0);
         } else {
             g1.usb = plat_usb_session();

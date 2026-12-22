@@ -411,6 +411,19 @@ static void library_panel(void)
 }
 #endif
 
+static void start_engine(void)
+{
+    h1_init(44100);
+#ifndef G1_INIT
+    h1_midi_out(midi_send);
+#endif
+    h1_usb_host_fn(usb_host);
+#if TWO_CORES
+    if (plat_cpu2_set(1) == 0)  /* Only legal in the BSP app_init window. */
+        h1_two_cores(core2_run, core2_wait);
+#endif
+}
+
 void app_init(void)
 {
     keys_was = btn_was = last_usb = pf_ask = 0;
@@ -424,6 +437,23 @@ void app_init(void)
 #endif
     discard_midi();
     comms_reset();
+#ifdef G1_INIT
+    /* Execute the verified startup words in source order. The BSP has
+     * already diverted to safe_main if parsing or binding failed. */
+    for (const uint8_t *action = launch.actions; *action; ++action) {
+        switch (*action) {
+        case START_ENGINE: start_engine(); break;
+        case START_MIDI: h1_midi_out(midi_send); break;
+        case START_STEMS: h1_stems(plat_usb_ch, PLAT_USB_CH_STRIDE); break;
+        case START_PROJECT: work_boot(0); break;
+        case START_UI:
+            library_panel();
+            mtp_init_extents();
+            mtp_reset();
+            break;
+        }
+    }
+#else
 #ifdef G1_LIBRARY
 #ifdef G1_EXTENTS
     int policy_ready = flash_ok && g1_system_start();
@@ -447,15 +477,9 @@ void app_init(void)
 #endif
 #endif
 #endif
-    h1_init(44100);
-    h1_midi_out(midi_send);
-    h1_usb_host_fn(usb_host);
-#if TWO_CORES
-    if (plat_cpu2_set(1) == 0)                              /* (app_init is the one moment it can start) */
-        h1_two_cores(core2_run, core2_wait);
-#endif
+    start_engine();
 #if PLAT_USB_CH >= 8
-    h1_stems(plat_usb_ch, PLAT_USB_CH_STRIDE);              /* USB audio's channels 3..10: four stereo stems */
+    h1_stems(plat_usb_ch, PLAT_USB_CH_STRIDE);          /* USB audio's channels 3..10: four stereo stems */
 #endif
     int safe = last_start_failed();
 #ifdef G1_LIBRARY
@@ -477,6 +501,7 @@ void app_init(void)
     mtp_reset();
 #endif
 #endif
+#endif /* G1_INIT */
 }
 
 void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)

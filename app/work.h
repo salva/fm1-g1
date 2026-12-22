@@ -228,7 +228,11 @@ static void work_mount(int safe)
     project = confirm = project_save = wait_release = 0;
 #endif
     if (safe) { memset(&fs, 0, sizeof fs); fs.blocked = 1; return; }
+#ifdef G1_INIT
+    status = FS_OK; /* Already mounted before startup.fs. */
+#else
     status = fs_mount();
+#endif
 #ifdef G1_DYNAMIC
     /* A migration must deliver a complete library. Never interpret a torn
      * new volume as an empty H1 device and autosave defaults over it. */

@@ -28,6 +28,9 @@ int main(void)
     assert(launch.preset[4] == fs_name_pack("moon.pr", 0));
     assert(launch.mixed == fs_name_pack("mixed.sm", 0));
     assert(launch.drums == fs_name_pack("drums.sm", 0));
+    assert(replace("midi-out stems", "stems midi-out"));
+    assert(!memcmp(launch.actions, (uint8_t[]){START_ENGINE, START_STEMS, START_MIDI,
+                                               START_PROJECT, START_UI, 0}, 6));
     assert(replace("midi-out stems", "") && launch.services == 0);
     assert(replace("midi-out stems", "midi-out") && launch.services == 1);
     assert(replace("midi-out stems", "stems") && launch.services == 2);

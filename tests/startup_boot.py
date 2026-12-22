@@ -1,0 +1,72 @@
+"""Strict FM-1 replay: python3 tests/startup_boot.py JOB BUILD OUTPUT [mode].
+
+JOB is a Companion plan replayed with migrate_loader.py. BUILD contains
+the corresponding g1.elf. 'broken' erases the startup ROOT in the simulator
+copy only; 'edited' expects a swap of cozy/plunk and both outputs off.
+"""
+import os
+from pathlib import Path
+import struct
+import subprocess
+import sys
+
+root = Path(__file__).resolve().parents[1]
+job, build, out = map(Path, sys.argv[1:4])
+mode = sys.argv[4] if len(sys.argv) > 4 else 'normal'
+assert mode in ('normal', 'broken', 'edited', 'reference')
+out.mkdir()
+flash = bytearray((job/'emulated.bin').read_bytes())
+first = (0x4120 + (build/'g1.bin').stat().st_size + 1102 + 4095) >> 12
+assert first <= 0x71 and len(flash) == 1048576
+if mode == 'broken':
+    # Lose only the startup root; work and all DATA records remain intact.
+    alphabet = ' abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_'
+    name = sum(alphabet.index(c) << (6*i) for i, c in enumerate('startup fs'))
+    removed = 0
+    for sector in (*range(first, 0xe0), *range(0xe5, 0xff)):
+        for page in range(1, 15):
+            pos = sector*4096 + page*256
+            if (flash[pos:pos+5] == b'G1PG\2' and
+                    struct.unpack_from('<Q', flash, pos+40)[0] == name | (1 << 60)):
+                flash[pos:pos+256] = b'\xff'*256
+                removed += 1
+    assert removed == 1
+(out/'flash.bin').write_bytes(flash)
+(out/'job.fwsc').write_bytes((job/'migration.g1job').read_bytes()[36:])
+notes = [60, 64, 67, 71, 72, 76, 79, 83]
+keys = ','.join(f'{1400+i*100}:m90{note:02x}5f' for i, note in enumerate(notes))
+emu = root/'build/fm1-emu-0.6.0-linux-x86_64/fm1-live'
+proc = subprocess.run([emu, '--fwsc', 'job.fwsc', '--flash', 'flash.bin', '--bench',
+                       '6500' if mode == 'broken' else '2700'], cwd=out, text=True,
+                      stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=90,
+                      env=dict(os.environ, FM1_STRICT='1', FM1_DUMPRAM='ram.bin', FM1_BENCH_KEYS=keys))
+(out/'log').write_text(proc.stdout)
+proc.check_returncode()
+ram = (out/'ram.bin').read_bytes()
+symbols = subprocess.check_output(['readelf', '-sW', build/'g1.elf'], text=True)
+objects = {x[7]: (int(x[1], 16)-0x1c00000, int(x[2], 0)) for line in symbols.splitlines()
+           if len(x := line.split()) == 8 and x[3] == 'OBJECT'}
+
+
+def value(key, offset=0):
+    return struct.unpack_from('<I', ram, objects[key][0]+offset)[0]
+
+
+if mode == 'broken':
+    assert not value('sound_count') and not value('pf.0') and not value('pf_audio_max')
+    assert ram[objects['startup_recovery'][0]] == 1
+    after = (out/'flash.bin').read_bytes()
+    assert after[first*4096:0xe0000] == flash[first*4096:0xe0000]
+    assert after[0xe5000:] == flash[0xe5000:]
+    print('Missing startup: recovery, no engine frames or journal changes')
+else:
+    start, size = objects['voices']
+    gates = sorted(ram[j+2] for j in range(start, start+size, size//8) if ram[j+1])
+    assert gates == notes and value('sound_count') == 17 and value('cur_i') == 15
+    assert not value('ev_overflows') and 'starved: 0' in proc.stdout
+    assert value('scan.1') <= 8000 and value('g1_first') == first
+    assert value('preset') == (0 if mode == 'edited' else 16)
+    if mode != 'reference':
+        assert value('launch', 38*8) == (0 if mode == 'edited' else 3)
+    print(mode, 'frames/draw_us/input_us/audio_us', value('pf.0'),
+          round(value('pf.1') / value('pf.0'), 1), value('scan.1'), value('pf_audio_max'))

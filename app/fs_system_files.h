@@ -3,7 +3,21 @@
 extern const uint8_t _g1_system[];
 extern uint8_t _app_xip_end[];
 extern unsigned sound_count;
+#ifdef G1_INIT
+#include "startup.h"
+void sound_mount_extents(const uint64_t *, uint64_t, uint64_t);
+static G1Launch launch;
+static unsigned startup_size;
+/* One GFP1 fragment. Its decoded bytes remain in fs.raw until the next IO. */
+static int startup_sink(unsigned at, const uint8_t *src, unsigned n)
+{
+    if (at || src != fs.raw || n >= FS_CHUNK) return -1;
+    startup_size = n;
+    return 0;
+}
+#else
 void sound_mount_extents(void);
+#endif
 extern uint8_t *art_reserve_file(unsigned owner, unsigned size);
 
 const uint8_t *g1_file_raw(uint64_t name, unsigned expected_size)
@@ -24,7 +38,11 @@ int g1_file_copy(uint64_t name, uint8_t *dst, unsigned capacity, int executable)
 
 /* Bind all trusted programs to this build's native word tables. Only the
  * current animation owns mutable state. No file lookup on a steady scan. */
+#ifdef G1_INIT
+#define program_names launch.program
+#else
 static const uint64_t program_names[] = G1_PROGRAMS;
+#endif
 static const uint32_t program_crc[] = G1_PROGRAM_CRC;
 #define PROGRAM_COUNT (sizeof program_names / sizeof *program_names)
 static const uint8_t *panel_programs[SYS_FILES];
@@ -66,13 +84,27 @@ static int g1_system_start(void)
     memset(panel_programs, 0, sizeof panel_programs);
     memset(&fs, 0, sizeof fs);
     for (unsigned i = 0; i < 35; ++i) fs.names[i] = fs_legacy_entry(i);
+#ifdef G1_INIT
+    if (start >= limit || limit-start < 28 || memcmp(_g1_system, "G1INIT01", 8)) return 0;
+    start += 8;
+#endif
     if (start >= limit || limit-start < 20) return 0;
-    unsigned total = rd32(_g1_system + 12);
+    const uint8_t *volume = (const uint8_t *)start;
+    unsigned total = rd32(volume + 12);
     if (total > limit-start || rd32(app + 36) != 0x120 ||
         rd32(app + 40) != start - (uintptr_t)app - 0x120 + total ||
-        rd32(_g1_system + 8) > 64 || fs_extent_mount(&fs_pins, _g1_system, total)) return 0;
+        rd32(volume + 8) > 64 || fs_extent_mount(&fs_pins, volume, total)) return 0;
     unsigned first = (0x4120u + rd32(app+40) + G1_SDK_BYTES + 4095u) >> 12;
     if (first < G1_MIN_SECTOR || first > G1_MAX_SECTOR) return 0;
+#ifdef G1_INIT
+    if (g1_plain_start(first << 12)) return 0;
+    g1_first = first;
+    startup_size = 0;
+    if (fs_mount() || !fs.root[FS_WORK] ||
+        fs_read_name(fs_name_pack("startup.fs", 0), startup_sink) ||
+        !startup_size || !startup_run(&launch, fs.raw, startup_size)) return 0;
+    _Static_assert(PROGRAM_COUNT == sizeof program_crc / sizeof *program_crc, "startup ABI");
+#endif
     for (unsigned i = 0; i < PROGRAM_COUNT; ++i) {
         FsExtent f;
         if (fs_extent_lookup(&fs_pins, program_names[i], &f) ||
@@ -82,8 +114,13 @@ static int g1_system_start(void)
             panel_programs[i] = f.logical;
         }
     }
+#ifdef G1_INIT
+    sound_mount_extents(launch.preset, launch.mixed, launch.drums);
+    return sound_count != 0;
+#else
     sound_mount_extents();
     if (!sound_count || g1_plain_start(first << 12)) return 0;
     g1_first = first;
     return 1;
+#endif
 }
