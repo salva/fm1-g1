@@ -88,14 +88,21 @@ def measure(build):
         files = corpus(build)
         image = check(exe, files)
     proxy = (build/'executable.bin').stat().st_size
-    base = (build/'g1.bin').stat().st_size
-    size = proxy + len(image)
+    binary = (build/'g1.bin').read_bytes()
+    base = len(binary)
+    detached = binary.endswith(b'G1KERN01')
+    if detached:
+        assert base == proxy+8
+        start = (0x4120 + base + 1102 + 31) & ~31
+        size = start + len(image) - 0x4120 - 1102
+    else:
+        size = base if (build/'extents.g1fs').exists() else proxy + len(image)
     first = (0x4120 + size + 1102 + 4095) >> 12
     sectors = 0xe0 - first + 0xff - 0xe5
     print(f'{len(files)} files verified, {sum(len(b) for b, _ in files.values())} logical B, '
           f'{len(image)} B including directory and padding')
     label = 'Linked executable' if (build/'extents.g1fs').exists() else 'Executable proxy'
-    print(f'{label} {proxy} B + GFX1 = {size} B vs {base} B; '
+    print(f'{label} {proxy} B, app {base} B, with GFX1 and alignment {size} B; '
           f'first 0x{first:x}, {sectors} writable sectors; '
           f'{size - 428688:+} B vs 0x6d budget.')
 

@@ -3,6 +3,7 @@
 JOB is a Companion plan replayed with migrate_loader.py. BUILD contains
 the corresponding g1.elf. 'broken' erases the startup ROOT in the simulator
 copy only; 'edited' expects a swap of cozy/plunk and both outputs off.
+'corrupt' and 'oversize' damage the detached volume, not the SDK area.
 'invalid' takes a prebuilt negative fixture (valid ROOT, missing dependency).
 """
 import os
@@ -14,12 +15,43 @@ import sys
 root = Path(__file__).resolve().parents[1]
 job, build, out = map(Path, sys.argv[1:4])
 mode = sys.argv[4] if len(sys.argv) > 4 else 'normal'
-assert mode in ('normal', 'broken', 'invalid', 'edited', 'reference')
-recovery = mode in ('broken', 'invalid')
+assert mode in ('normal', 'broken', 'invalid', 'edited', 'reference', 'corrupt', 'oversize')
+recovery = mode in ('broken', 'invalid', 'corrupt', 'oversize')
 out.mkdir()
 flash = bytearray((job/'emulated.bin').read_bytes())
-first = (0x4120 + (build/'g1.bin').stat().st_size + 1102 + 4095) >> 12
-assert first <= 0x71 and len(flash) == 1048576
+sys.path.insert(0, str(root/'base/tools'))
+import fm1pkg_make as pkg
+
+# Independent of Companion: derive the layout from the replayed NOR,
+# then check the complete linked application and individual asset volume.
+assert len(flash) == 1048576
+mapped = bytearray(flash[0x4000:0x93000])
+pkg.sfc(mapped, 0, len(mapped), 0, pkg.KEY)
+size, = struct.unpack_from('<I', mapped, 40)
+image = (build/'g1.bin').read_bytes()
+assert len(image) == size and image == mapped[0x120:0x120+size]
+end = 0x4120 + size + 1102
+detached = image.endswith(b'G1KERN01')
+if detached:
+    assert (end+4095)//4096 < 0x50
+    start = (end+31) & ~31
+    assert flash[end:start] == b'\xff'*(start-end)
+    total, = struct.unpack_from('<I', mapped, start-0x4000+12)
+    end = start+total
+    assert end <= 0x93000
+    assert mapped[start-0x4000:end-0x4000] == (build/'extents.g1fs').read_bytes()
+elif mode in ('corrupt', 'oversize'):
+    raise ValueError('detached build required')
+first = (end+4095)//4096
+assert 0x50 <= first <= 0x71
+if mode == 'corrupt':
+    flash[end-1] ^= 1
+if mode == 'oversize':
+    # Preserve the SDK, change only the independent volume length.
+    replacement = bytearray(mapped[start-0x4000:start-0x4000+32])
+    struct.pack_into('<I', replacement, 12, 0xfffffffc)
+    flash[start:start+32] = replacement
+    pkg.sfc(flash, start, 32, 0x4000, pkg.KEY)
 if mode == 'broken':
     # Lose only the startup root; work and all DATA records remain intact.
     alphabet = ' abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_'
@@ -60,7 +92,7 @@ if recovery:
     assert not value('sound_count') and not value('pf.0') and not value('pf_audio_max')
     assert ram[objects['startup_recovery'][0]] == 1
     after = (out/'flash.bin').read_bytes()
-    assert after[first*4096:0xe0000] == flash[first*4096:0xe0000]
+    assert after[:0xe0000] == flash[:0xe0000]
     assert after[0xe5000:] == flash[0xe5000:]
     print(mode, 'recovery, no engine frames or journal changes')
 else:
