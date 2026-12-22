@@ -55,7 +55,7 @@ void trace_k1(const char *event, const uint8_t *image)
             }""")
     after(storage, '    if (!storage.op) return; /* synchronous boot */',
           '    g1_probe("store.checkpoint", storage.op, storage.done, storage.durable, fs.blocked);')
-    after(storage, '        storage.done = 1;',
+    after(storage, '        storage.status = rc;\n        storage.done = 1;',
           '        g1_probe("store.done", storage.op, storage.status, storage.durable, storage.slots);')
     after(storage, '    int same = storage.durable ? work_compare() : 0;', """
     if (storage.durable) trace_k1("store.live", (const uint8_t *)work_state);
