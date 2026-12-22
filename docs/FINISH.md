@@ -181,3 +181,61 @@ to diagnose oversized builds. `C=build/freertos-forth-sounds-dynamic-mtp-gfx1-in
    measured thresholds and rollback. Have a fresh reviewer walk it from
    the frozen qualified build; revise and re-review. Stop this later OS
    improvement phase at the reviewed plan, not speculative deletions.
+
+## D gate: restricted Control execution
+
+The host adapter shares ArtForth dispatch with trusted graphics; graphics
+opcodes include native pointer operations. Do not expose those to writable
+Control. Both independent comparisons favored a closed byte-threaded Forth
+ABI with no address words over guarding every hot graphics dispatch.
+
+Opt-in `G1_CONTROL=1` requires C4 and adds `-control` to the build. Retain
+the storage-only C4 baseline. Use a mandatory `"projects.bc" control`
+binding before `engine` in an explicitly selected startup file. The
+`projects.fs` source is editable on the host; install the compiled binary
+as an actual raw mapped file. Never run source and binary out of sync.
+Preserve the rest of the startup source. The raw `.bc` contents must be
+checked by the kernel without relying on Companion, independent of CRC.
+
+* `CTL1`, bytes definition count (1..64), string count (0..32), dispatch
+  and finish IDs (distinct, zero based, empty effects). Definitions in
+  source order: `<HHB` input/output type vectors, body length (0..255),
+  body. Type vectors push by `(v<<3)|type`, u=1, flag=2, ms=3, ticket=4,
+  text=5; maximum five for signatures, eight live. Then 17-byte
+  NUL-terminated, zero-padded printable ASCII strings. Total <=4096 bytes.
+  Tokens 0..63 native IDs in `app/control_spec.py` WORDS order, 64..85:
+  `dup drop swap over + - < > u> = <> 0= and or xor elapsed true false
+  literal32 if else then`. LE32 operand for literal32, one unsigned byte
+  skip from after operand to after matching ELSE operand or THEN for IF;
+  ELSE skips to after THEN. 96..127 text ID, 128..191 earlier definition,
+  192..255 unsigned literal 0..63. Implicit return at end. No recursion.
+  Arithmetic wraps. Max nesting eight, max call depth eight including entry.
+  Charge one per executed opcode and implicit return (including entries);
+  worst-case per turn <=512 incl 10 resident actions. Reject unknown or
+  malformed operands, unreachable invalid definitions, type mismatch,
+  invalid joins, bounds, trailing bytes, native arity/ID mismatches.
+* D1 compiler agent `tools/control_forth.py`, `tests/ctl_compile.py`,
+  reuses typed frontend; exports `compile_device(source: str)->bytes`,
+  `device_header()->str` generating `control_abi.h` (CW, CF, CA enums
+  same as host, `static const uint16_t ctl_types[][2]` signatures and
+  control_scan/resume arrays, CONTROL_ROOT_CELLS=3, CONTROL_CHILD_CELLS=4).
+  Check `python3 tests/ctl_compile.py` and legacy `tests/control_compile.py`.
+* D1 VM agent `app/ctl.h`, `tests/ctl.c`: include after generated ABI
+  and artcell.h. `static int ctl_bind(const uint8_t *p,unsigned n)` returns
+  1 after verification, otherwise 0 and unbound. `static const char
+  *ctl_text(unsigned id)` NULL for invalid. `static int ctl_run(unsigned
+  finish,ArtNative native,unsigned *fuel,const unsigned *fault)` returns
+  1 for clean completion. XIP lease, fixed data/return stack; verifier
+  workspace <=1640 B borrowed from `fs.raw` during boot. Test malformed
+  images and callbacks via `python3 tests/ctl_vm.py` with sanitizers.
+* D1 Control owner `app/control.h`, `app/app.c`, `app/work.h`,
+  `app/rtos/storage.h`, `core/h1.h`, `core/synth.c`: use `G1_CONTROL`
+  device feature alongside host adapter. Init after START_PROJECT; MTP
+  both scan paths, no extra render or yield; tiny arena, ticket/drain,
+  native confirmation authorization and fault shutdown. `sh tests/run_control.sh`.
+  Coordinator provides includes in fs_system_files.h after fs.raw definition.
+* D2 coordinator owns startup, build, Companion and verified raw binding.
+  Compile edited source offline and admit by name; generated ABI only in
+  kernel. Test with `python3 tests/c4_replay.py "$C" NEW_DIR` including
+  edited, missing and corrupt bindings; exercise physical chord with strict
+  simulator. Revert to storage-only build if >0x71 or earlier gate fails.
