@@ -16,8 +16,10 @@ root = Path(__file__).resolve().parents[1]
 job, build, out = map(Path, sys.argv[1:4])
 mode = sys.argv[4] if len(sys.argv) > 4 else 'normal'
 missing = {'invalid': 'buttons.bc', 'missing-code': 'moon.bc', 'missing-module': 'moon.pi'}
-assert mode in ('normal', 'broken', 'edited', 'reference', 'corrupt', 'oversize') or mode in missing
-recovery = mode in ('broken', 'corrupt', 'oversize') or mode in missing
+missing['missing-control'] = 'projects.bc'
+assert mode in ('normal', 'broken', 'edited', 'reference', 'corrupt', 'oversize', 'bad-control',
+                'browser') or mode in missing
+recovery = mode in ('broken', 'corrupt', 'oversize', 'bad-control') or mode in missing
 out.mkdir()
 flash = bytearray((job/'emulated.bin').read_bytes())
 sys.path.insert(0, str(root/'base/tools'))
@@ -60,7 +62,9 @@ if mode == 'oversize':
     struct.pack_into('<I', replacement, 12, 0xfffffffc)
     flash[start:start+32] = replacement
     pkg.sfc(flash, start, 32, 0x4000, pkg.KEY)
-if mode in missing and catalogue:
+if mode == 'bad-control':
+    c4_image.damage_control(flash)
+elif mode in missing and catalogue:
     c4_image.rename_visible(flash, missing[mode], missing[mode].capitalize())
 elif mode == 'broken' and catalogue:
     pos = roots['startup.fs']
@@ -82,6 +86,9 @@ elif mode == 'broken':
 (out/'job.fwsc').write_bytes((job/'migration.g1job').read_bytes()[36:])
 notes = [60, 64, 67, 71, 72, 76, 79, 83]
 keys = ','.join(f'{1400+i*100}:m90{note:02x}5f' for i, note in enumerate(notes))
+if mode == 'browser':
+    keys = '1200:EDIT,1300:SAVE,1400:SAVE^,1500:EDIT^'
+    notes = []
 preset = 0 if mode == 'edited' else 16
 if len(sys.argv) > 5:
     preset = int(sys.argv[5])
@@ -123,6 +130,11 @@ else:
     assert not value('ev_overflows') and 'starved: 0' in proc.stdout
     assert not value('fm1_lcd_timeouts') and value('g1_first') == first
     assert not value('scan.3'), 'input queue drops'
+    if image.endswith(b'G1CTL001G1CAT001'):
+        assert value('ctl_image')
+        assert not value('control_state'), 'Control fault'
+        if mode == 'browser':
+            assert value('project') == 1
     base, length = objects['stacks']
     mark = struct.pack('<I', 0x4753544b)
     remaining = {}

@@ -134,6 +134,26 @@ def rename_visible(flash, old, new):
                               else p: data for p,data in paths.items()}
 
 
+def damage_control(flash):
+    """Keep the volume and payload checksums valid, invalidate CTL1 entry IDs."""
+    _, raw, _, _ = read(flash)
+    vol = bytearray(raw)
+    count, = struct.unpack_from('<I',vol,8)
+    row, = [i for i in range(20,20+24*count,24)
+            if text(struct.unpack_from('<Q',vol,i)[0]) == 'projects.bc']
+    at, size, logical = struct.unpack_from('<III',vol,row+8)
+    assert size == logical and vol[at:at+4] == b'CTL1'
+    vol[at+6] = vol[at+7]
+    struct.pack_into('<I',vol,row+20,zlib.crc32(vol[at:at+size]))
+    struct.pack_into('<I',vol,16,zlib.crc32(vol[:16]+vol[20:]))
+    sdk = bytearray(flash[0x4000:0x4100])
+    pkg.sfc(sdk,0,len(sdk),0,pkg.KEY)
+    start = (0x4120+int.from_bytes(sdk[40:44],'little')+1102+31) & ~31
+    flash[start:start+len(vol)] = vol
+    pkg.sfc(flash,start,len(vol),0x4000,pkg.KEY)
+    assert read(flash)[1] == vol
+
+
 def read(flash):
     assert len(flash) == 1048576
     mapped = bytearray(flash[0x4000:0x93000])

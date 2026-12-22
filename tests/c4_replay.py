@@ -55,6 +55,8 @@ def run(build, out, boot):
     out.mkdir()
     update, = build.glob('*.g1update')
     assert update.read_bytes()[:4] == b'G1C4'
+    control = (build/'g1.bin').read_bytes().endswith(b'G1CTL001G1CAT001')
+    source = root/'core/forth/projects.fs'
     plunk = companion/'backups/init-20261222-221420/after.zip'
     device = root/'build/kernel-ref-9d5952a/device.zip'
     assert updates.snapshot_data(plunk)[0] == (root/'build/init4-job/emulated.bin').read_bytes()
@@ -63,7 +65,15 @@ def run(build, out, boot):
         first, app = updates.layout(before)
         assets = updates.gfx_files(updates.gfx_tail(app))
         files = updates.sounds.projects(before, first)
-        paths = migrate(src, update, out/label)
+        options = []
+        if control:
+            init = out/(label+'.fs')
+            old_start = files[updates.STARTUP]
+            assert old_start.count(b'\nengine\n') == 1
+            files[updates.STARTUP] = old_start.replace(b'\nengine\n',b'\n"projects.bc" control\nengine\n')
+            init.write_bytes(files[updates.STARTUP])
+            options = ['--startup',init,'--control-source',source]
+        paths = migrate(src, update, out/label, *options)
         visible = {p.split('/')[-1]: data for p,data in paths.items() if data is not None}
         for name, data in assets.items():
             assert visible[name] == data, name
@@ -79,7 +89,8 @@ def run(build, out, boot):
     edited.write_bytes(init.replace(b'cozy.pr', b'TMP').replace(b'plunk.pr', b'cozy.pr')
                        .replace(b'TMP', b'plunk.pr').replace(b'midi-out stems', b''))
     assert edited.read_bytes() != init
-    edited_paths = migrate(plunk, update, out/'edited', '--startup', edited)
+    edited_paths = migrate(plunk, update, out/'edited', '--startup', edited,
+                           *(['--control-source',source] if control else []))
     assert edited_paths == {k: edited.read_bytes() if k.split('/')[-1]=='startup.fs' else v
                             for k,v in paths.items()}
     if boot:
@@ -88,8 +99,11 @@ def run(build, out, boot):
             subprocess.run([sys.executable, root/'tests/startup_boot.py', job, build,
                             out/('boot-'+mode), mode], check=True)
         with ThreadPoolExecutor(4) as pool:
-            list(pool.map(replay, ['normal','edited','broken','invalid','oversize','corrupt',
-                                   'missing-code','missing-module']))
+            modes = ['normal','edited','broken','invalid','oversize','corrupt',
+                     'missing-code','missing-module']
+            if control:
+                modes += ['missing-control','bad-control','browser']
+            list(pool.map(replay, modes))
 
 
 if __name__ == '__main__':
