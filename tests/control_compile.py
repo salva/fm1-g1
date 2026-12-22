@@ -86,6 +86,26 @@ class Compiler(unittest.TestCase):
         self.reject([program('0 ' * 33 + 'drop ' * 33),
                      program('w30', helpers=chain), program('consume ' * 33000)])
 
+    def test_entry_reachability(self):
+        def sizes(left, right, unused):
+            helpers = f"""
+                : left-leaf ( -- ) {'consume ' * left} ;
+                : left-path ( -- ) left-leaf left-leaf ;
+                : right-leaf ( -- ) {'consume ' * right} ;
+                : right-path ( -- ) right-leaf ;
+                : dead ( -- ) {'consume ' * unused} ;
+            """
+            header = compile_source(program('left-path', 'right-path', helpers))
+            return tuple(header.split(f'control_{name}[] = {{')[1].split('};')[0].count(',')
+                         for name in ('dispatch', 'finish'))
+
+        # Each native is two bytes. A repeated call must share its leaf.
+        d, f = sizes(1, 1, 0)
+        self.assertEqual(sizes(101, 1, 50), (d + 200, f))
+        self.assertEqual(sizes(1, 51, 100), (d, f + 100))
+        self.reject([program(helpers=': dead ( -- ) 4294967296 drop ;'),
+                     program(helpers=': dead ( -- ) ' + '0 ' * 33 + 'drop ' * 33 + ';')])
+
     def test_cli_and_vm(self):
         source = program(r'''
             \ This comment contains " ; then

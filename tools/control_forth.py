@@ -149,11 +149,20 @@ def arities(effects):
     return {name: (len(args), len(results)) for name, (args, results) in effects.items()}
 
 
+def entry_names(entry, bodies):
+    # Calls only target earlier definitions, so one reverse pass closes the graph.
+    needed = {entry}
+    for name in reversed(bodies):
+        if name in needed:
+            needed.update(token for token in bodies[name] if token in bodies)
+    return [name for name in bodies if name in needed]
+
+
 def compile_source(source):
     spec.validate()
     effects = dict(spec.WORDS)
     costs, texts, roots = {}, {}, set()
-    words = []
+    bodies = {}
     for name, effect, body in definitions(source):
         if name in roots or name in costs:
             raise ValueError(f'duplicate definition: {name}')
@@ -171,7 +180,7 @@ def compile_source(source):
             code, costs[name] = lower(body, effect, effects, costs, texts)
         except ValueError as exc:
             raise ValueError(f'{name}: {exc}') from exc
-        words.extend([':', name, *code, ';'])
+        bodies[name] = code
         if name not in spec.ENTRIES:
             effects[name] = effect
     missing = (spec.ROOTS.keys() - roots) | (set(spec.ENTRIES) - costs.keys())
@@ -191,8 +200,19 @@ def compile_source(source):
     fuel = len(ACTIONS)
     data = ret = 1
     declared = arities({name: effects.get(name, ((), ())) for name in costs})
+    natives = arities(spec.WORDS)
+
+    def image(names, entry):
+        words = []
+        for name in names:
+            words.extend([':', name, *bodies[name], ';'])
+        return assemble(words + [entry], natives, {name: declared[name] for name in names})
+
+    # Retain assembler checks (including literal, stack and layout limits)
+    # even for definitions unreachable from either entry.
+    image(bodies, spec.ENTRIES[0])
     for entry in spec.ENTRIES:
-        code, d, r = assemble(words + [entry], arities(spec.WORDS), declared)
+        code, d, r = image(entry_names(entry, bodies), entry)
         data, ret = max(data, d), max(ret, r)
         fuel += costs[entry] + 2  # main CALL and STOP
         lines.append(f'static const uint8_t control_{entry}[] = {{')
