@@ -119,12 +119,13 @@ to diagnose oversized builds. `C=build/freertos-forth-sounds-dynamic-mtp-gfx1-in
    `../g1-companion/backups/init-20261222-221420/after.zip` (verified
    identical to `build/init4-job/emulated.bin`). Plan each into a new JOB via
    `./g1-companion plan UPDATE BACKUP JOB` in Companion, then
-   `python3 tests/migrate_loader.py JOB` and `python3 tests/startup_boot.py JOB "$C" OUT`.
+   `python3 tests/migrate_loader.py JOB`.
    Wrap emulated.bin in a distinctly named simulated snapshot with matching
    hashes, run `./g1-companion verify JOB JOB/simulated.zip` and
    `target/release/g1-core songs list JOB/simulated.zip`. Swap cozy/plunk
    and remove optional callbacks via `--startup`; mutate visible dependency
-   or remove startup ROOT on a test copy only. Compare complete graphs and data;
+   or remove startup ROOT on a test copy only. Compare complete graphs and data,
+   then `python3 tests/startup_boot.py JOB "$C" OUT`;
    test corruption, stale/partial install,
    interrupted GC and same-name reuse. On failure discard candidate, retain
    before.zip, correct responsible layer before D.
