@@ -13,4 +13,8 @@ if [ "${1:-}" = --freertos ]; then
     shift
     exec python3 tools/build_freertos.py "$@"
 fi
+if [ "${G1_MTP:-0}" = 1 ]; then
+    echo "G1_MTP requires --freertos --forth and dynamic map 4" >&2
+    exit 1
+fi
 exec python3 base/tools/build.py app "$@"

@@ -1,6 +1,5 @@
 #pragma once
 #include <stdint.h>
-#include <string.h>
 
 /* Single CPU, no checkpoint during publication. Called by Storage after a
  * mutation, or synchronously with exclusive ownership at boot/panel save. */

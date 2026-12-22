@@ -57,6 +57,9 @@ static void lcd_complete(void)
  * LCD is fenced, Control never yields inside reset or the BSP OTA session. */
 static void service_quiesce(void)
 {
+#ifdef G1_MTP
+    mtp_reset();
+#endif
     storage_pause(1);
     comms_cancel();
     render_fence();

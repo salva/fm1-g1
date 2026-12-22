@@ -1,19 +1,20 @@
 #pragma once
 #include <stdint.h>
-#include <string.h>
 #include "mtp.h"
 
 /* Control owns this state. AC79 and the host harness are little endian.
- * The largest metadata sets are DeviceInfo and 35 handles (156 bytes). */
+ * Allow DeviceInfo with 31 serial digits and a 16-character version,
+ * or 35 handles (156 bytes). */
 enum { MTP_RX, MTP_DATA, MTP_FILE, MTP_ZLP, MTP_REPLY };
-enum { MTP_VOLUME = 0x10001, MTP_BINARY = 0x3000, MTP_OK = 0x2001 };
+/* StorageID consists of physical store 1 and logical store 1. */
+enum { MTP_VOLUME = (1u << 16) | 1u, MTP_BINARY = 0x3000, MTP_OK = 0x2001 };
 static struct {
     unsigned epoch, generation, session, serial;
     uint64_t id[MTP_KEYS];
     uint32_t handle[MTP_KEYS], announced[MTP_KEYS];
     uint32_t cmd[8], since, result;
     unsigned received, phase, status, extra;
-    uint8_t meta[192], packet[64];
+    uint8_t meta[256], packet[64];
     unsigned len, sent, key, size, offset, left, filled;
     const uint8_t *chunk;
 } mtp;
@@ -78,7 +79,19 @@ static void mtp_device(void)
     mtp32(1); mtp16(0xd402);
     mtp32(0);
     mtp32(1); mtp16(MTP_BINARY);
-    mtp_string("M-VAVE"); mtp_string("G1"); mtp_string("1.0"); mtp_string("00000001");
+    mtp_string("M-VAVE"); mtp_string("G1");
+#ifdef APP_VERSION
+    _Static_assert(sizeof(APP_VERSION) <= 17, "MTP version string");
+    mtp_string(APP_VERSION);
+#else
+    mtp_string("dev");
+#endif
+#ifdef FELUCCA_USB_SERIAL_FN
+    const char *sn = FELUCCA_USB_SERIAL_FN();
+    mtp_string(sn && *sn ? sn : "0");
+#else
+    mtp_string("00000001");
+#endif
 }
 
 /* Handles never alias a replacement in the same session. Coalesce changes

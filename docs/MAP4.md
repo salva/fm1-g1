@@ -1,5 +1,7 @@
 # Dynamic G1FS (experimental map 4)
 
+See [USB file browsing](MTP.md) for the opt-in read-only MTP interface.
+
 Set `G1_DYNAMIC=1` and `G1_SOUNDS` for a FreeRTOS Forth release. The
 output `.g1update` is a template for G1 Companion. The application,
 SYS2, [SND2](SOUNDS.md) and 1102-byte SDK trailer precede the first aligned writable

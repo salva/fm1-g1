@@ -21,6 +21,9 @@ if control_host:
 library = os.getenv('G1_SOUNDS')
 dynamic_layout = os.getenv('G1_DYNAMIC') == '1'
 tail_test = os.getenv('G1_TEST_TAIL') == '1'
+mtp = os.getenv('G1_MTP') == '1'
+if mtp and (not dynamic_layout or tail_test or os.getenv('FM1B_CDC','0') != '0'):
+    sys.exit('G1_MTP requires dynamic map 4 without the CDC console')
 if tail_test and not dynamic_layout:
     sys.exit('G1_TEST_TAIL requires G1_DYNAMIC')
 if dynamic_layout and not library:
@@ -33,6 +36,8 @@ if library:
         name += '-dynamic'
         if tail_test:
             name += '-tail-test'
+        if mtp:
+            name += '-mtp'
 bank = os.environ.get('G1_XQ', 'assets/xq')
 if bank == '0':
     name += '-mu'
@@ -105,6 +110,9 @@ if os.getenv('G1_BENCH_CC'):
         return;
     }'''))
 header = app / 'app.h'
+if mtp:
+    subprocess.run([sys.executable, 'tools/mtp_usb.py', base], check=True)
+    header.write_text('#define G1_MTP 1\n' + header.read_text())
 header.write_text('#define G1_FREERTOS 1\n' + header.read_text())
 if forth:
     header.write_text('#define G1_FORTH 1\n' + header.read_text())
@@ -114,6 +122,10 @@ if control_host:
     subprocess.run([sys.executable, 'tools/control_forth.py', core/'forth/projects.fs',
                     app/'control_image.h'], check=True)
 config = app / 'fm1.toml'
+if mtp:
+    # Keep every audio and graphics translation unit at -O2. The BSP's
+    # size-oriented unity build makes room for MTP without evicting GFP1.
+    config.write_text('unity_opt = "z"\n' + config.read_text())
 text = config.read_text()
 if os.environ.get('FM1B_CPU2') == '0':
     # fm1-base hashes sources, not environment overrides, into the crash ID.
@@ -178,6 +190,14 @@ if '--host' not in sys.argv:
         sys.exit('Boot sectors differ from the G1 reference image')
     print('Boot sectors 0..3 identical to G1 7047d7a')
     if dynamic_layout:
+        if mtp:
+            # Match app_init's aligned end including the SDK trailer. Never
+            # quietly surrender a project sector to an optional interface.
+            size = (app/'build/g1.bin').stat().st_size
+            first = (0x4120 + ((size + 3) & ~3) + 1102 + 4095) >> 12
+            print(f'MTP: first GFP1 sector 0x{first:x} (reference 0x6d)')
+            if first > 0x6d and os.getenv('G1_MTP_MEASURE') != '1':
+                sys.exit('MTP exceeds the reference flash budget; G1_MTP_MEASURE=1 for experiments only')
         if (app/'build/loader/ota.bin').stat().st_size > 0x4d00:
             sys.exit('Migration loader overlaps retry receipt')
         data = package.read_bytes()

@@ -356,6 +356,9 @@ uint32_t sound_selected(void);
 void sound_restore(uint32_t);
 #endif
 #include "work.h"
+#ifdef G1_MTP
+#include "mtp_protocol.h"
+#endif
 #ifdef G1_LIBRARY
 void sound_mount(const uint8_t *, unsigned);
 void sound_code_window(unsigned size)
@@ -377,7 +380,11 @@ static int panel_sink(unsigned at, const uint8_t *src, unsigned n)
 }
 static int library_save_panel(void)
 {
-    return fs_write(FS_SETTINGS, (const uint8_t *)&panel, sizeof panel) == FS_OK;
+    int saved = fs_write(FS_SETTINGS, (const uint8_t *)&panel, sizeof panel) == FS_OK;
+#ifdef G1_MTP
+    if (saved) mtp_refresh();
+#endif
+    return saved;
 }
 static void library_panel(void)
 {
@@ -445,6 +452,10 @@ void app_init(void)
 #endif
 #ifdef G1_LIBRARY
     library_panel();
+#ifdef G1_MTP
+    mtp_refresh();
+    mtp_reset();
+#endif
 #endif
 }
 
@@ -678,6 +689,9 @@ void app_frame(void)
     speak();
 #endif
     work_service();
+#ifdef G1_MTP
+    mtp_poll(plat_ms());
+#endif
 #endif
 }
 
@@ -694,6 +708,9 @@ void app_input_only(void)
 #ifdef G1_FREERTOS
     control_feedback();
     work_service();
+#ifdef G1_MTP
+    mtp_poll(plat_ms());
+#endif
 #endif
 #endif
 }
