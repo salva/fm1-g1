@@ -1077,6 +1077,19 @@ static void select_sound(int index)
 #endif
 static int step_cursor_live(void) { return page == PG_HOME && seq.mode == SEQ_STEP && seq.write; }
 
+/* Only relative turns address layers. A slider write consumes even a pending EDIT tap. */
+static int slider_target(int writing)
+{
+    int editing = (btn_held & (1u << H1_BTN_EDIT)) && (writing || btn_fired[H1_BTN_EDIT]);
+    int cursor = step_cursor_live(), home = page == PG_HOME;
+    int target = policy_select(0, editing, cursor, home);
+#if defined(G1_SYSTEM) && G1_FORTH && !defined(G1_NATIVE_PANEL)
+    /* Before policy binding, slider reads and writes still have their native meaning. */
+    if (!target) return editing ? 2 : cursor ? 3 : home ? 4 : 5;
+#endif
+    return target;
+}
+
 SMALL void h1_encoder(int enc, int d)
 {
     if (!d || enc < 0 || enc >= H1_NENC)
@@ -1147,16 +1160,20 @@ SMALL int h1_control(int enc, int *lo, int *hi, const char **name, const char **
         v = st.ip[st.inst].algo; b = NALGOS(st.inst) - 1; nm = "ALGORITHM"; tx = insts[st.inst]->algo[v];
         break;
     case H1_ENC_SELECT:
-        if ((btn_held & (1u << H1_BTN_EDIT)) && btn_fired[H1_BTN_EDIT]) {     /* (held, not on its way to a tap) */
+        switch (slider_target(0)) {
+        case 2:
             v = INST_VOL(st.inst); b = 100; nm = "VOLUME";
             put_i(d, v);
-        } else if (step_cursor_live()) {
+            break;
+        case 3:
             v = seq.cursor + 1; a = 1; b = seq.nsteps; nm = "STEP";
             put_i(d, v);
-        } else if (page == PG_HOME) {
+            break;
+        case 4:
             v = st.glo[0]; a = 40; b = 240; nm = "TEMPO";
             put_s(put_i(d, v), " BPM");
-        } else {
+            break;
+        case 5:
             v = page; a = 1; b = NPAGE - 1; nm = "PAGE"; tx = pages[page].title;
         }
         break;
@@ -1199,21 +1216,27 @@ SMALL void h1_control_set(int enc, int v)
         break;
     case H1_ENC_ALGO: set_algo(iclamp(v, 0, NALGOS(st.inst) - 1)); break;
     case H1_ENC_SELECT:
-        if (btn_held & (1u << H1_BTN_EDIT)) {
+        switch (slider_target(1)) {
+        case 2:
             btn_fired[H1_BTN_EDIT] = 1;
             if (iclamp(v, 0, 100) != INST_VOL(st.inst))
                 set_inst_vol(v);
-        } else if (step_cursor_live()) {
+            break;
+        case 3: {
             int dlt = iclamp(v, 1, seq.nsteps) - 1 - seq.cursor;
             if (dlt) {
                 eng_post(EV_STEP_MOVE, dlt + 128);
                 seq.cursor += dlt;               /* (until the engine says so itself) */
             }
-        } else if (page == PG_HOME) {
+            break;
+        }
+        case 4:
             if (iclamp(v, 40, 240) != st.glo[0])
                 set_tempo(v);
-        } else
+            break;
+        case 5:
             goto_page(iclamp(v, 1, NPAGE - 1));
+        }
         break;
     default:
         if (page == PG_HOME) {

@@ -59,6 +59,41 @@ static void check_policy(void)
     assert(policy_rectangles(5, 2) == 3 && policy_millis(0x80000000u, 2) == 1073742);
 }
 
+static void check_select(void)
+{
+    const char *name;
+    int lo, hi;
+    page = PG_HOME;
+    seq.mode = SEQ_STEP;
+    seq.write = 1;
+    seq.nsteps = 16;
+    seq.cursor = 3;
+    lv_play = 1;
+    lv_key = 0;
+    lv_key_fired = 0;
+    btn_held = 1u << H1_BTN_EDIT;
+    btn_fired[H1_BTN_EDIT] = 0;
+    h1_encoder(H1_ENC_SELECT, 1);
+    assert(lv_key_fired && !btn_fired[H1_BTN_EDIT]);
+    assert(h1_control(H1_ENC_SELECT, &lo, &hi, &name, NULL) == 4);
+    assert(!strcmp(name, "STEP") && lo == 1 && hi == 16);
+    h1_control_set(H1_ENC_SELECT, 37);
+    assert(btn_fired[H1_BTN_EDIT] && seq.cursor == 3 && INST_VOL(st.inst) == 37);
+    assert(h1_control(H1_ENC_SELECT, &lo, &hi, &name, NULL) == 37);
+    assert(!strcmp(name, "VOLUME") && lo == 0 && hi == 100);
+    h1_cancel_edit();
+    h1_control_set(H1_ENC_SELECT, 99);
+    assert(seq.cursor == 15);
+    seq.write = 0;
+    h1_control_set(H1_ENC_SELECT, 999);
+    assert(h1_control(H1_ENC_SELECT, &lo, &hi, &name, NULL) == 240);
+    assert(!strcmp(name, "TEMPO") && lo == 40 && hi == 240);
+    page = PG_SEQ;
+    h1_control_set(H1_ENC_SELECT, PG_FX);
+    assert(h1_control(H1_ENC_SELECT, &lo, &hi, &name, NULL) == PG_FX);
+    assert(!strcmp(name, "PAGE") && lo == 1 && hi == NPAGE - 1);
+}
+
 int main(void)
 {
     check_policy();
@@ -99,5 +134,6 @@ int main(void)
         assert(!memcmp(expected, g_fb, sizeof expected));
     }
     assert(polls);
+    check_select();
     printf("panel: 2048 matching frames and LED masks, %u nested Control calls\n", polls);
 }
