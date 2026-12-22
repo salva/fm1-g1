@@ -128,8 +128,8 @@ if control_host:
                     app/'control_image.h'], check=True)
 config = app / 'fm1.toml'
 if mtp:
-    # Keep synthesis and drawing primitives at -O2. The BSP's
-    # size-oriented unity build makes room for MTP without evicting GFP1.
+    # Keep the hot UI and drawing primitives at their reference settings.
+    # Size-optimize ORBIT in the drawer profile to retain 137 journal sectors.
     config.write_text('unity_opt = "z"\n' + config.read_text())
     driver = base/'tools/build.py'
     marker = 'units.append(("cc", *o2, *o2_more,'
@@ -138,7 +138,7 @@ if mtp:
         sys.exit('Review per-unit optimization in build.py')
     units = ('sound_library.c', 'h1.c')
     if extents:
-        units += ('tasks.c', 'list.c', 'scheduler.c', 'artpath.c', 'ui.c')
+        units += ('tasks.c', 'list.c', 'scheduler.c', 'artpath.c', 'inst_orbit.c')
     driver.write_text(src.replace(marker, f'''size_units = {units!r}
             level = '-Oz' if f.name in size_units else '-Os' if f.name == 'ui.c' else '-O2'
             opts = [level if x == '-O2' else x for x in o2]

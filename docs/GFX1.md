@@ -38,6 +38,27 @@ with zeros. Empty entries, gaps, overlaps and duplicate identities are
 invalid. The C reader validates the complete mapping before publishing
 it and reserves its names against subsequent journal publications.
 
+## Drawers (`G1D4`)
+
+After the last aligned payload, the volume CRC covers a `DRW1` table:
+
+1. Four magic bytes, then 21 little-endian 64-bit extensionless names,
+   without flags. The first four are Projects, System, Samples and Sounds.
+   The remaining names are the uppercase instrument owners in engine order,
+   followed by MOON.
+2. One parent byte per drawer. Zero means root, otherwise the parent is
+   the one-based index in this table. Instruments belong to drawer 4.
+3. Three parent bytes for journal roles: work and numbered projects (1),
+   settings and factory (2), and other identities (1). These classes stay
+   stable across compaction and cache reassignment.
+4. One parent byte per immutable file in directory order, then zero padding
+   to four-byte alignment.
+
+The 59-file profile uses 256 bytes total, with no separate page allocation
+per drawer. Parents are independent of the global 60-bit identities used by
+presets. Companion reads the prior flat `G1X4` source and validates the
+exact target table before migration. It rejects a downgrade to flat storage.
+
 ## Build and verification
 
 With the same toolchain and 17-sound Moon tree as the [MTP build](MTP.md):
