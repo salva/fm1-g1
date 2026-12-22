@@ -206,6 +206,21 @@ int main(void)
     assert(!fs_read_name(mix, collect) && rd32(result) == 11999);
     assert(!fs_publish_name(mix, -1) && !fs_mount());
     assert(fs_read_name(flagged, collect));
+    /* A raw-to-compressed rewrite of the same identity must not reuse
+     * incompatible descriptors. Toggling only execution changes the root. */
+    for (unsigned flags = 0; flags < 4; ++flags) {
+        while (fs_free() < FS_KEEP + FS_WORK_PAGES + 9) recycle();
+        FsName name = mix | ((FsName)flags << 60);
+#ifdef G1_FREERTOS
+        assert(!fs_write_name(name, data, 256));
+#else
+        FsSpan src[4] = {{data, 256}};
+        assert(!fs_begin_name(name, src));
+        while (fs.tx.busy) assert(fs_step() <= FS_BUSY);
+#endif
+        assert(!fs_mount() && fs.names[fs_lookup(mix)] == name);
+        assert(!fs_read_name(mix, collect) && !memcmp(data, result, 256));
+    }
     assert(!fs_read(0, collect, 0, -1) && rd32(result) == 11999);
     unsigned lo = ~0u, hi = 0, sum = 0;
     for (unsigned i = 0; i < FS_N; i++) {

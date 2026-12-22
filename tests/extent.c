@@ -9,6 +9,7 @@ static uint8_t blank[4096];
 static const uint8_t *plat_data(unsigned off) { return blank + off % 4096; }
 static int plat_data_write(unsigned off, const void *buf, unsigned n) { abort(); }
 static int plat_data_erase(unsigned off) { abort(); }
+#define G1_EXTENTS 1
 #include "../app/g1fs.h"
 #include "../app/fs_extent.h"
 
@@ -20,7 +21,8 @@ static int dump(const FsExtents *v)
         const uint8_t *e = fs_extent_entry(v, i);
         FsName word = fs_id(e);
         const uint8_t *p = v->base + rd32(e + 8);
-        if (fs_extent_lookup(v, word ^ ~FS_NAME_MASK, &f) || f.name != word ||
+        if (fs_slot(word & FS_NAME_MASK) != FS_KEYS ||
+            fs_extent_lookup(v, word ^ ~FS_NAME_MASK, &f) || f.name != word ||
             f.stored != p || f.bytes != rd32(e + 12) || f.size != rd32(e + 16) ||
             f.logical != ((word & FS_COMPRESSED) ? NULL : p)) return 1;
         uint8_t *data = malloc(f.size);
@@ -43,7 +45,7 @@ int main(void)
     uint8_t header[20];
     if (fread(header, 1, sizeof header, stdin) != sizeof header) return 1;
     uint32_t n = rd32(header + 12);
-    if (n < sizeof header || (n & 3)) return 1;
+    if (n < sizeof header || n > 1048576 || (n & 3)) return 1;
     uint8_t *image = malloc(n);
     if (!image) return 1;
     memcpy(image, header, sizeof header);

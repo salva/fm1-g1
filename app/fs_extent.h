@@ -6,6 +6,10 @@ typedef struct {
     uint32_t count;
 } FsExtents;
 
+/* The same immutable directory remains registered during journal remounts
+ * and GC. Change mappings only during an exclusive whole-image restart. */
+static FsExtents fs_pins;
+
 typedef struct {
     FsName name;
     const uint8_t *stored, *logical;
@@ -70,6 +74,7 @@ static int fs_extent_mount(FsExtents *out, const uint8_t *base, uint32_t total)
     }
     if (at != total) return -1;
     *out = v;
+    fs_pins = v;
     return 0;
 }
 
@@ -84,6 +89,7 @@ static int fs_extent_lookup(const FsExtents *v, FsName name, FsExtent *out)
         if (id < name) lo = mid + 1;
         else if (id > name) hi = mid;
         else {
+            if (!out) return 0;
             const uint8_t *p = v->base + rd32(e + 8);
             *out = (FsExtent){word, p, (word & FS_COMPRESSED) ? 0 : p,
                               rd32(e + 12), rd32(e + 16), rd32(e + 20)};
@@ -91,6 +97,11 @@ static int fs_extent_lookup(const FsExtents *v, FsName name, FsExtent *out)
         }
     }
     return -1;
+}
+
+static int fs_pinned(FsName name)
+{
+    return !fs_extent_lookup(&fs_pins, name, 0);
 }
 
 /* Copy a looked-up view into independent RAM. Discard dst on error.

@@ -32,6 +32,9 @@ static unsigned fs_sector(unsigned s)
 #define FS_CHUNK 1640u
 #define FS_MAX 24576u
 #include "fs_name.h"
+#ifdef G1_EXTENTS
+static int fs_pinned(FsName name);
+#endif
 #define FS_KEYS 64u
 #define FS_KEEP 28u
 #define FS_WORK_PAGES 121u
@@ -125,6 +128,9 @@ static unsigned fs_slot(FsName name)
     char text[12];
     /* A journal page is movable and cannot provide a stable pointer. */
     if ((name & (FS_CONTIGUOUS | FS_RESERVED)) || !fs_name_text(name, text)) return FS_KEYS;
+#ifdef G1_EXTENTS
+    if (fs_pinned(name)) return FS_KEYS;
+#endif
     unsigned k = fs_lookup(name);
     if (k == FS_KEYS)
         for (k = 35; k < FS_KEYS && fs.names[k]; ++k) {}
