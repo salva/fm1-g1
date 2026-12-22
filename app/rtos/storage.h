@@ -9,6 +9,15 @@ static struct {
     volatile uint32_t program_max_us, erase_max_us;
     uint32_t slots, scan;
     int status;
+#ifdef G1_MTP
+    struct {
+        uint64_t id;
+        uint32_t crc;
+        unsigned offset, length;
+        uint8_t key, part, phase, yield;
+        uint8_t data[MTP_CHUNK];
+    } read;
+#endif
 } storage;
 
 static void fs_timing(int erase, uint32_t elapsed)
@@ -67,11 +76,22 @@ static int control_ack(unsigned ticket)
 }
 #endif
 
+#ifdef G1_MTP
+#include "../mtp_store.h"
+#endif
+
 static void storage_refresh(void)
 {
+#ifdef G1_MTP
+    mtp_refresh();
+#endif
     uint32_t slots = 0;
     if (!fs.blocked) for (unsigned k = 1; k <= 32; k++)
+#ifdef G1_MTP
+        if (mtp_catalog[k].id) slots |= 1u << (k - 1);
+#else
         if (fs.root[k] && fs_at(fs.root[k])[4] == FS_ROOT) slots |= 1u << (k - 1);
+#endif
     storage.slots = slots;
     storage.free = fs_free();
     storage.reclaim = fs.reclaim != 0;
@@ -130,6 +150,13 @@ void g1_storage_task(void *arg)
         (void)g1_wait(UINT32_MAX);
         if (!storage.op || storage.done) continue;
         storage_gate();
+#ifdef G1_MTP
+        if (storage.op == WORK_MTP) {
+            mtp_fetch();
+            storage.done = 1;
+            continue;
+        }
+#endif
         int rc;
         switch (storage.op) {
         case WORK_SAVE:
@@ -260,6 +287,14 @@ static int project_submit(enum WorkOp op)
 static void storage_complete(void)
 {
     enum WorkOp op = storage.op;
+#ifdef G1_MTP
+    if (op == WORK_MTP) {
+        if (storage.read.phase == MTP_POSTED) storage.read.phase = MTP_READY;
+        storage.op = WORK_NONE;
+        storage.done = 0;
+        return;
+    }
+#endif
     int rc = storage.status;
     int same = storage.durable ? work_compare() : 0;
     /* Keep the completed mailbox and loop save token through an IRQ.
@@ -333,6 +368,10 @@ static void work_service(void)
     if (storage.op && !storage.waiting) return;
     if (now - storage.scan < 16u) return;
     storage.scan = now;
+#ifdef G1_MTP
+    /* Even an orphaned request must leave a normal admission turn. */
+    storage.read.yield = 0;
+#endif
     if (storage.waiting) {
         if (work_idle() && erase_quiet()) { storage.waiting = 0; g1_wake(G1_STORAGE); }
         return;

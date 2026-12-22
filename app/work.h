@@ -18,7 +18,14 @@ static unsigned project, confirm, wait_release;
 static uint32_t confirm_at;
 #endif
 
-enum WorkOp { WORK_NONE, WORK_SAVE, WORK_COPY, WORK_LOAD, WORK_DELETE, WORK_GC };
+#ifdef G1_MTP
+#include "mtp.h"
+#endif
+enum WorkOp { WORK_NONE, WORK_SAVE, WORK_COPY, WORK_LOAD, WORK_DELETE, WORK_GC
+#ifdef G1_MTP
+    , WORK_MTP
+#endif
+};
 #if G1_FORTH
 #include "../core/forth/policy.h"
 #else

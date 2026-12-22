@@ -270,6 +270,22 @@ static int fs_gather(const uint16_t pos[8], unsigned count, int mark)
     }
     return (int)n;
 }
+static int fs_decode(unsigned key, const uint8_t *d, unsigned len, int mark, int avoid)
+{
+    unsigned n = rd32(d + 7) >> 8 & 65535u;
+    uint16_t pos[8];
+    int bytes;
+    if (!n || n > FS_CHUNK || n > FS_MAX - len || fs_find(d, pos, avoid)) return -1;
+    bytes = fs_gather(pos, d[10], mark);
+    if (bytes < 0) return -1;
+    if (fs_compressed(key)) {
+        if (fs_unpack(fs.coded, (unsigned)bytes, fs.raw, n)) return -1;
+    } else {
+        if ((unsigned)bytes != n) return -1;
+        memcpy(fs.raw, fs.coded, n);
+    }
+    return (int)n;
+}
 typedef int (*FsSink)(unsigned, const uint8_t *, unsigned);
 static int fs_read(unsigned key, FsSink sink, int mark, int avoid)
 {
@@ -285,19 +301,8 @@ static int fs_read(unsigned key, FsSink sink, int mark, int avoid)
     if (r[4] == FS_DELETE) return sink ? -1 : 0;
     if (r[32] > 15 || (rd32(r + 4) >> 16) != 64u + 11u * r[32]) return -1;
     for (i = 0; i < r[32]; i++) {
-        const uint8_t *d = r + 88 + 11 * i;
-        unsigned n = rd32(d + 7) >> 8 & 65535u;
-        uint16_t pos[8];
-        int bytes;
-        if (!n || n > FS_CHUNK || n > FS_MAX - len || fs_find(d, pos, avoid)) return -1;
-        bytes = fs_gather(pos, d[10], mark);
-        if (bytes < 0) return -1;
-        if (fs_compressed(key)) {
-            if (fs_unpack(fs.coded, (unsigned)bytes, fs.raw, n)) return -1;
-        } else {
-            if ((unsigned)bytes != n) return -1;
-            memcpy(fs.raw, fs.coded, n);
-        }
+        int n = fs_decode(key, r + 88 + 11 * i, len, mark, avoid);
+        if (n < 0) return -1;
         crc = crc32_run(crc, fs.raw, n);
         if (sink && sink(len, fs.raw, n)) return -1;
         len += n;
