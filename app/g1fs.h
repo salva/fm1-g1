@@ -635,13 +635,13 @@ static int fs_commit(unsigned key, unsigned size, unsigned crc, unsigned parts)
 /* Only on a failed worst-case admission: measure the immutable work image
  * before spending any pages. A small edit or truncation can fit even when
  * no sector is reclaimable. Never borrow the collector's reserve. */
-static int fs_work_fits(const uint8_t *old, const uint8_t *src, unsigned size)
+static int fs_work_fits(FsName name, const uint8_t *old, const uint8_t *src, unsigned size)
 {
     unsigned pages = 0, parts = 0, free = fs_free();
     while (size) {
         uint8_t d[11];
         unsigned n = size > FS_CHUNK ? FS_CHUNK : size;
-        unsigned bytes = fs_encode(fs.names[FS_WORK], src, n, d);
+        unsigned bytes = fs_encode(name, src, n, d);
         fs_checkpoint();
         if (!old || parts >= old[32] || !fs_same(old + 88 + 11 * parts, d, bytes)) {
             pages += d[10];
@@ -651,7 +651,7 @@ static int fs_work_fits(const uint8_t *old, const uint8_t *src, unsigned size)
         src += n;
         size -= n;
     }
-    return free > FS_KEEP || (!pages && old && old[32] == parts);
+    return free > FS_KEEP || (!pages && old && old[32] == parts && fs.names[FS_WORK] == name);
 }
 
 /* The task stack is the continuation. Only the immutable request and codec
@@ -670,7 +670,7 @@ static int fs_write_name(FsName name, const uint8_t *src, unsigned size)
     if (old && fs_io.raw) { memcpy(fs_io.write_root, old, 256); old = fs_io.write_root; }
 #endif
     if (old && old[4] != FS_ROOT) old = 0;
-    if (status == FS_SPACE && !fs_work_fits(old, src, size)) return FS_SPACE;
+    if (status == FS_SPACE && !fs_work_fits(name, old, src, size)) return FS_SPACE;
     fs_record(fs.publication, FS_ROOT, key, 0, 0, 64);
     fs_set_entry(fs.publication, name);
     while (at < size) {

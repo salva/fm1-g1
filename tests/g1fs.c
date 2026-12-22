@@ -241,6 +241,17 @@ int main(void)
     for (unsigned i = 1; i <= 29; ++i)
         if (i != 2) assert(!fs_read_name(i, collect) && rd32(result) == 11999);
 #ifdef G1_FREERTOS
+    /* Simulate a full journal: a flag-only update still needs a root.
+     * The old compressed work uses one page, its raw replacement two. */
+    for (unsigned s = 0; s < FS_N && fs_free() > FS_KEEP; ++s)
+        while (fs.used[s] < 14 && fs_free() > FS_KEEP) ++fs.used[s];
+    unsigned before = ops;
+    FsName work = fs.names[FS_WORK];
+    assert(fs_free() == FS_KEEP && !fs_write_name(work, data, 256));
+    assert(fs_write_name(work | FS_RAM_EXEC, data, 256) == FS_SPACE);
+    fs.used[0] -= 2;
+    assert(fs_write_name(work & ~FS_COMPRESSED, data, 256) == FS_SPACE);
+    assert(ops == before && !fs.blocked);
     storage_test();
     completion_test();
 #endif
