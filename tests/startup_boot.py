@@ -18,7 +18,7 @@ mode = sys.argv[4] if len(sys.argv) > 4 else 'normal'
 missing = {'invalid': 'buttons.bc', 'missing-code': 'moon.bc', 'missing-module': 'moon.pi'}
 missing['missing-control'] = 'projects.bc'
 assert mode in ('normal', 'broken', 'edited', 'reference', 'corrupt', 'oversize', 'bad-control',
-                'browser') or mode in missing
+                'browser', 'copy') or mode in missing
 recovery = mode in ('broken', 'corrupt', 'oversize', 'bad-control') or mode in missing
 out.mkdir()
 flash = bytearray((job/'emulated.bin').read_bytes())
@@ -86,8 +86,12 @@ elif mode == 'broken':
 (out/'job.fwsc').write_bytes((job/'migration.g1job').read_bytes()[36:])
 notes = [60, 64, 67, 71, 72, 76, 79, 83]
 keys = ','.join(f'{1400+i*100}:m90{note:02x}5f' for i, note in enumerate(notes))
-if mode == 'browser':
+if mode in ('browser', 'copy'):
+    assert image.endswith(b'G1CTL001G1CAT001')
     keys = '1200:EDIT,1300:SAVE,1400:SAVE^,1500:EDIT^'
+    if mode == 'copy':
+        assert 'Projects/01.g1' not in paths
+        keys += ',1700:SAVE,1800:SAVE^'
     notes = []
 preset = 0 if mode == 'edited' else 16
 if len(sys.argv) > 5:
@@ -135,6 +139,19 @@ else:
         assert not value('control_state'), 'Control fault'
         if mode == 'browser':
             assert value('project') == 1
+        if mode == 'copy':
+            assert not value('project') and not value('control_result')
+            assert value('control_store') == value('control_store', 8) == 1
+            # Autosave leaves superseded roots; the compact seed oracle
+            # deliberately rejects those. Use Companion's live reader.
+            from c4_replay import updates
+            before = updates.c4.read(bytes(flash))
+            saved = updates.c4.read((out/'flash.bin').read_bytes())
+            assert saved.roles()[1].data == saved.roles()[0].data
+            assert saved.roles()[1].data.startswith(b'G1W1')
+            for i, row in before.items():
+                if row.backing not in ('work.g1', '01.g1'):
+                    assert saved[i] == row
     base, length = objects['stacks']
     mark = struct.pack('<I', 0x4753544b)
     remaining = {}
@@ -155,7 +172,9 @@ else:
     lo, high = bounds['fm1_cpu1_ustack'], bounds['fm1_cpu1_ustack_top']
     remaining['dsp'] = next((i-lo for i in range(lo, high, 4)
                              if ram[i:i+4] != b'KM1C'), high-lo)
-    assert 0 < remaining['dsp'] < high-lo, 'DSP stack empty or exhausted'
+    assert remaining['dsp'] > 0, 'DSP stack exhausted'
+    if notes:
+        assert remaining['dsp'] < high-lo, 'no DSP activity during polyphony'
     (out/'stacks.txt').write_text(''.join(f'{k} {v}\n' for k,v in remaining.items()))
     if 'frame_stats.lcd_ticks' in objects:
         count = value('frame_stats.lcd_count')

@@ -102,7 +102,7 @@ def run(build, out, boot):
             modes = ['normal','edited','broken','invalid','oversize','corrupt',
                      'missing-code','missing-module']
             if control:
-                modes += ['missing-control','bad-control','browser']
+                modes += ['missing-control','bad-control','browser','copy']
             list(pool.map(replay, modes))
 
 
