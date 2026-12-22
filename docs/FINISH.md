@@ -214,20 +214,37 @@ checked by the kernel without relying on Companion, independent of CRC.
   worst-case per turn <=512 incl 10 resident actions. Reject unknown or
   malformed operands, unreachable invalid definitions, type mismatch,
   invalid joins, bounds, trailing bytes, native arity/ID mismatches.
+  Canonical signatures only (bits 15+, interior zeros, tags 6/7 invalid).
+  Verifier live type stack `uint32_t`; verify every definition in order,
+  both arms including dead code, exact instruction-boundary skips to
+  matching delimiters and identical ordered joins. Include caller-retained
+  cells in callee peak, charge call + callee incl implicit return, use
+  maximum arm cost and reject overflows before addition. One dispatch and
+  one finish plus ten actions per turn. Fixed native order/effects and
+  operand semantics per `app/control_spec.py` and
+  `tools/control_forth.py:instruction` at 9d5952a; changes require ABI bump.
+  In particular literals u, true/false flag 1/0, `0=` u|flag -> flag,
+  equality same types -> flag, signed `< >`, unsigned `u>`, `elapsed`
+  ms ms -> u via wrapping subtraction. Bitwise operands match (u or
+  flag); stack shuffles polymorphic.
 * D1 compiler agent `tools/control_forth.py`, `tests/ctl_compile.py`,
   reuses typed frontend; exports `compile_device(source: str)->bytes`,
   `device_header()->str` generating `control_abi.h` (CW, CF, CA enums
   same as host, `static const uint16_t ctl_types[][2]` signatures and
   control_scan/resume arrays, CONTROL_ROOT_CELLS=3, CONTROL_CHILD_CELLS=4).
   Check `python3 tests/ctl_compile.py` and legacy `tests/control_compile.py`.
-* D1 VM agent `app/ctl.h`, `tests/ctl.c`: include after generated ABI
+* D1 VM agent `app/ctl.h`, `tests/ctl.c`, `tests/ctl_vm.py`: include after generated ABI
   and artcell.h. `static int ctl_bind(const uint8_t *p,unsigned n)` returns
   1 after verification, otherwise 0 and unbound. `static const char
   *ctl_text(unsigned id)` NULL for invalid. `static int ctl_run(unsigned
   finish,ArtNative native,unsigned *fuel,const unsigned *fault)` returns
   1 for clean completion. XIP lease, fixed data/return stack; verifier
   workspace <=1640 B borrowed from `fs.raw` during boot. Test malformed
-  images and callbacks via `python3 tests/ctl_vm.py` with sanitizers.
+  images (including limit/one-over), compiler differential, stale bindings
+  and callbacks via `python3 tests/ctl_vm.py` with sanitizers. Check faults
+  immediately after every callback, fail closed before fuel underflows.
+  `ctl_bind(NULL,0)` and all failures clear prior state. No release of
+  XIP lease during the boot, even during MTP reads. Unbind before remount.
 * D1 Control owner `app/control.h`, `app/app.c`, `app/work.h`,
   `app/rtos/storage.h`, `core/h1.h`, `core/synth.c`: use `G1_CONTROL`
   device feature alongside host adapter. Init after START_PROJECT; MTP
@@ -238,4 +255,9 @@ checked by the kernel without relying on Companion, independent of CRC.
   Compile edited source offline and admit by name; generated ABI only in
   kernel. Test with `python3 tests/c4_replay.py "$C" NEW_DIR` including
   edited, missing and corrupt bindings; exercise physical chord with strict
-  simulator. Revert to storage-only build if >0x71 or earlier gate fails.
+  simulator. Source is a single immutable host input snapshot, compiled
+  directly to CTL1, no separately uploaded binary accepted as a source
+  replacement. No second stored source that can become stale. Boot verifies
+  the installed executable even after independent edits. D1 edits only
+  disjoint paths, coordinator integrates B before D2. D is simulator-only;
+  no device writes. Revert to storage-only build if >0x71 or earlier gate fails.
