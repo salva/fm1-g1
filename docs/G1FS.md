@@ -60,6 +60,22 @@ compilación. Ver [pruebas y consumo de memoria](PANEL_FORTH.md).
 
 ## Volumen de usuario GFP1
 
+Las publicaciones nuevas (`ROOT` y `DELETE`) llevan ordinal 0, marcador
+`FFFF` en 18 y una entrada de 64 bits en 40, en orden little-endian. Los
+diez campos de seis bits empiezan por el menos significativo: ocho para
+el nombre y dos para la extensión. El cero rellena a la derecha cada
+campo por separado, 1–26 son `a-z`, 27–52 `A-Z`, 53–62 `0-9` y 63 `_`.
+El punto es implícito. Se distingue entre mayúsculas y minúsculas.
+
+Los 60 bits inferiores son la identidad, incluso para una lápida.
+El bit 60 activa PackBits y el 61 indica ejecución desde RAM (no concede
+por sí solo permiso de ejecución). El 62 exige almacenamiento contiguo
+estable, imposible en el diario móvil; el 63 está reservado. El diario
+rechaza ambos. El identificador de publicación en 8 sigue siendo una
+revisión, nunca el nombre del archivo. Hay 35 posiciones de caché para
+nombres de aplicación y otras 29 para nombres arbitrarios, incluidas
+sus lápidas. Las posiciones no se guardan en la flash.
+
 ## Geometría y primer montaje
 
 Se excluyen por completo la imagen actual `[0,0x93000)`, **64 KiB** para
@@ -101,7 +117,8 @@ por barrido. Una copia de GC conserva ID y contenido. Tipos:
    partir de 24. Su ID es la época de la nueva cabecera. La intención
    pendiente se resuelve en reposo antes de admitir más escrituras.
 
-La clave fija la representación. Trabajo (0), proyectos (1–32), presets y
+Solo al importar páginas antiguas, la clave fija la representación y se
+traduce al nombre de aplicación. Trabajo (0), proyectos (1–32), presets y
 recursos (34–47): PackBits G1, siempre. Configuración separada (33) y bancos
 (48–63): bytes exactos. El host prepara el audio; G1FS nunca lo recomprime.
 Las claves 33–63 son infraestructura: no hay todavía instalador de bancos ni

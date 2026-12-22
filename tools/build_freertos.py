@@ -214,7 +214,9 @@ if '--host' not in sys.argv:
             # Never publish a Companion template for an unverified SPL layout.
             package.with_suffix('.simulation').write_bytes(b'TEST' + hashlib.sha256(data).digest() + data)
         else:
-            package.with_suffix('.g1update').write_bytes(b'G1U4' + hashlib.sha256(data).digest() + data)
+            # Named roots are not readable by older firmware. Bind this
+            # capability into the template digest before offline migration.
+            package.with_suffix('.g1update').write_bytes(b'G1N4' + hashlib.sha256(b'G1N4'+data).digest() + data)
         package.unlink()
         (app/'build/firmware.json').unlink(missing_ok=True)
 
