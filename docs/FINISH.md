@@ -128,9 +128,7 @@ to diagnose oversized builds. `C=build/freertos-forth-sounds-dynamic-mtp-gfx1-in
    test corruption, stale/partial install,
    interrupted GC and same-name reuse. On failure discard candidate, retain
    before.zip, correct responsible layer before D.
-4. **D, Control owner**: `app/control.h`, `app/app.c`, `app/work.h`,
-   `app/rtos/storage.h`, `core/artforth.c`, `tools/control_forth.py`,
-   `core/forth/projects.fs`: move host browser into bounded device VM, load
+4. **D, exclusive scopes in D1/D2 below**: move host browser into bounded device VM, load
    filename-selected verified program. Coordinator integrates staged build
    and startup vocabulary (`app/startup.h`, packer, Companion). Check
    `sh tests/run_control.sh`, B, C normal/edited/missing dependency, browser
@@ -244,7 +242,11 @@ checked by the kernel without relying on Companion, independent of CRC.
   and callbacks via `python3 tests/ctl_vm.py` with sanitizers. Check faults
   immediately after every callback, fail closed before fuel underflows.
   `ctl_bind(NULL,0)` and all failures clear prior state. No release of
-  XIP lease during the boot, even during MTP reads. Unbind before remount.
+  XIP lease during the boot, even during MTP reads. Mapped bytes remain
+  immutable throughout that lease. Unbind before remount. Only VM owns
+  stack depth; check callback input depth and projected output depth
+  against the native effect before continuing. Test invalid callback
+  stacks and attempted mutation during lease.
 * D1 Control owner `app/control.h`, `app/app.c`, `app/work.h`,
   `app/rtos/storage.h`, `core/h1.h`, `core/synth.c`: use `G1_CONTROL`
   device feature alongside host adapter. Init after START_PROJECT; MTP
@@ -259,5 +261,5 @@ checked by the kernel without relying on Companion, independent of CRC.
   directly to CTL1, no separately uploaded binary accepted as a source
   replacement. No second stored source that can become stale. Boot verifies
   the installed executable even after independent edits. D1 edits only
-  disjoint paths, coordinator integrates B before D2. D is simulator-only;
+  disjoint paths, coordinator requires B and successful C before D2. D is simulator-only;
   no device writes. Revert to storage-only build if >0x71 or earlier gate fails.
