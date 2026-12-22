@@ -14,6 +14,12 @@ ROOT = Path(__file__).resolve().parents[2]
 STAGE = ROOT / 'build/freertos-forth-host'
 CASES = ROOT / 'tests/browser'
 MODULES = ('audio', 'view', 'store')
+# Verified separately on a rebuilt e2cf5a3 host. Compare within schedules:
+# moving LOAD across a physical release changes the reference semantics.
+GOLDEN = {
+    'sync': 'f9133968f0096a13267da56e2f22474c5a78fee44de45365c2c9d42b22392afd',
+    'delayed': '745c734ab375bbaea01559a8c23118e46c840382e50c7c1356a52be42259b2e8',
+}
 TAIL = """wait 200
 midi 90 3C 64
 wait 180
@@ -130,7 +136,10 @@ def replay(root, modules, env, delayed, output):
     schedule = 'delayed' if delayed else 'sync'
     if output:
         (output / (schedule + '.txt')).write_bytes(data)
-    print(schedule, len(records), hashlib.sha256(data).hexdigest())
+    digest = hashlib.sha256(data).hexdigest()
+    print(schedule, len(records), digest)
+    if len(modules) == len(MODULES):
+        assert digest == GOLDEN[schedule], f'{schedule}: differs from e2cf5a3'
 
 
 def main():

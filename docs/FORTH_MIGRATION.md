@@ -115,6 +115,23 @@ fallback bar for a new build. Keep that behavior. Both images occupy
 427,660 bytes with 47,096 bytes free SRAM. This comparison does not
 measure the future cost of connecting the supervisor to the VM.
 
+Run `python3 tests/trace/run.py all` after `./build.sh --freertos --forth
+--host`. The driver copies the staged host, inserts probes **only in the
+copy** and compares two runs of each schedule against `e2cf5a3`. Pass
+`--stage PATH` for a separate staged build and `--output NEW_DIRECTORY`
+to retain the event text. Compare matching schedules only. The probes
+replace the wall-clock Render budget with a fixed checkpoint schedule;
+do not infer performance from these tests. See [SRAM inventory](FORTH_OWNERS.md)
+for ownership and unresolved symbols.
+
+Known host defect: the final EDIT tap on LOAD ends at 6493 ms. In the
+synchronous trace, restart at 6479 ms exposes a held EDIT to the new
+session. Its release dirties state and leads to an extra autosave. In
+the delayed trace restart is at 6503 ms, after release. Both outcomes
+are pinned to identify the change explicitly when held-input reconciliation
+lands. The delayed save also proves that the captured K1 value 40 cannot
+acknowledge a live value of 41; a later capture of 45 succeeds.
+
 1. Instrument the boundaries of `app/app.c`, `core/ui.c`, `core/synth.c`,
    `app/rtos/{control,render,storage}.h` and `core/sound_library.c`. Inventory
    each shared field, all writers including audio, and all reads across a

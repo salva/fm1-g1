@@ -42,8 +42,8 @@ void trace_k1(const char *event, const uint8_t *image)
     g1_probe("store.submit", op, slot, storage.size, storage.asked);""")
     after(storage, 'void g1_storage_task(void *arg)\n{', '    static unsigned holds;')
     after(storage, '        case WORK_SAVE:\n        case WORK_COPY:', """
-            if (g1_delayed && storage.op == WORK_SAVE && holds < 2) {
-                ++holds;
+            if (g1_delayed && storage.op == WORK_SAVE && !(holds & (1u << !!storage.asked))) {
+                holds |= 1u << !!storage.asked;
                 /* The autosave precedes K1 by ~756 ms. The explicit SAVE
                  * precedes the next turn by at most 40 ms. Cap both waits. */
                 uint32_t start = plat_ms(), delay = storage.asked ? 64u : 800u;
@@ -92,13 +92,26 @@ def verify(records, delayed):
 
     capture()  # synchronous first mount
     assert take('store.boot') == (0, 0, 1, 0)
-    operations = [(copy, 0), (load, 0), (delete, 0), (save, 0), (save, 1)]
+    # In the original host the LOAD restart can precede the release of
+    # EDIT. The rebooted UI sees a new EDIT tap and dirties the project.
+    # With async Render, LOAD finishes after release. Record this defect
+    # explicitly; do not silently make the autosave optional.
+    async_view = delayed and any(r[0] == 'view.start' for r in records)
+    restart = next(i for i, r in enumerate(records) if r[0] == 'store.restart')
+    scan = next(r for r in records[restart:] if r[0] == 'input.scan')
+    assert scan[4] == (0 if async_view else 1 << 4), scan
+    operations = [(copy, 0), (load, 0), (delete, 0)]
+    if not async_view:
+        operations.append((save, 0))
+    operations.append((save, 1))
     if delayed:
         operations.append((save, 1))  # retained request after the dirty debounce
     for index, (op, asked) in enumerate(operations):
         durable = op in (copy, save)
         retry = delayed and index == len(operations) - 1
         stale = delayed and op == save and not retry
+        if async_view and op == save and not retry:
+            turns(3)
         if durable:
             token, k1, size = capture()
             if retry:
