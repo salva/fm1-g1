@@ -303,7 +303,18 @@ its owner. Never retain a pointer into GFP1's rolling raw-read buffers.
 
 ## VM, compiler and files
 
-### Redesign criterion: one VM, independent invocations
+### Redesign hypothesis: one resident VM, independent invocations
+
+The goal is a simple, maintainable OS with predictable timing and small
+resource costs. The following is a candidate for G/H, **not a mandate**.
+Compare with the qualified baseline, fully offline linking, and a small
+restricted evaluator where a shared interpreter would expose unsafe
+operations or add hot-path checks. Do not equate fewer dispatch loops with
+less total complexity. Include verifier, generator, ABI migration, testing,
+maintenance and recovery costs as well as linked bytes and cycle counts.
+Apply the preservation gates first. Among passing designs prefer the
+smallest understandable set of contracts and the fewest duplicated rules.
+Keep a specialized path only with a documented benefit.
 
 Embed the **single Forth interpreter in the resident OS**. It must be
 available before `startup.fs` or any other application is loaded, without

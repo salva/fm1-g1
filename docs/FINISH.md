@@ -174,9 +174,12 @@ to diagnose oversized builds. `C=build/freertos-forth-sounds-dynamic-mtp-gfx1-in
    absence in one build. Publish the evidence and independent review;
    never classify an active capability as dead solely because it is optional.
    Include every Forth execution site, compiler, vocabulary and binding
-   generator. The redesign must converge on **one Forth VM embedded in
-   the resident OS**, available before startup, extensible
-   across diverse contexts. Libraries are optional, not an objective.
+   generator. Evaluate **one Forth VM embedded in the resident OS** as a
+   candidate, not a requirement. Compare it with host-linked programs and
+   small specialized execution paths. Libraries, VM count and placement
+   are design choices. Prefer fewer concepts and ownership boundaries
+   where measurements and failure isolation justify them. Record why
+   the rejected designs lose, including the cost of doing nothing.
    See `FORTH_APPLICATION.md` for the working design and acceptance tests.
 8. **H after G — plan only**. Build a separate prioritized implementation
    plan from actual OS findings, with architecture alternatives, counterexamples,
