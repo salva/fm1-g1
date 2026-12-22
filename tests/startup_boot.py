@@ -146,12 +146,16 @@ else:
         pos += n
     assert pos == base+length and min(remaining.values()) > 0
     bounds = {x[7]: int(x[1],16)-0x1c00000 for line in symbols.splitlines()
-              if len(x := line.split()) == 8 and x[6] == 'ABS'}
+              if len(x := line.split()) == 8 and x[3] == 'NOTYPE'}
     for task, prefix in [('main','_ustack'), ('irq','_sstack')]:
         lo, high = bounds[prefix+'_lo'], bounds[prefix+'_top']
         remaining[task] = next((i-lo for i in range(lo, high, 4)
                                 if ram[i:i+4] != b'PSTK'), high-lo)
         assert remaining[task] > 0, task
+    lo, high = bounds['fm1_cpu1_ustack'], bounds['fm1_cpu1_ustack_top']
+    remaining['dsp'] = next((i-lo for i in range(lo, high, 4)
+                             if ram[i:i+4] != b'KM1C'), high-lo)
+    assert 0 < remaining['dsp'] < high-lo, 'DSP stack empty or exhausted'
     (out/'stacks.txt').write_text(''.join(f'{k} {v}\n' for k,v in remaining.items()))
     if 'frame_stats.lcd_ticks' in objects:
         count = value('frame_stats.lcd_count')
