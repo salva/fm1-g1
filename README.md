@@ -93,7 +93,7 @@ primero en simulación. No validado aún en un FM‑1 físico. Las imágenes
 
 ## Licencia y créditos
 
+- G1 © 2026 Salvador Fandiño (sfandino@yahoo.com), MIT.
 - H1 © 2026 Jake Handy, MIT (`LICENSE`).
-- Cambios de G1 © 2026 Salvador Fandiño (sfandino@yahoo.com), MIT.
 - fm1-base y felucca-bsp, MPL-2.0; ver `base/LICENSING.md`, `base/bsp/NOTICE`
   y `docs/SAMPLES.md`.
