@@ -11,6 +11,23 @@ de aceptación](docs/FORTH_MIGRATION.md). Para el estado ya implementado,
 ver [Forth de panel](docs/PANEL_FORTH.md), [arranque editable en Forth](docs/STARTUP.md)
 y [FreeRTOS](docs/FREERTOS.md).
 
+## Funcionalidad
+
+- **Base de sistema:** FreeRTOS 10.6.2 cooperativo opcional (`--freertos`),
+  servicios y políticas en Forth, y sistema de ficheros G1FS con migración
+  desde H1. La aplicación sigue ejecutándose en XIP.
+- **Varias canciones:** hasta 32 proyectos musicales guardados además del
+  trabajo actual, con instantáneas completas y selección 01–32 desde el panel.
+- **Motores y sonidos reemplazables:** biblioteca de sonidos de usuario SND2
+  con presets que eligen motor, algoritmo, knobs y programa de dibujo Forth;
+  admite overlays, dibujos propios y extensiones nativas (mapas USB 3 y 4).
+- **Todo reprogramable:** luces, transporte y decisiones de Control en Forth
+  (`core/forth/*.fs`), arranque editable `startup.fs` (G1I4) y programas de
+  dibujo por sonido, sin recompilar el firmware para cambiarlos.
+- **Copia de solo lectura por USB-MIDI:** volcado verificado de la flash
+  (protocolo G1, mapa 2; mapas 3 y 4 con SND2) sin operaciones de escritura,
+  borrado ni restauración.
+
 El [perfil gráfico de animación](docs/ARCHITECTURE.md#the-picture) usa 4 bits
 por píxel: negro, blanco, rojo, verde y doce tonos del instrumento. En LOOP,
 el indicador parpadea en blanco al armar, se vuelve rojo al grabar y verde al
@@ -73,3 +90,10 @@ primero en simulación. No validado aún en un FM‑1 físico. Las imágenes
 [Experimento FreeRTOS 10.6.2: compilación, arquitectura y pruebas](docs/FREERTOS.md)
 
 [Art Forth: tamaño, fidelidad y cadencia de los 16 instrumentos](docs/ART_FORTH.md)
+
+## Licencia y créditos
+
+- H1 © 2026 Jake Handy, MIT (`LICENSE`).
+- Cambios de G1 © 2026 Salvador Fandiño (sfandino@yahoo.com), MIT.
+- fm1-base y felucca-bsp, MPL-2.0; ver `base/LICENSING.md`, `base/bsp/NOTICE`
+  y `docs/SAMPLES.md`.
